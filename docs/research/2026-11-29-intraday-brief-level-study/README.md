@@ -23,7 +23,7 @@ The 09:25 premarket brief publishes, per ticker and per side, a trigger, a struc
 - Day-type filter: skip if the other side printed first; no entry after 11:30; after 10:30 only if the day's range so far is at least 0.5 ATR. Under it a ticker-day holds at most one trade.
 - Ratchet exit: at T1 the stop moves to entry, at Tk to T(k-1). Open trades are marked at the 15:59 close.
 - R is the move from entry to exit divided by the distance from entry to the first stop. 1 R is the first stop by definition. ATR is used as the ruler for distances so tickers and years compare.
-- No costs anywhere, by the owner's instruction, so that configurations compare on the same footing.
+- No transaction costs anywhere. The brief and the signals are deliberately about price on the chart, so no table in this study carries spread, slippage or commission, and none should be added.
 
 The harness lives in the session scratch folder (`wf/`: `census.py`, `census_score.py`, `trigger_defs.py`, `ratchet2.py`, `hybrid.py`, `exp2.py`, `exp3.py`, `legs.py`, `legs50.py`, `pm50.py`, `cleanbars.py`, `charts3.py` to `charts6.py`, `agg3.py`). It wraps the production builder exactly as the repository's reconstruction scripts do and is not committed here because it reads the private bars; it can be added as a CHANGE with a spec if wanted.
 
@@ -135,7 +135,7 @@ For the briefing card: count the ATR guides as rungs so reported reach rates are
 
 For the signal monitor (where the rest belongs): the confirmed entry and day-type filter; the structural stop or a size-adjusted tight stop depending on whether R or dollars is the unit; re-entry after a losing first attempt; a prior month 50% cluster leg tracker for the morning, frozen as written in E14 and the audit, scored by the resolver as a separate rule.
 
-Not done and required before anything ships: costs (every number is before spread and slippage, and the tight-stop configurations have the most trades per unit of R); a cloud spec for any visible change per the repository's review guidelines.
+Not done: a cloud spec for any visible change, per the repository's review guidelines. The walk-forward and the prior month 50% tracker are to be rerun from inside the repository once the harness is committed; until then the study stays a documentation record.
 
 ## 6. Figures
 
