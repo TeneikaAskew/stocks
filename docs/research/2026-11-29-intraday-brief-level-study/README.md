@@ -226,3 +226,29 @@ Two thirds of the misses never got halfway. They are not trades that nearly made
 Skipping flat-open days, the one candidate filter this suggested, raises R per trade in the two long periods and lowers it in 2026 (+0.059 / +0.121 / +0.093 against +0.025 / +0.096 / +0.118), so it is not a rule.
 
 **What a trader can use from this.** The distance to T1 is the one thing on the card that predicts the reach rate, and it is printed on the card: under 0.30 ATR reaches three times in five, over 0.60 ATR one in ten, in every period. Counting the ATR guides as rungs (E13) gives the far-target cards a nearer first rung at no cost. Early entries are better than late ones in every period. The rest of the misses are the coin the census describes: price entered, went a fifth of the way, and came back.
+
+## 9. Hits against misses on entry-time indicators (added 2026-11-29)
+
+For every one of the 4,128 trades (structural stop, confirmed entry, day-type filter) a feature table was built from information available at the entry bar and nothing later: the day's premarket, the regular-session bars before the entry, and prior sessions. Twenty-four features: the two distances (entry to T1, entry to stop) and the entry minute; the opening gap, premarket range, range so far; daily RSI(14), prior-day and five-day return in the trade direction, ATR(5)/ATR(14), position in the 20-day range, prior-day range; premarket volume against its 20-day median, premarket VWAP distance; volume to the entry against the 20-day median of the same minutes, volume of the confirming five bars against the same, VWAP distance at entry, the confirming close's distance beyond the trigger, the confirming bar's range, the first-five-minute range, open-to-entry move, minutes from first touch to confirmation, one-minute RSI(14) in the trade direction, and the number of map levels between the entry and T1.
+
+**Medians, hit against miss.** The only differences larger than noise are geometric: T1 0.30 ATR from the entry on hits against 0.51 on misses; two map levels between entry and T1 on hits against three. Every indicator sits within a few percent: volume to entry 1.06 against 0.98 of normal, confirming-bar volume 1.19 against 1.10, premarket volume 1.04 against 0.98, one-minute RSI in the trade direction 69.9 against 67.6, daily RSI 53.6 against 54.6, VWAP distance 0.11 against 0.10 ATR.
+
+**Misses by how far they got.** Grouping the misses by the share of the entry-to-T1 distance they covered, the groups differ in T1 distance (0.57 ATR for the trades that got under a quarter of the way, 0.43 for those that got three quarters, 0.30 for the hits) and in nothing else: volume, RSI, VWAP, gap, confirmation strength and volatility regime are flat across the groups to two decimals.
+
+**Reach rate by quintile, with the no-memory expectation subtracted.** The spread of edge across quintiles is 16 points for T1 distance, 13 for stop width, 10 for premarket range, 8 for entry minute. Every indicator spreads 6.5 points or less, and the ones that look monotone in-sample do not out of sample: one-minute RSI runs +10.4 points across quintiles on 2017 to 2022 and −0.3 on 2023 to 2026; premarket volume +2.6 then −8.1; confirmation strength −1.5 then +8.0.
+
+**Multivariate, walk-forward.** Trained on 2017 to 2022, scored on 2023 to 2026, predicting whether T1 is reached:
+
+| Model | Inputs | Out-of-sample AUC |
+|---|---|---|
+| The no-memory formula alone | the two distances | 0.727 |
+| Logistic regression | distances and entry minute | 0.747 |
+| Logistic regression | distances, entry minute and all twenty indicators | 0.745 |
+| Gradient boosting | distances and entry minute | 0.732 |
+| Gradient boosting | everything | 0.732 |
+
+Adding the indicators adds nothing. Permutation importance on the out-of-sample set: T1 distance 0.140, the distance ratio 0.023, and no indicator above 0.0025.
+
+**Money.** The same test on the ratchet R: the out-of-sample top-against-bottom quintile differences that are largest (premarket VWAP distance, open-to-entry move, volatility regime) have the opposite sign in-sample, and the ones with the same sign are at most 0.2 R and small in-sample. One structural result stands: the trades the model is least sure will reach T1, the far-target decile, earn the most per trade out of sample (+0.18 R against 0.00 for the top decile), because a far target that is reached has been travelled to.
+
+**Reading.** The cohort that misses T1 is the cohort whose T1 was far, and nothing in volume, RSI, VWAP, gap, premarket or volatility separates it further once distance is accounted for. The indicators that look promising in one period reverse in the next. This is the census result of E9 and the anatomy of section 8 confirmed at the level of the individual trade with twenty more measurements: the map tells a trader how far, and nothing measured here tells them whether.
