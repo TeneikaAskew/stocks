@@ -186,3 +186,43 @@ The opening-forecast result that #2128 carries as its most useful finding, 45 of
 ### 7c. How the two records fit
 
 #2128 asks whether the issued brief, scored as issued, earned money in 2026 and whether the forecast can be updated at 09:35. This record asks what the map's levels are worth over ten years under controlled entries and exits, and which parts of the brief are worth changing. The ten-year result (E5, E7) and the later-period matched comparison (7b) agree on the shape: the published ladder is as good as any denser one, the money sits in a small number of running days, and medians are negative under every rule. Where they differ is scale and period, and 7a is why: different entry, different stop, different exit, different years.
+
+## 8. Anatomy of the T1 misses (added 2026-11-29)
+
+Structural stop, confirmed entry, day-type filter: 4,128 trades, 1,489 reached T1 (36.1%), 2,639 did not. What the 2,639 did:
+
+| How far the miss got toward T1 (best point as a share of the entry-to-T1 distance) | Share of misses |
+|---|---|
+| never above the entry | 1% |
+| 0 to 25% | 38% |
+| 25 to 50% | 28% |
+| 50 to 75% | 19% |
+| 75 to 90% | 8% |
+| 90 to 100% (near miss) | 6% |
+
+| How the miss ended | Share of misses |
+|---|---|
+| stopped at the structural stop | 58% (median 65 minutes after entry; 27% within 30 minutes; median best point before the stop 21% of the way) |
+| still open at the close, ahead | 25% |
+| still open at the close, behind | 18% |
+
+Two thirds of the misses never got halfway. They are not trades that nearly made it; they are entries after which the move did not develop.
+
+**Geometry and the clock account for the rate.** The two-barrier expectation from the entry-to-T1 and entry-to-stop distances alone is 48.4% against the 36.1% observed. The 12-point shortfall is the session ending: 1,114 trades (27%) closed with neither barrier hit, and their T1 was a median 0.62 ATR from the entry against 0.36 for the trades that resolved. Among the 3,014 trades that did resolve, 49.4% reached T1 against 50.6% expected. Once the clock is allowed for, the reach rate is what the distances say it should be. Nothing at the level of the map makes price reach T1 more often than its distance predicts, which is the E9 census result seen from the other side.
+
+**What was known at entry, and whether it holds by period** (2017 to 2021 / 2022 to 2025 / 2026):
+
+| Feature at entry | Reach T1 | Ratchet R per trade | Stable across the three periods |
+|---|---|---|---|
+| T1 under 0.30 ATR from the entry | 60 / 58 / 62% | +0.04 / +0.02 / +0.11 | yes, on reach |
+| T1 0.30 to 0.60 ATR | 35 / 36 / 40% | +0.04 / +0.10 / +0.24 | yes; the bucket that carries the money |
+| T1 over 0.60 ATR | 10 / 10 / 14% | −0.01 / +0.16 / −0.05 | yes on reach; the money is one period's runners |
+| Entry at 09:35 | 42 / 36 / 47% | +0.05 / +0.11 / +0.25 | yes, the best bucket in every period |
+| Entry 10:05 or later | 31 to 41% | +0.03 / +0.11 / −0.21 | no |
+| Opening gap flat (within 0.1 ATR) | 37 / 31 / 37% | −0.04 / +0.02 / +0.21 | no |
+| Trade against a gap over 0.3 ATR | 46 / 49 / 48% | +0.02 / +0.25 / +0.17 | reach yes, money no |
+| Day of week, side, premarket range | | | no stable pattern |
+
+Skipping flat-open days, the one candidate filter this suggested, raises R per trade in the two long periods and lowers it in 2026 (+0.059 / +0.121 / +0.093 against +0.025 / +0.096 / +0.118), so it is not a rule.
+
+**What a trader can use from this.** The distance to T1 is the one thing on the card that predicts the reach rate, and it is printed on the card: under 0.30 ATR reaches three times in five, over 0.60 ATR one in ten, in every period. Counting the ATR guides as rungs (E13) gives the far-target cards a nearer first rung at no cost. Early entries are better than late ones in every period. The rest of the misses are the coin the census describes: price entered, went a fifth of the way, and came back.
