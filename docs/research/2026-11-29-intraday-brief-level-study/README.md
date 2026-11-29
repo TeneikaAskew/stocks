@@ -11,7 +11,7 @@ Related pull requests: TeneikaAskew/stocks#2128 (the forecasting experiments who
 
 ## 1. Question
 
-The 09:25 premarket brief publishes, per ticker and per side, a trigger, a structural stop and a ladder of targets (T1, T2, T3) drawn from the session level map, plus ATR guides. The production resolver scores the brief's plan as "exit at T1" (rule `cross-fill-t1-v1`). The owner asked whether those levels give a trader a tradeable edge, why the published T1 is reached so rarely, how wins should be counted, and whether anything on the briefing side should change before the work moves to the signal monitor.
+The 09:25 premarket brief publishes, per ticker and per side, a trigger, a structural stop and a ladder of targets (T1, T2, T3) drawn from the session level map, plus ATR guides. The production resolver (`gcp/premarket_playbook_resolver.py`) scores two outcomes per side: the traded outcome under rule `cross-fill-t1-v1`, all out at the first of the stop or T1, else the last close; and the brief's published exit plan in thirds, one leg per target. Section 7 names both and places this study's exit comparisons against them. The owner asked whether those levels give a trader a tradeable edge, why the published T1 is reached so rarely, how wins should be counted, and whether anything on the briefing side should change before the work moves to the signal monitor.
 
 ## 2. Data and shared mechanics
 
@@ -51,7 +51,7 @@ Production map, confirmed 5-minute entry at the next open, 5-minute stop floored
 
 ### E6. Bad prints
 
-303 isolated wicks 2017 to 2026, concentrated 2023 to 2026, vendor side (a second vendor shows real highs). The production rule `isolated-print-v1` (`lib/bar_prints.py`, PR #2001) flags 5 of the 9 spikes in the #2128 holdout and misses four QQQ bars. On the final rule the clip changes 32 of about 8,000 entries; on 24 of them a spike through the ratcheted stop ends the trade at 0 R on raw bars where clipped bars run to +2 to +12 R. Raw vs clipped, 5-minute stop: +0.079 vs +0.097 R per trade all years, +0.039 vs +0.079 out of sample; the difference is confined to 2022 to 2025. Figures: `figures/badprint-QQQ-2026-07-15-PUT.png` (production's recorded stop-hit timestamp, 11:05, is the bad print), `figures/badprint-SPY-2023-06-15-CALL.png`. Production outcome: spec PR #2153 (consumers honour the flags; EOD resolver, which compares closes, out of scope).
+303 isolated wicks 2017 to 2026, concentrated 2023 to 2026, vendor side (a second vendor shows real highs). The production rule `isolated-print-v1` (`lib/bar_prints.py`, PR #2001) flags 5 of the 9 spikes in the #2128 holdout and misses four QQQ bars. On the final rule the clip changes 32 of about 8,000 entries; on 24 of them a spike through the ratcheted stop ends the trade at 0 R on raw bars where clipped bars run to +2 to +12 R. Raw vs clipped, 5-minute stop: +0.079 vs +0.097 R per trade all years, +0.039 vs +0.079 out of sample. The difference is concentrated in 2022 to 2025 (+0.076 vs +0.110), absent in 2017 to 2021 (+0.051 vs +0.053), and present in 2026 (+0.237 vs +0.258 over 388 trades, about 8 R). Figures: `figures/badprint-QQQ-2026-07-15-PUT.png` (production's recorded stop-hit timestamp, 11:05, is the bad print), `figures/badprint-SPY-2023-06-15-CALL.png`. Production outcome: spec PR #2153 (consumers honour the flags; EOD resolver, which compares closes, out of scope).
 
 ### E7. Stop rules
 
@@ -116,7 +116,7 @@ Two tests of the cluster. Inside the final rule: a prior month 50% cluster sits 
 
 ### E15. Audit, period re-cut, walk-forward
 
-See `audit-2026-11-29.md`. Summary: two trades recomputed by hand from the bars match the simulator and charts exactly; map cutoff, ATR source, simulator ordering and the no-memory formula verified; one defect found and fixed in the audit's own first period re-cut (a wildcard double-counted the 5-minute-stop trades; no earlier number was affected). Period re-cut, final rule, structural stop: 2017 to 2021 +0.025 R per trade (s.e. 0.027), 2022 to 2025 +0.096 (0.029), 2026 +0.118 (0.062); the first period is within one standard error of zero under every stop and IWM is negative there. Walk-forward of the final rule's stop and exit chosen on prior years and scored forward, 2019 to 2026: positive under every criterion (6 to 7 of 8 years, +0.024 to +0.025 ATR per trade); hold to the close is chosen over the ratchet in every year under every criterion; R favours the tight stop and dollars favour the structural stop. Walk-forward of the level-family screen: chosen by z it picks large-sample slices that pay nothing forward (+0.011 R per leg); chosen by mean R per leg it picks the prior month 50% cluster in the morning every year from 2022 and that pick pays forward in each of those five years (+0.28, +0.57, +0.35, +0.35, +0.12 R per leg). The prior month 50% morning rule first reaches z of 2 on prior data at the start of 2024; the three qualifying years forward: 128 entries, +41 R, 3 of 3 positive.
+See `audit-2026-11-29.md`. Summary: two trades recomputed by hand from the bars match the simulator and charts exactly; map cutoff, ATR source, simulator ordering and the no-memory formula verified; one defect found and fixed in the audit's own first period re-cut (a wildcard double-counted the 5-minute-stop trades; no earlier number was affected). Period re-cut, final rule, structural stop: 2017 to 2021 +0.025 R per trade (s.e. 0.027), 2022 to 2025 +0.096 (0.029), 2026 +0.118 (0.062); the first period is within one standard error of zero under every stop and IWM is negative there. Walk-forward of the final rule's stop and exit chosen on prior years and scored forward, 2019 to 2026: positive under every criterion, 6 to 7 of 8 years, +0.017 to +0.025 ATR per trade. The low end is the highest-mean-R criterion, which picks the tight stop and hold every year and earns +0.127 R but only +0.017 ATR per trade; the ATR and mean/sd criteria earn +0.025 and +0.024 ATR. Hold to the close is chosen over the ratchet in every year under every criterion; R favours the tight stop and dollars favour the structural stop. Walk-forward of the level-family screen: chosen by z it picks large-sample slices that pay nothing forward (+0.011 R per leg); chosen by mean R per leg it picks the prior month 50% cluster in the morning every year from 2022 and that pick pays forward in each of those five years (+0.28, +0.57, +0.35, +0.35, +0.12 R per leg). The prior month 50% morning rule first reaches z of 2 on prior data at the start of 2024; the three qualifying years forward: 128 entries, +41 R, 3 of 3 positive.
 
 ## 4. Findings
 
@@ -127,7 +127,7 @@ Holds across all three audit periods:
 3. Win rate is the T1 reach rate: 36% under the structural stop, 26% under the tight stop, stable by ticker and year. Strict booking is negative everywhere; take-profit at T1 is near zero; the money is in the runs past T1. Hold to the close beats the ratchet by a little in every period.
 4. No level family on the map predicts the direction price leaves it, in any period, with one exception: the prior month 50% level when it coincides with another level, touched before 11:00, continues 8 to 16 points more often than chance out of sample, with the control flat. It survived the in/out split, the confluence control, two fill assumptions and a walk-forward of the screen that found it.
 5. ATR guides can be rungs at no cost; session 50% levels should be shown with their reach rates and not acted on; blank cards should stay unscored.
-6. Bad prints are a 2022 to 2025 vendor problem; the spec in #2153 is the fix for consumers that read highs and lows.
+6. Bad prints are a vendor problem concentrated in 2022 to 2025 and still present in 2026; the spec in #2153 is the fix for consumers that read highs and lows.
 
 ## 5. Recommendations
 
@@ -151,3 +151,38 @@ Not done: a cloud spec for any visible change, per the repository's review guide
 | `count-struct-SPY-2026-10-06.png` | A blank card: confirmed trigger, no published T1, not a trade |
 | `hitrate-*.png` | One day on three ladders with every session 50% level drawn and its formula |
 | `badprint-*.png` | Raw vendor bars against clipped bars on days the bad print changed the outcome |
+
+## 7. What production scores, and the matched comparison in #2128
+
+### 7a. Two scoring rules in the resolver
+
+`gcp/premarket_playbook_resolver.py` writes two outcomes for each side of each brief, both from the same session bars:
+
+| Rule | Function | Entry | Exit | Columns written |
+|---|---|---|---|---|
+| `cross-fill-t1-v1` (FEAT-SIGNAL-001, spec `docs/superpowers/specs/2026-11-11-feat-signal-001-honest-outcome-scoring.md`) | `_traded_exit` via `resolve_leg` | first bar that reaches the trigger, filled at the trigger or at that bar's open when it opened beyond | all out at the first of the stop or T1 (T1 from the bar after the fill), else the last RTH close | `calls_entry_status`, `calls_fill_price`, `calls_exit_reason`, `calls_eod_pnl_pct`, and the `puts_` set |
+| The brief's published plan in thirds (FEAT-STRAT-001, spec `docs/superpowers/specs/2026-11-11-feat-strat-001-brief-exits-in-thirds.md`, Design 6) | `resolve_plan` | same cross, subject to the plan's entry cutoff | one leg per published target, each leg out at its target; a leg with no target is held to the stop or the close; stop fills before a target on a bar touching both | `calls_plan_entry_status`, `calls_plan_fill_price`, `calls_plan_r`, `calls_plan_exit` (each leg's exit in order), `calls_plan_t1_hit_ts` to `t3_hit_ts`, and the `puts_plan_` set |
+
+This study's exit comparisons (E4, E7, E10, E11) do not replay either rule. They enter on the first 5-minute close beyond the trigger at the next bar's open, use the three stops named in section 2, and exit by the ratchet or its variants. Their R values therefore answer "what does a confirmed entry on this map earn under these exits over ten years", not "what did the published brief earn as scored by the resolver". The two must not be read against each other without that caveat.
+
+### 7b. The matched comparison on the same later entries, from #2128
+
+The companion record on #2128 (`docs/research/2026-11-23-intraday-forecast/`, at 6dc70c19 on that branch) compares exit rules on identical entries over the later period, September 1 to November 18, 2026, 56 sessions, serial trading, with January 2 to August 31 as the earlier period. Serial total R per ticker, from its `evidence/15-profile-comparisons.csv` and `evidence/17-four-approach-comparison.csv`:
+
+| Rule, later period | IWM (entries) | QQQ (entries) | SPY (entries) |
+|---|---|---|---|
+| Earlier ticker rule (reference) | +5.08 (143) | +3.77 (149) | +27.82 (106) |
+| Mapped thirds (the published plan) | −7.39 (125) | +13.33 (104) | +35.39 (91) |
+| Mapped full T1 (all out at T1) | −6.53 (156) | +14.33 (151) | +25.11 (125) |
+| ATR checkpoint only | −4.08 (126) | +3.41 (107) | +36.09 (92) |
+| ATR checkpoint and protection | −5.55 (135) | +5.11 (123) | +31.29 (99) |
+
+Mean outcome per eligible signal in the later period, mapped thirds: IWM −0.002, QQQ +0.241, SPY +0.268 R; medians −0.55, −0.61 and −0.52 R, so right-tail winners carry the averages. Removing each ticker's best date turns every later-period difference against the reference negative (that record's `difference_excluding_best_date_R` column), and the earlier period changed which rule led (SPY full T1 +38.08 against thirds +11.65; IWM thirds +21.43 against full T1 +10.00). The #2128 record's own reading is that no exit rule separates from the reference on this evidence once the best day is removed.
+
+Two further figures were reported from the session that produced #2128 but are not in its committed evidence: a pooled later-period comparison on 181 entries, thirds +0.148 R, full T1 +0.092 R, nearer checkpoint +0.058 R; and a one-minute-confirmation comparison on 156 entries, +0.114 R at the original T1 and +0.153 R moving the stop to entry after the nearer checkpoint, with an uncertainty that includes no improvement. They are recorded here as reported. They come from that session's scorecard workbook, which should be attached to #2128 or to this record before either number is relied on.
+
+The opening-forecast result that #2128 carries as its most useful finding, 45 of 107 to 65 of 107 correct after five completed minutes on the same ETF-days, with its paired predictions in `evidence/opening-forecast-pairs.csv` and the monitor holdout in `evidence/08-monitor-holdout.json`, is a different question from this study's and is not restated here.
+
+### 7c. How the two records fit
+
+#2128 asks whether the issued brief, scored as issued, earned money in 2026 and whether the forecast can be updated at 09:35. This record asks what the map's levels are worth over ten years under controlled entries and exits, and which parts of the brief are worth changing. The ten-year result (E5, E7) and the later-period matched comparison (7b) agree on the shape: the published ladder is as good as any denser one, the money sits in a small number of running days, and medians are negative under every rule. Where they differ is scale and period, and 7a is why: different entry, different stop, different exit, different years.
