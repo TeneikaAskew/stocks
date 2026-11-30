@@ -34,7 +34,7 @@ EXPECTED = FIXTURES / "trades-2017-2026.csv"
 
 EXITS = "t1-or-loss-v1,ratchet-v1,hold-v1"
 LEDGER_COLUMNS = [
-    "symbol", "day", "side", "entry_status", "skip_reason", "entry_min", "fill", "stop", "stop_rule",
+    "symbol", "day", "side", "atr", "trigger", "entry_status", "skip_reason", "entry_min", "fill", "stop", "stop_rule",
     "T1", "T2", "T3", "touch_source", "touch_flagged",
 ]
 
@@ -255,6 +255,28 @@ def test_aggregate_writes_the_records_tables(tmp_path):
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert summary["entered_rows"] == 5 and summary["t1_reach_rate"] == pytest.approx(0.6)
     assert summary["mean_r_by_period"]["ratchet"]["2026"]["mean_r"] == pytest.approx(1.05)
+
+
+def test_aggregate_reads_the_written_ledger_and_nothing_else(tmp_path):
+    """aggregate's two distance tables come from each row's own trigger, fill, T1 and atr: run over a
+    ledger the trades command wrote, copied alone into an empty directory with no maps input."""
+    ledger, _ = _run_trades(tmp_path / "run", maps=FIXTURES / "reconcile" / "maps", bars=FIXTURES / "reconcile" / "bars")
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    (alone / "trades.csv").write_bytes((tmp_path / "run" / "trades.csv").read_bytes())
+    assert sorted(p.name for p in alone.iterdir()) == ["trades.csv"]
+    assert aggregate.main(["--trades", str(alone / "trades.csv"), "--out", str(alone / "tables")]) == 0
+    traded = ledger[ledger.traded.astype(bool)]
+    assert len(traded) >= 3
+    sign = np.where(traded.side == "CALL", 1.0, -1.0)
+    for name, origin in (("reach_by_trigger_to_t1.csv", "trigger"), ("reach_by_fill_to_t1.csv", "fill")):
+        table = pd.read_csv(alone / "tables" / name).set_index("bucket")
+        assert int(table.n.sum()) == len(traded) and (table.denominator == len(traded)).all(), name
+        distance = sign * (traded.T1 - traded[origin]) / traded.atr
+        expected = {"under 0.30": int(((distance > 0) & (distance < 0.30)).sum()),
+                    "0.30 to 0.60": int(((distance >= 0.30) & (distance <= 0.60)).sum()),
+                    "over 0.60": int((distance > 0.60).sum())}
+        assert {b: int(table.loc[b, "n"]) for b in expected} == expected, name
 
 
 def test_aggregate_refuses_a_ledger_without_the_hold_rule(tmp_path):
