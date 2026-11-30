@@ -23,8 +23,8 @@ Per NYSE session (lib.eastern_time.session_schedule) and ticker:
 4. One JSON line per ticker-day, in the builder's own units, no rounding.
 
 Inputs are one-minute bars and daily bars: from market_data_intraday (one
-query per ticker and calendar month, each read through
-lib.eastern_time.stored_intraday_to_eastern) and market_data_daily (one query
+query per ticker and calendar month, placed by lib.eastern_time.place_stored_rows
+with inserted_at, as the calibrator's reader) and market_data_daily (one query
 per ticker) by default, or from parquet months under --bars-dir (the pinned
 export, signed by its manifest) with the daily bars derived from the
 regular-session bars by lib.data_loader.DataLoader.aggregate_to_timeframe and
@@ -70,8 +70,8 @@ import pandas as pd
 from gcp.fetchers.fetch_market_data import premarket_snapshot
 from lib.data_loader import DataLoader
 from lib.eastern_time import (
-    ET_NAME, as_utc_instant, eastern_bounds_utc, eastern_index_to_utc, intraday_month_window,
-    localize_assuming_eastern, session_schedule, stored_intraday_to_eastern, utc_to_eastern_naive,
+    ET_NAME, as_utc_instant, eastern_bounds_utc, intraday_month_window,
+    localize_assuming_eastern, place_stored_rows, session_schedule, utc_to_eastern_naive,
 )
 from lib.indicators import calculate_atr
 from lib.level_calibration import SIDES, HistoryCalibrator, policy_seeds, trigger_window
@@ -105,7 +105,7 @@ POLICY_SQL = (
     "effective_from FROM level_param_policy WHERE effective_from <= :as_of ORDER BY param_key, effective_from"
 )
 INTRADAY_MONTH_SQL = (
-    "SELECT ts, open, high, low, close, volume FROM market_data_intraday "
+    "SELECT ts, open, high, low, close, volume, inserted_at FROM market_data_intraday "
     "WHERE ticker = :ticker AND interval = '1min' AND ts >= :start AND ts < :end ORDER BY ts"
 )
 DAILY_SQL = (
@@ -452,7 +452,7 @@ def load_table_inputs(query_fn: QueryFn, ticker: str, history_start, end, schedu
                       log: RunLog, daily_dir=None) -> Inputs:
     """One market_data_intraday query per calendar month and one
     market_data_daily query for the range, each intraday read placed by
-    lib.eastern_time.stored_intraday_to_eastern."""
+    lib.eastern_time.place_stored_rows with the row's inserted_at."""
     history_start = pd.Timestamp(history_start).normalize()
     end = pd.Timestamp(end).normalize()
     parts = []
@@ -465,12 +465,15 @@ def load_table_inputs(query_fn: QueryFn, ticker: str, history_start, end, schedu
             raise RuntimeError(f"{ticker} {month_start:%Y-%m}: the intraday read returned nothing")
         if df.empty:
             continue
-        placed, keep = stored_intraday_to_eastern(df['ts'], df['volume'])
+        # As gcp.calibrate_level_params.read_minutes: a row proven a true UTC
+        # instant (by its date or inserted_at) is read where it is stored, any
+        # other is placed by the resolver over the whole month; no inserted_at
+        # raises KeyError. The ts kept is the placed UTC instant.
+        instants, keep, _proven = place_stored_rows(df['ts'], df['volume'], df['inserted_at'])
         kept = df.loc[np.asarray(keep)].copy()
-        kept['timestamp'] = pd.DatetimeIndex(placed)[np.asarray(keep)]
-        in_month = kept['timestamp'].dt.to_period('M') == month_start.to_period('M')
-        kept = kept[in_month]
-        kept['ts'] = eastern_index_to_utc(pd.DatetimeIndex(kept['timestamp'])).to_numpy()
+        kept['ts'] = pd.DatetimeIndex(instants)[np.asarray(keep)]
+        kept['timestamp'] = utc_to_eastern_naive(pd.DatetimeIndex(kept['ts']))
+        kept = kept[kept['timestamp'].dt.to_period('M') == month_start.to_period('M')]
         parts.append(kept[['ts', 'timestamp', 'open', 'high', 'low', 'close', 'volume']])
     if not parts:
         raise RuntimeError(f"{ticker}: market_data_intraday holds no bar from {history_start.date()} to {end.date()}")
