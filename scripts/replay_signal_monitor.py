@@ -56,7 +56,7 @@ from gcp.signal_monitor import _ET, rvol_gate_verdict
 _REPO = Path(__file__).resolve().parents[1]
 if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
-from lib.eastern_time import ET_NAME
+from lib.eastern_time import ET_NAME, market_date, session_close
 
 logger = logging.getLogger(__name__)
 
@@ -168,11 +168,14 @@ def replay_ticker(
     # use the bar's date, not wall-clock-today (the bug that made the
     # PR #379 FTFC fix architecturally inert during replay).
     prev_date = None
+    session_day = None     # the Eastern session of the bars fed so far, from their own stamps
     for i in range(len(bars)):
         single_bar = bars.iloc[i:i + 1].copy()
         if 'Time' in single_bar.columns:
             _ts = pd.Timestamp(single_bar['Time'].iloc[0])
-            monitor.replay_clock_ts = _ts
+            # The END of the bar's minute: a stored bar is a completed bar
+            # (misprint-aware consumers r3, Design 4).
+            monitor.replay_clock_ts = _ts + pd.Timedelta(minutes=1)
             # `daily_trades` is SESSION state: production runs one
             # SignalMonitor per trading day, so the counter starts at 0 each
             # morning. A --start/--end replay drives many dates through one
@@ -194,12 +197,15 @@ def replay_ticker(
                 # before the session's date, #823), the brief cache the leg
                 # trackers are built from, last price and fired breaks, ORB
                 # and session extremes. The monitor owns the list (Codex on
-                # #1022, rounds 9 to 11).
+                # #1022, rounds 9 to 11). The session that ended first gets
+                # the end-of-session step a live poll at its close performs.
+                monitor.finalize_session(ticker, session_close(session_day))
                 monitor.reset_session_state(ticker)
                 logger.info(
                     "replay: %s session rollover %s -> %s, session state reset",
                     ticker, prev_date, _bar_date)
             prev_date = _bar_date
+            session_day = market_date(_ts if _ts.tzinfo is not None else _ts.tz_localize('UTC'))
         monitor.update_window(ticker, single_bar)
         if evaluate_rth_only and not _is_rth(single_bar):
             continue          # warm-up only, as live's premarket bars are
@@ -209,6 +215,10 @@ def replay_ticker(
         except Exception as e:
             logger.warning("replay: ticker=%s bar=%d evaluate_ticker raised: %s",
                            ticker, i, e)
+    if session_day is not None:
+        # The last session's close: completes its close-minute bar and the
+        # two before it, as a live poll at or past the close does.
+        monitor.finalize_session(ticker, session_close(session_day))
     # Clear the clock at the end so a subsequent live run isn't sticky.
     monitor.replay_clock_ts = None
 
