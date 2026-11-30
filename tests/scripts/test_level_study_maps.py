@@ -186,6 +186,35 @@ def test_unmeasured_session_and_the_session_after(tmp_path):
     assert run['status'] == {'ok': 1, 'session_bars_unavailable': 1, 'stale_daily': 1}
 
 
+def test_verified_days_equal_the_census(tmp_path, two_month_run):
+    """done_when[0]: the one-day command for IWM 2026-11-17 writes one line,
+    the same as the two-month run's, and on each of the three verified days
+    every side's trigger, stop and spaced targets and the ATR guides equal
+    the record's census line for that day (census_IWM_verified_days.jsonl,
+    copied verbatim, source sha256 in provenance.json)."""
+    one = _lines(_run(tmp_path / 'one', start='2026-11-17', end='2026-11-17'), 'IWM')
+    assert list(one) == ['2026-11-17']
+    two = _lines(two_month_run, 'IWM')
+    assert one['2026-11-17']['sides'] == two['2026-11-17']['sides']
+    assert one['2026-11-17']['guides'] == two['2026-11-17']['guides']
+    census = {json.loads(line)['day']: json.loads(line)
+              for line in (FIX / 'census_IWM_verified_days.jsonl').read_text().splitlines()}
+    assert sorted(census) == ['2026-10-28', '2026-11-04', '2026-11-17']
+    for day, theirs in census.items():
+        mine = two[day]
+        for side in ('CALL', 'PUT'):
+            m, c = mine['sides'][side], theirs['sides'][side]
+            assert m['trigger'] == pytest.approx(c['trigger'], abs=TOL) if c['trigger'] is not None \
+                else m['trigger'] is None, (day, side)
+            assert m['stop'] == pytest.approx(c['stop'], abs=TOL) if c['stop'] is not None \
+                else m['stop'] is None, (day, side)
+            assert [t['price'] for t in m['targets']] == pytest.approx([t['price'] for t in c['targets']],
+                                                                       abs=TOL), (day, side)
+        for direction in ('up', 'down'):
+            assert [g['price'] for g in mine['guides'][direction]] == pytest.approx(
+                theirs['guides'][direction], abs=TOL), (day, direction)
+
+
 # ── done_when[1]: production functions only, by AST ──────────────────────
 
 # Words that name a price-like quantity. Arithmetic whose operand text holds
@@ -284,9 +313,14 @@ def test_walk_forward_calibration(two_month_run):
         assert named <= set(by_key), named - set(by_key)
         for r in cal['policy_rows']:
             assert r['method_id'] == by_key[(r['param_key'], r['effective_from'])]['method_id']
+    _assert_fit_ignores_sentinel()
 
 
 def test_fit_excludes_the_effective_date(tmp_path):
+    _assert_fit_ignores_sentinel()
+
+
+def _assert_fit_ignores_sentinel():
     """A sentinel bar dated the effective date (and after) changes no fitted
     value: the fit reads observations strictly before it."""
     inputs = maps.load_parquet_inputs(BARS, 'IWM', end='2026-11-18', schedule=_schedule_wide())
@@ -346,6 +380,10 @@ def test_cutoff_is_declared(two_month_run, tmp_path):
         'instant_utc': '2026-11-17T14:25:00+00:00', 'source': 'declared 09:25 ET',
     }
     assert base['bars']['premarket_last'] < '2026-11-17T09:25:00'
+    for day, row in _lines(two_month_run, 'IWM').items():
+        assert row['cutoff']['source'] == 'declared 09:25 ET', day
+        assert row['bars']['premarket_bars'] > 0, day
+        assert row['bars']['premarket_last'] < f'{day}T09:25:00', (day, row['bars']['premarket_last'])
     higher = round(base['pre_high'] + 0.5, 2)
 
     at_cutoff = tmp_path / 'at'
