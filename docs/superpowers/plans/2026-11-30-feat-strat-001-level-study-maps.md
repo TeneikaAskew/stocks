@@ -2,7 +2,7 @@
 feat_id: FEAT-STRAT-001
 spec: docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-maps-r2.md
 branch: feature/feat-strat-001-level-study-maps
-pr: null
+pr: 2179
 status: ready
 ---
 
