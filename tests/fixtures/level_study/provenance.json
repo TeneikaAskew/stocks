@@ -1,0 +1,33 @@
+{
+ "read_on": "2026-11-30",
+ "bars": {
+  "dir": "bars",
+  "source": "the level study record's pinned IWM one-minute export (intraday-bars/v1/1min, docs/research/2026-11-29-intraday-brief-level-study), months 2023-07 to 2026-11",
+  "note": "each month re-encoded for the fixture as IWM-manifest.json fixture_note says (bars at or after 16:00 ET and the data_source column dropped, zstd); source_sha256 per month is the export file's, sha256 this file's; the basis block (measured sessions) is the export's",
+  "test": "tests/scripts/test_level_study_maps.py::test_bars_fixture_is_signed"
+ },
+ "daily": {
+  "file": "daily/<TICKER>-daily.csv",
+  "table": "market_data_daily",
+  "query": "SELECT ticker, date, open, high, low, close, volume, atr_14, atr_5 FROM market_data_daily WHERE ticker IN ('IWM','QQQ','SPY') AND date BETWEEN '2022-10-01' AND '2026-11-18' ORDER BY ticker, date",
+  "via": "scripts/db_query_cr.sh (read-only, rolled back)",
+  "execution": "db-query-n48wd",
+  "rows": 3111,
+  "note": "split per ticker, the ticker column dropped"
+ },
+ "stored_rows": {
+  "file": "stored_rows_2026-10-01_2026-11-18.csv",
+  "table": "premarket_analysis",
+  "query": "SELECT ticker, analysis_date, analysis_ts, run_kind, price, atr14, calls_trigger_price, calls_trigger_name, calls_stop_price, calls_stop_name, calls_t1_price, calls_plan_t1_price, puts_trigger_price, puts_trigger_name, puts_stop_price, puts_stop_name, puts_t1_price, puts_plan_t1_price, outcome_resolver_version, level_basis::text AS level_basis FROM premarket_analysis WHERE run_kind = 'live' AND analysis_date BETWEEN '2026-10-01' AND '2026-11-18' AND ticker IN ('IWM','QQQ','SPY') ORDER BY ticker, analysis_date",
+  "via": "scripts/db_query_cr.sh (read-only, rolled back)",
+  "execution": "db-query-n48wd",
+  "rows": 105,
+  "rows_with_level_basis": 21,
+  "note": "level_basis is NULL on every live row before 2026-11-11; the 2026-11-15 rows are Sunday rows (run_kind live, built 21:01 ET, no premarket.fetched_at)"
+ },
+ "level_param_policy": {
+  "file": "level_param_policy.json",
+  "source": "gcp/schema.sql, the level_param_policy seed INSERT (34 rows, every one effective 2015-01-02)",
+  "test": "tests/scripts/test_level_study_maps.py::test_policy_fixture_matches_schema_seed"
+ }
+}
