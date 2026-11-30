@@ -2,7 +2,7 @@
 feat_id: FEAT-SIGNAL-001
 spec: docs/superpowers/specs/2026-11-30-feat-signal-001-misprint-aware-consumers-r3.md
 branch: feature/feat-signal-001-misprint-aware-r3
-pr: null
+pr: 2178
 status: ready
 ---
 
@@ -107,6 +107,6 @@ Spec: § done_when 13. Advances done_when[13].
 ## Task 14: close
 Spec: § Done when. Closes done_when[14].
 - [x] Update the 02-FEATURE-CATALOG FEAT-SIGNAL-001 record (Status, Last reviewed)
-- [x] Add this PR to 12-PR-ISSUE-TRACEABILITY (its number replaces #PRNUM once the PR opens)
+- [x] Add this PR to 12-PR-ISSUE-TRACEABILITY (as #2178)
 - [x] Docs audit reports nothing new over origin/main (`python3 scripts/maintenance/docs_audit.py`) (313 findings on the branch and 313 on origin/main, none new: the spec's site_source_notes route clears 03-SITE-TRACEABILITY through the two updated FEAT-SIGNAL-001 notes and the regenerated docs/review-evidence/site-source-snapshot.json)
 - [ ] `python3 scripts/gate/spec_gate.py --pr origin/main`
