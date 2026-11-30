@@ -1,0 +1,79 @@
+---
+feat_id: FEAT-STRAT-001
+req_ids: [REQ-REPLAY-001, REQ-REPLAY-002, REQ-DATA-001, REQ-DATA-002, REQ-DATA-003]
+issues: []
+canvases: []
+done_when:
+  - "python -m scripts.analysis.level_study.maps --tickers IWM --start 2026-11-17 --end 2026-11-17 --cutoff 09:25 --bars-dir tests/fixtures/level_study/bars --out <dir> writes one JSON line for IWM 2026-11-17 whose PUT trigger is 270.74, PUT stop 271.97, PUT spaced T1 absent, first down ATR guide 268.28, CALL trigger 272.94, CALL stop 270.74, and tests/scripts/test_level_study_maps.py::test_verified_days asserts those values and the IWM 2026-11-04 (CALL trigger 285.05; PUT trigger 278.46, PUT stop 277.41) and IWM 2026-10-28 (PUT trigger 280.57, PUT stop 280.76 gap edge, PUT T1 282.21 on the CALL side as recorded) values from the fixture bars, the three days the record verified against production rows"
+  - "tests/scripts/test_level_study_maps.py::test_production_functions_only passes: by AST, scripts/analysis/level_study/maps.py defines no function that computes a level, a trigger, a stop, a target, an ATR, a premarket extreme or a calibration value; every such value comes from lib.strat_levels.build_session_levels, lib.strat_levels.LevelParams, lib.level_calibration (trigger_window, pm_spike, pm_stale_print, level_cluster and HistoryCalibrator's frames), gcp.fetchers.fetch_market_data.premarket_snapshot, lib.indicators and lib.eastern_time, and the module's own code only selects dates, assembles inputs, declares the cutoff and writes the ledger"
+  - "tests/scripts/test_level_study_maps.py::test_walk_forward_calibration passes: for every session in a two-month fixture the calibration row the ledger records has effective_date equal to the first session of that session's week and was fit on daily and minute observations strictly before effective_date (the test feeds a frame with a sentinel value on effective_date and asserts it is absent from every fit), and the policy rows used are the level_param_policy rows the ledger names by key and version"
+  - "tests/scripts/test_level_study_maps.py::test_cutoff_is_declared passes: the premarket snapshot of each day is built from bars with ts strictly before the declared cutoff (09:25 ET by default; --cutoff recorded uses the stored premarket_analysis row's level_basis.premarket.fetched_at, and the ledger line names which), and a bar at or after the cutoff with a higher high than any earlier bar never moves the day's pre_high"
+  - "tests/scripts/test_level_study_maps.py::test_stored_rows_reconcile passes over the fixture copy of premarket_analysis rows for 2026-10-01 to 2026-11-18 (three tickers, from the bucket copy the record already used): with --cutoff recorded, the rebuilt calls_trigger_price, puts_trigger_price, the two stops and the two first targets equal the stored row's within 0.005 on at least 99% of ticker-days, and every ticker-day that differs is listed in the test output with both values and the recorded reason (rule_version refused, premarket bars missing, filter parameters absent)"
+  - "The ledger is one JSON line per ticker-day with: symbol, day, cutoff, calibration effective_date and the parameter values used, atr and its basis, reference, prior_close, pre_high, pre_low, pre_filter (spike and stale-print verdicts), and per side trigger, stop, spaced targets, unspaced targets (spacing 0), candidates with broken and in_window, the ATR guides, and the family-tagged level list (prior day, week, month, quarter, year highs, lows, closes, opens and the gap edges) the builder emitted; the run writes a manifest with the git commit, the sha256 of every input file or the query text and row count of every table read, the policy rows, the cutoff and the date range; and a second run over the same inputs produces a byte-identical ledger (tests/scripts/test_level_study_maps.py::test_reproducible)"
+  - "Reads are batched: one market_data_intraday query per ticker per calendar month and one market_data_daily query per ticker for the range, through lib.eastern_time.stored_intraday_to_eastern, never a query per day (tests/scripts/test_level_study_maps.py::test_read_shape counts queries on a fake query_fn: 3 tickers x 2 months gives 6 intraday and 3 daily reads); with --bars-dir the run reads no database at all"
+  - "The PR body reports the measured wall-clock of the command over 2017-01-03 to 2026-11-18 for the three tickers from pinned bars, the ledger's line count per ticker against the record's (IWM 4,774, QQQ 4,756, SPY 4,486 sides with a trigger), and the count and list of ticker-days whose trigger, stop or first target differs from the record's census by more than 0.005"
+  - "make test passes; gcp/premarket_brief.py, gcp/premarket_playbook_resolver.py, lib/strat_levels.py, lib/level_calibration.py and gcp/fetchers/fetch_market_data.py are not in the PR's diff; 02-FEATURE-CATALOG FEAT-STRAT-001 record shows Status and Last reviewed for this PR, 12-PR-ISSUE-TRACEABILITY lists it, the branch run of python3 scripts/maintenance/docs_audit.py reports nothing that origin/main does not, and python3 scripts/gate/spec_gate.py --pr origin/main passes"
+status: draft
+supersedes: null
+---
+
+# The level study in the repository, part 1: the 09:25 map for any date, from production code
+
+## Problem
+
+The level study record (`docs/research/2026-11-29-intraday-brief-level-study/`, #2158) rebuilt the brief's 09:25 map for every session of SPY, QQQ and IWM from 2017 to 2026: 14,016 sides with a trigger, the census every experiment in the record stands on. It did so with a scratch wrapper (`wf_ladder.py`, `reconstruct.py`, `late.py`, outside the repository) that composes the production functions, `lib.level_calibration` for the weekly walk-forward parameters, `gcp.fetchers.fetch_market_data.premarket_snapshot` for the premarket extremes and filter, and `lib.strat_levels.build_session_levels` for the map, with a 09:25 cutoff on the stored one-minute bars. Nothing in the repository can run that again. `BRIEF_AS_OF` rebuilds a brief for one date through the brief job, but its premarket cutoff is the stored row's recorded `fetched_at` (rows exist from 2026-01-20 only), its Strat clock is 08:30, and it writes a brief, not a ledger.
+
+The owner's instruction (2026-11-29): the walk-forward and the prior-month 50% tracker must be rerun from inside the repository. REQ-REPLAY-002 says the same: where a production job lacks the as-of flag an audit needs, add it to the production path rather than keep the bespoke harness. This spec is the map half; the trade rules are `docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-rules.md`.
+
+## Non-goals
+
+- No change to how any level, trigger, stop, target, ATR, premarket extreme or calibration value is computed. The module calls the production functions and nothing else computes a price (item 2 holds it by AST).
+- No change to the brief job, the playbook resolver, the level builder, the calibrator or the premarket snapshot function (item 9).
+- No current-period levels (current week, month, quarter, year highs and lows) and no opens beyond what the builder already emits. The record's E9 census added them in scratch; they are not in the production map and are not added here. The session 50% levels of E14 are derived from emitted prior-period highs and lows by the rules spec, not stored here.
+- No trades, no entries, no outcomes. The ledger is the map.
+- No production write. The command reads and writes files only.
+
+## Approaches considered
+
+1. **A study command under `scripts/analysis/level_study/` that composes the production functions with a declared cutoff and writes a ledger.** Chosen: it is the scratch wrapper rewritten against the repository's own modules, with the cutoff, the calibration date and every input hash on the ledger.
+2. Extend `BRIEF_AS_OF` in the brief job with a `--cutoff` and a ledger output. Rejected: the brief job writes `premarket_analysis` and posts to Discord; threading a no-write ledger mode through it touches the production path for a research need, and its 08:30 Strat clock and recorded-cutoff semantics are the live contract, not the study's.
+3. Commit the scratch census files as fixtures and skip the rebuild. Rejected: a fixture nobody can regenerate is a claim, not evidence (CLAUDE.md 3.11).
+
+## Design
+
+### 1. Module and command
+
+`scripts/analysis/level_study/__init__.py`, `maps.py`. Command:
+
+```
+python -m scripts.analysis.level_study.maps --tickers SPY,QQQ,IWM --start 2017-01-03 --end 2026-11-18 \
+    --cutoff 09:25 --out <dir> [--bars-dir <dir>] [--daily-dir <dir>] [--cutoff recorded]
+```
+
+Inputs: one-minute bars and daily bars, from `market_data_intraday` and `market_data_daily` through `gcp.database` and `lib.eastern_time.stored_intraday_to_eastern` (one intraday query per ticker-month, one daily query per ticker), or from parquet files under `--bars-dir` and `--daily-dir` for a pinned run. Policy rows from `level_param_policy` as of each calibration date, or from a committed copy under `--policy`.
+
+### 2. Per session
+
+For each NYSE session in the range (`lib.eastern_time.session_schedule`):
+
+1. **Calibration.** The parameters in force are the weekly walk-forward fit the production calibrator makes: effective at the first session of the week, fit on daily and minute observations strictly before that date, through `lib.level_calibration` (`trigger_window`, `pm_spike`, `pm_stale_print`, `level_cluster`, over `HistoryCalibrator`'s normalized frames). One fit per week, cached. The ledger names the effective date, the policy rows by key and version, and every parameter value.
+2. **Premarket snapshot.** `gcp.fetchers.fetch_market_data.premarket_snapshot(ticker, session_date, bars, prior, level_params, cutoff, recorded_filter=...)` over the day's bars from 04:00 ET to strictly before the cutoff, with the calibrated filter. Default cutoff 09:25 ET, the study's; `--cutoff recorded` reads the stored row's `level_basis.premarket.fetched_at` where a row exists (2026-01-20 onward) so the rebuild can be reconciled against production (item 5).
+3. **Map.** `lib.strat_levels.build_session_levels(ticker, day, history, atrs, snapshot, params)`, twice: with the calibrated spacing and with spacing 0, so the ledger carries both the spaced targets the brief publishes and the unspaced rungs the record's E12 to E13 used. The ATR guides come from the builder's own level map.
+4. **Ledger line.** Everything item 6 lists, in the builder's own units, no rounding.
+
+### 3. Reproducibility
+
+The run writes `manifest.json`: git commit, command line, cutoff, date range, policy rows, and for every input file its sha256 or for every table read the query text and row count. A second run over the same inputs is byte-identical (item 6). The record's census files are not committed; the fixture is one ticker-month of bars and the three verified days plus the 2026-10-01 to 2026-11-18 stored rows already in the bucket copy the record used.
+
+### 4. Capacity (CLAUDE.md rule 0)
+
+- Volume: 3 tickers x about 2,480 sessions; about 143 ticker-months of one-minute bars (about 2.0 million rows per ticker); daily bars about 2,500 rows per ticker.
+- Velocity: 143 intraday reads and 3 daily reads for the full range; zero writes to any table.
+- Wall-clock: the scratch wrapper measured about 220 s per ticker for the full range at one cutoff on this container; the expectation is under 15 minutes for three tickers, reported in the PR body (item 8). No Cloud Run job, no scheduler; the command runs where the bars are readable.
+- Cost: $0 new.
+
+## Risks
+
+- `market_data_intraday` holds two timestamp conventions before 2026-09-28 (CLAUDE.md 3.9); the read goes through `stored_intraday_to_eastern`, and item 5's reconciliation against stored rows and item 1's verified days are the check that the framing is right. A pinned parquet run (`--bars-dir`) bypasses the table and is the reference for the record's numbers.
+- The weekly calibration fit on history can differ from the parameters the live brief recorded on a given day (the live calibrator ran on the data it had then). Item 5 bounds the difference on the 2026 rows and lists every exception; the ledger records which parameters it used so no number is unexplained.
+- The AST test (item 2) can be satisfied by moving a computation into a helper module. The test walks every module under `scripts/analysis/level_study/`.
