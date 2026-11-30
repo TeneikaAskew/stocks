@@ -633,6 +633,68 @@ def test_bars_dir_reads_no_database(tmp_path):
     assert maps.main(argv, query_fn=query_fn) == 0
 
 
+# ── done_when[7]: the census reconciliation report ──────────────────────
+
+def _write_jsonl(path: Path, rows: list) -> Path:
+    path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    return path
+
+
+def test_census_reconciliation_counts(tmp_path, capsys):
+    """reconcile_census prints done_when[7]'s counts with what each counts:
+    the run's wall-clock from its stderr (the manifest holds no clock), the
+    ledger days the census lacks grouped by the reason on their lines, and
+    the sides with a trigger in the ledger (every line, and the days in
+    both), in the census and in the record's ladder dump, whose lines are
+    sides with a trigger or without."""
+    from scripts.analysis.level_study import reconcile_census as rc
+
+    def side(trigger, stop=None, t1=None):
+        return {'trigger': trigger, 'stop': stop, 'targets': [{'price': t1}] if t1 is not None else []}
+
+    def line(day, status, bars_status, prior_bars_status, call, put):
+        return {'symbol': 'XYZ', 'day': day, 'status': status, 'bars': {'status': bars_status},
+                'premarket_status': 'ok' if bars_status == 'ok' else 'premarket_unavailable',
+                'prior_session': {'day': None, 'bars_status': prior_bars_status},
+                'sides': {'CALL': call, 'PUT': put}}
+
+    ledger = _write_jsonl(tmp_path / 'maps-XYZ.jsonl', [
+        line('2020-01-02', 'ok', 'ok', 'ok', side(101.0, 99.0, 102.0), side(None)),
+        line('2020-01-03', 'ok', 'not_measured:odd', 'ok', side(101.5, 99.5), side(None)),
+        line('2020-01-06', 'stale_daily', 'ok', 'not_measured:odd', side(None), side(None)),
+    ])
+    (tmp_path / 'manifest.json').write_text(json.dumps({'git_commit': 'c' * 40, 'git_tracked_changes': False}))
+    census = _write_jsonl(tmp_path / 'census-XYZ.jsonl', [
+        {'day': '2020-01-02', 'sides': {'CALL': side(101.0, 99.0, 102.0), 'PUT': side(None)}}])
+    ladder = _write_jsonl(tmp_path / 'ladder-XYZ.jsonl', [
+        {'day': '2020-01-02', 'side': 'CALL', 'trigger': 101.0},
+        {'day': '2020-01-02', 'side': 'PUT', 'trigger': None}])
+    run_log = tmp_path / 'run.log'
+    run_log.write_text("ABC: 9 lines, 9 sides with a trigger, 9 days with a premarket snapshot, 1 weekly fits, 7.0 s\n"
+                       "XYZ: 3 lines, 2 sides with a trigger, 1 days with a premarket snapshot, 1 weekly fits, 1.5 s\n"
+                       "wrote /somewhere in 8.6 s\n")
+    out_json = tmp_path / 'result.json'
+    assert rc.main(['--ledger', str(ledger), '--census', str(census), '--ladder', str(ladder),
+                    '--run-log', str(run_log), '--json', str(out_json)]) == 0
+    printed = capsys.readouterr().out
+    result = json.loads(out_json.read_text())
+    assert result['differing_days'] == 0 and result['ledger_only'] == ['2020-01-03', '2020-01-06']
+    assert result['ledger_published_sides'] == 2
+    assert result['ledger_published_sides_in_both'] == 1
+    assert result['census_published_sides'] == 1
+    assert result['ladder'] == {'lines': 2, 'days': 1, 'published_sides': 1}
+    assert result['wall_clock'] == {'ticker': 'XYZ', 'ticker_seconds': 1.5, 'run_seconds': 8.6}
+    assert result['ledger_commit'] == {'git_commit': 'c' * 40, 'git_tracked_changes': False}
+    groups = {(g['status'], g['bars_status'], g['prior_bars_status']): g for g in result['ledger_only_groups']}
+    assert groups[('ok', 'not_measured:odd', 'ok')]['days'] == ['2020-01-03']
+    assert groups[('ok', 'not_measured:odd', 'ok')]['published_sides'] == 1
+    assert groups[('stale_daily', 'ok', 'not_measured:odd')]['days'] == ['2020-01-06']
+    assert groups[('stale_daily', 'ok', 'not_measured:odd')]['published_sides'] == 0
+    assert 'XYZ took 1.5 s of a 8.6 s run' in printed
+    assert 'one per side' in printed and 'with a trigger or without' in printed
+    assert 'every NYSE session' in printed and 'the days the record' in printed
+
+
 # ── fixtures stay what they claim to be ──────────────────────────────────
 
 def test_policy_fixture_matches_schema_seed():
