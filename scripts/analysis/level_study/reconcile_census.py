@@ -111,9 +111,12 @@ def ledger_only_groups(ledger: Dict[str, dict], days: List[str]) -> List[dict]:
 def group_reason(group: dict) -> str:
     """What a ledger-only group's lines say, in a sentence."""
     if group['status'] == 'session_bars_unavailable':
+        # wf_ladder.py and census.py check the prior session before the
+        # premarket bars, so the first check that skipped the day is named.
+        census_why = ("at its first check: the prior session was not in its daily frame"
+                      if group['prior_bars_status'] not in (None, 'ok') else "because they had no premarket bars")
         return (f"session_bars_unavailable: the session's own bars are not kept ({group['bars_status']}), "
-                f"so its premarket is not read and no map is built; the census skipped these days because "
-                f"they had no premarket bars")
+                f"so its premarket is not read and no map is built; the census skipped these days {census_why}")
     if group['status'] == 'stale_daily':
         return (f"stale_daily: the prior session's daily bar is missing (its bars: "
                 f"{group['prior_bars_status']}), so the builder publishes no level; the census skipped these "
