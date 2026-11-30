@@ -123,6 +123,43 @@ def test_skipped_sides_stay_on_the_ledger(tmp_path):
     assert ledger5[ledger5.side == "CALL"].iloc[0].stop_rule == "five-minute-floored-v1"
 
 
+def test_a_day_whose_map_status_is_not_ok_stays_on_the_ledger_with_that_status(tmp_path):
+    """The maps command's ledger writes ``status`` on every line (the census ledgers carry none:
+    each of their records is a map). A side on a day whose status is not 'ok' is not a trade, even
+    when its map has a trigger, and its row carries the status as its reason; a blank line (no
+    atr, no sides) is read and kept the same way."""
+    census = json.loads((FIXTURES / "maps" / "IWM.jsonl").read_text().splitlines()[0])
+    blank_side = {"trigger": None, "stop": None, "targets": [], "reason": "stale_daily"}
+    lines = [
+        dict(census, status="ok"),
+        dict(census, day="2026-11-18", status="rule_version_refused"),
+        dict(census, day="2026-11-19", status="stale_daily", sides={"CALL": blank_side, "PUT": blank_side}),
+        {"symbol": "IWM", "day": "2026-11-20", "status": "no_daily_history", "atr": None, "sides": None},
+    ]
+    maps = tmp_path / "maps"
+    maps.mkdir()
+    (maps / "maps-IWM.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+    ledger, manifest = _run_trades(tmp_path / "out", maps=maps)
+    assert len(ledger) == 8 and manifest["rows"] == 8
+    by_day = {day: frame.set_index("side") for day, frame in ledger.groupby("day")}
+    reference, _ = _run_trades(tmp_path / "census")
+    # The ok day's rows equal the census-schema run's value for value (n_bars reads back as float in
+    # a ledger whose other days hold NaN there, hence no dtype check).
+    pd.testing.assert_frame_equal(by_day["2026-11-17"].reset_index()[reference.columns], reference, check_dtype=False)
+    for day, status in (("2026-11-18", "rule_version_refused"), ("2026-11-19", "stale_daily"),
+                        ("2026-11-20", "no_daily_history")):
+        for side in ("CALL", "PUT"):
+            row = by_day[day].loc[side]
+            assert row.skip_reason == status and row.entry_status == "not_run" and not row.traded, (day, side)
+            assert np.isnan(row.fill) and np.isnan(row.stop) and np.isnan(row.ratchet_r), (day, side)
+    assert by_day["2026-11-18"].loc["CALL"].trigger == pytest.approx(272.94)  # the map is kept, not traded
+    assert np.isnan(by_day["2026-11-20"].loc["PUT"].atr) and np.isnan(by_day["2026-11-20"].loc["PUT"].trigger)
+    for bad in (None, ""):
+        (maps / "maps-IWM.jsonl").write_text(json.dumps(dict(census, status=bad)) + "\n")
+        with pytest.raises(ValueError):
+            trades.read_maps(maps)
+
+
 def test_unknown_rule_is_refused(tmp_path):
     argv = ["--maps", str(FIXTURES / "maps"), "--bars-dir", str(FIXTURES / "bars"), "--entry", "confirmed-close-v2",
             "--filter", "day-type-v1", "--stop", "structural-v1", "--exits", EXITS, "--touch", "raw",

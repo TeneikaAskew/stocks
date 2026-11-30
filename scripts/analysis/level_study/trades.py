@@ -20,7 +20,11 @@ Inputs
 with ``trigger``, ``stop`` (price or null) and ``targets`` (a list of
 ``{"price": ...}`` in ladder order). A file, or a directory of ``*.jsonl``
 files. The census ledgers of the study record carry exactly this schema and
-the maps command's ledger keeps these keys.
+the maps command's ledger keeps these keys. The maps command's ledger also
+writes ``status`` on every line: a day whose status is not ``ok`` has no map
+to trade (its line may hold no ``atr`` and no ``sides``), and both its sides
+are rows with that status as their reason. A census record carries no status:
+each one is a map.
 
 ``--bars-dir``: ``<SYMBOL>-YYYY-MM.parquet`` files of stored 1-minute bars
 with ``ts`` (tz-aware UTC), ``open``, ``high``, ``low``, ``close``. A
@@ -36,10 +40,11 @@ and the session's flagged bar-side count are on every row.
 Ledger (CLAUDE.md 3.7)
 ----------------------
 A side that is not traded stays on the ledger with ``entry_status`` and
-``skip_reason`` (no_trigger, opened_through, no_cross, late_cross,
-opposite_printed_first, late_and_flat, opposite_trigger_unavailable,
-no_stop, fill_beyond_stop, no_targets, no_bars). A value a side does not
-have is NaN, never 0. No costs, no slippage, no sizing: R only.
+``skip_reason`` (the map's status when it is not ``ok``, no_trigger,
+opened_through, no_cross, late_cross, opposite_printed_first, late_and_flat,
+opposite_trigger_unavailable, no_stop, fill_beyond_stop, no_targets,
+no_bars). A value a side does not have is NaN, never 0. No costs, no
+slippage, no sizing: R only.
 """
 from __future__ import annotations
 
@@ -73,8 +78,27 @@ NOT_RUN = "not_run"
 
 # ─── Maps ─────────────────────────────────────────────────────────────────
 
+MAP_OK = "ok"
+
+
+def map_status(record: dict) -> str:
+    """The day's map status: the maps command's ``status``; a census record
+    carries none, and each census record is a map (``ok``)."""
+    if "status" not in record:
+        return MAP_OK
+    return record["status"]
+
+
 def _check_record(record: dict, where: str) -> None:
-    for key in ("symbol", "day", "atr", "sides"):
+    for key in ("symbol", "day"):
+        if key not in record:
+            raise ValueError(f"{where}: map record lacks {key!r}")
+    status = map_status(record)
+    if not isinstance(status, str) or not status:
+        raise ValueError(f"{where}: status {status!r} is not a map status")
+    if status != MAP_OK:
+        return  # no map to trade: the run keeps both sides with the status as their reason
+    for key in ("atr", "sides"):
         if key not in record:
             raise ValueError(f"{where}: map record lacks {key!r}")
     for side in SIDES:
@@ -234,10 +258,11 @@ def _targets(record_side: dict) -> list[float]:
 
 def _empty_row(symbol: str, day: str, side: str, record: dict, choices: dict, touch_source: str,
                touch_flagged: Optional[int], n_bars: Optional[int]) -> dict:
-    record_side = record["sides"][side]
+    # A day whose map status is not ok may carry no atr and no sides: those values are NaN.
+    record_side = (record.get("sides") or {}).get(side) or {"trigger": None, "stop": None, "targets": []}
     targets = _targets(record_side)
     row = {
-        "symbol": symbol, "day": day, "side": side, "atr": float(record["atr"]),
+        "symbol": symbol, "day": day, "side": side, "atr": _price_or_nan(record.get("atr")),
         "trigger": _price_or_nan(record_side["trigger"]), "brief_stop": _price_or_nan(record_side["stop"]),
         "n_bars": n_bars if n_bars is not None else np.nan,
         "entry_rule": choices["entry"], "entry_status": NOT_RUN, "skip_reason": "", "traded": False,
@@ -367,6 +392,13 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
         log(f"{symbol}: {len(days)} map days, {len(sessions)} sessions with bars")
         for day in sorted(days):
             record = days[day]
+            status = map_status(record)
+            if status != MAP_OK:
+                for side in SIDES:
+                    row = _empty_row(symbol, day, side, record, choices, touch_source, None, None)
+                    row["skip_reason"] = status
+                    rows.append(row)
+                continue
             if day not in sessions:
                 for side in SIDES:
                     row = _empty_row(symbol, day, side, record, choices, touch_source, None, None)
