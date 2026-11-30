@@ -131,12 +131,13 @@ def test_unmeasured_session_and_the_session_after(tmp_path):
     225.97 while the highs agree), although its bars are whole. The record's
     composition, which this command keeps, drops a session the export does
     not vouch for: no premarket bars and no daily bar from it. So on
-    2017-01-20 the line names that reason and the builder has no premarket
-    snapshot (its no-snapshot map, reference the prior close), and on
-    2017-01-23 the daily history's last bar is 2017-01-19, two sessions back:
-    lib.strat_levels.build_session_levels marks the day stale_daily by
-    daily_data_freshness and publishes no level. The census wrote neither
-    day; the ledger writes both with the reason on the line (CLAUDE.md 3.7)."""
+    2017-01-20 no map is built: the line's status is session_bars_unavailable
+    with the export's reason in bars.status and no side a consumer could
+    trade. On 2017-01-23 the daily history's last bar is 2017-01-19, two
+    sessions back: lib.strat_levels.build_session_levels marks the day
+    stale_daily by daily_data_freshness and publishes no level. The census
+    wrote neither day; the ledger writes both with the reason on the line
+    (CLAUDE.md 3.7)."""
     manifest = json.loads((BARS / 'SPY-manifest.json').read_text())
     assert manifest['months']['2017-01']['basis']['not_measured'] == {'2017-01-20': 'odd'}
     for day in ('2017-01-19', '2017-01-20', '2017-01-23'):
@@ -155,19 +156,14 @@ def test_unmeasured_session_and_the_session_after(tmp_path):
     assert before['bars']['premarket_bars'] == 136
 
     unmeasured = rows['2017-01-20']
+    assert unmeasured['status'] == 'session_bars_unavailable'
     assert unmeasured['bars']['status'] == 'not_measured:odd'
-    assert unmeasured['bars']['premarket'] == 'session_bars_not_kept'
-    assert unmeasured['bars']['premarket_bars'] == 0 and unmeasured['bars']['premarket_last'] is None
-    assert unmeasured['status'] == 'ok'
-    assert unmeasured['last_bar_date'] == '2017-01-19'
+    assert unmeasured['bars']['premarket'] is None, "the premarket of bars the run drops is not read"
+    assert unmeasured['bars']['premarket_bars'] is None and unmeasured['bars']['premarket_last'] is None
     assert unmeasured['prior_session'] == {'day': '2017-01-19', 'bars_status': 'ok', 'in_daily': True}
-    assert unmeasured['premarket_status'] == 'premarket_unavailable'
-    assert unmeasured['pre_high'] is None and unmeasured['pre_low'] is None
-    assert unmeasured['pre_filter'] is None
-    last_close = _session_bars('SPY', '2017-01', '2017-01-19').query('minute == 959')['close'].item()
-    assert unmeasured['prior_close'] == pytest.approx(last_close)
-    assert unmeasured['reference_source'] == 'prior_close'
-    assert unmeasured['reference'] == unmeasured['prior_close']
+    assert unmeasured['sides'] is None and unmeasured['levels'] == [] and unmeasured['guides'] is None
+    for key in ('premarket_status', 'pre_high', 'pre_low', 'pre_filter', 'reference', 'prior_close', 'atr'):
+        assert unmeasured[key] is None, key
 
     after = rows['2017-01-23']
     assert after['status'] == 'stale_daily'
@@ -187,7 +183,7 @@ def test_unmeasured_session_and_the_session_after(tmp_path):
     run = json.loads((out / 'manifest.json').read_text())['results']['SPY']
     assert run['excluded_sessions'] == {'2017-01-20': 'not_measured:odd'}
     assert run['bars_status'] == {'not_measured:odd': 1, 'ok': 2}
-    assert run['status'] == {'ok': 2, 'stale_daily': 1}
+    assert run['status'] == {'ok': 1, 'session_bars_unavailable': 1, 'stale_daily': 1}
 
 
 # ── done_when[1]: production functions only, by AST ──────────────────────
@@ -643,25 +639,25 @@ def _write_jsonl(path: Path, rows: list) -> Path:
 def test_census_reconciliation_counts(tmp_path, capsys):
     """reconcile_census prints done_when[7]'s counts with what each counts:
     the run's wall-clock from its stderr (the manifest holds no clock), the
-    ledger days the census lacks grouped by the reason on their lines, and
-    the sides with a trigger in the ledger (every line, and the days in
-    both), in the census and in the record's ladder dump, whose lines are
-    sides with a trigger or without."""
+    ledger days the census lacks grouped by the reason their lines give and
+    totalled by status, and the sides with a trigger in the ledger (every
+    line, and the days in both), in the census and in the record's ladder
+    dump, whose lines are sides with a trigger or without."""
     from scripts.analysis.level_study import reconcile_census as rc
 
     def side(trigger, stop=None, t1=None):
         return {'trigger': trigger, 'stop': stop, 'targets': [{'price': t1}] if t1 is not None else []}
 
-    def line(day, status, bars_status, prior_bars_status, call, put):
-        return {'symbol': 'XYZ', 'day': day, 'status': status, 'bars': {'status': bars_status},
-                'premarket_status': 'ok' if bars_status == 'ok' else 'premarket_unavailable',
-                'prior_session': {'day': None, 'bars_status': prior_bars_status},
-                'sides': {'CALL': call, 'PUT': put}}
+    def line(day, status, bars_status, premarket, prior_bars_status, sides):
+        return {'symbol': 'XYZ', 'day': day, 'status': status,
+                'bars': {'status': bars_status, 'premarket': premarket},
+                'prior_session': {'day': None, 'bars_status': prior_bars_status}, 'sides': sides}
 
     ledger = _write_jsonl(tmp_path / 'maps-XYZ.jsonl', [
-        line('2020-01-02', 'ok', 'ok', 'ok', side(101.0, 99.0, 102.0), side(None)),
-        line('2020-01-03', 'ok', 'not_measured:odd', 'ok', side(101.5, 99.5), side(None)),
-        line('2020-01-06', 'stale_daily', 'ok', 'not_measured:odd', side(None), side(None)),
+        line('2020-01-02', 'ok', 'ok', 'ok', 'ok', {'CALL': side(101.0, 99.0, 102.0), 'PUT': side(None)}),
+        line('2020-01-03', 'session_bars_unavailable', 'not_measured:odd', None, 'ok', None),
+        line('2020-01-06', 'stale_daily', 'ok', 'ok', 'not_measured:odd', {'CALL': side(None), 'PUT': side(None)}),
+        line('2020-01-07', 'ok', 'ok', 'no_premarket_bars', 'ok', {'CALL': side(101.5, 99.5), 'PUT': side(None)}),
     ])
     (tmp_path / 'manifest.json').write_text(json.dumps({'git_commit': 'c' * 40, 'git_tracked_changes': False}))
     census = _write_jsonl(tmp_path / 'census-XYZ.jsonl', [
@@ -671,30 +667,34 @@ def test_census_reconciliation_counts(tmp_path, capsys):
         {'day': '2020-01-02', 'side': 'PUT', 'trigger': None}])
     run_log = tmp_path / 'run.log'
     run_log.write_text("ABC: 9 lines, 9 sides with a trigger, 9 days with a premarket snapshot, 1 weekly fits, 7.0 s\n"
-                       "XYZ: 3 lines, 2 sides with a trigger, 1 days with a premarket snapshot, 1 weekly fits, 1.5 s\n"
+                       "XYZ: 4 lines, 2 sides with a trigger, 2 days with a premarket snapshot, 1 weekly fits, 1.5 s\n"
                        "wrote /somewhere in 8.6 s\n")
     out_json = tmp_path / 'result.json'
     assert rc.main(['--ledger', str(ledger), '--census', str(census), '--ladder', str(ladder),
                     '--run-log', str(run_log), '--json', str(out_json)]) == 0
     printed = capsys.readouterr().out
     result = json.loads(out_json.read_text())
-    assert result['differing_days'] == 0 and result['ledger_only'] == ['2020-01-03', '2020-01-06']
+    assert result['differing_days'] == 0
+    assert result['ledger_only'] == ['2020-01-03', '2020-01-06', '2020-01-07']
     assert result['ledger_published_sides'] == 2
     assert result['ledger_published_sides_in_both'] == 1
     assert result['census_published_sides'] == 1
     assert result['ladder'] == {'lines': 2, 'days': 1, 'published_sides': 1}
     assert result['wall_clock'] == {'ticker': 'XYZ', 'ticker_seconds': 1.5, 'run_seconds': 8.6}
     assert result['ledger_commit'] == {'git_commit': 'c' * 40, 'git_tracked_changes': False}
-    groups = {(g['status'], g['bars_status'], g['prior_bars_status']): g for g in result['ledger_only_groups']}
-    assert groups[('ok', 'not_measured:odd', 'ok')]['days'] == ['2020-01-03']
-    assert groups[('ok', 'not_measured:odd', 'ok')]['published_sides'] == 1
-    assert groups[('stale_daily', 'ok', 'not_measured:odd')]['days'] == ['2020-01-06']
-    assert groups[('stale_daily', 'ok', 'not_measured:odd')]['published_sides'] == 0
-    assert result['ledger_only_kinds'] == {'bars_not_kept': {'days': 1, 'published_sides': 1},
-                                           'stale_daily': {'days': 1, 'published_sides': 0}}
+    assert result['ledger_only_by_status'] == {
+        'ok': {'days': 1, 'published_sides': 1},
+        'session_bars_unavailable': {'days': 1, 'published_sides': 0},
+        'stale_daily': {'days': 1, 'published_sides': 0}}
+    groups = {(g['status'], g['bars_status'], g['premarket'], g['prior_bars_status']): g['days']
+              for g in result['ledger_only_groups']}
+    assert groups == {('session_bars_unavailable', 'not_measured:odd', None, 'ok'): ['2020-01-03'],
+                      ('stale_daily', 'ok', 'ok', 'not_measured:odd'): ['2020-01-06'],
+                      ('ok', 'ok', 'no_premarket_bars', 'ok'): ['2020-01-07']}
     assert 'XYZ took 1.5 s of a 8.6 s run' in printed
     assert 'one per side' in printed and 'with a trigger or without' in printed
     assert 'every NYSE session' in printed and 'the days the record' in printed
+    assert "no map is built" in printed and 'premarket no_premarket_bars' in printed
 
 
 # ── fixtures stay what they claim to be ──────────────────────────────────

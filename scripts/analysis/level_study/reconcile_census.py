@@ -14,7 +14,8 @@ its trigger, stop or first spaced target on either side is present in one file
 and absent in the other, or present in both and apart by more than the
 tolerance. Days present in one file only are counted and listed separately;
 the ledger's are grouped by the reason their own lines give (status,
-bars.status, prior_session.bars_status).
+bars.status, bars.premarket, prior_session.bars_status) and totalled by
+status.
 
 The counts, each printed with what it counts:
 - the run's wall-clock, from the maps run's stderr (--run-log): the manifest
@@ -94,43 +95,33 @@ def ladder_counts(path) -> dict:
 
 def ledger_only_groups(ledger: Dict[str, dict], days: List[str]) -> List[dict]:
     """The ledger days the census lacks, grouped by the reason their lines
-    give: (status, bars.status, prior_session.bars_status)."""
+    give: (status, bars.status, bars.premarket, prior_session.bars_status)."""
     groups: Dict[tuple, List[str]] = {}
     for day in days:
         rec = ledger[day]
-        key = (rec.get('status'), (rec.get('bars') or {}).get('status'),
+        bars = rec.get('bars') or {}
+        key = (rec.get('status'), bars.get('status'), bars.get('premarket'),
                (rec.get('prior_session') or {}).get('bars_status'))
         groups.setdefault(key, []).append(day)
-    return [{'status': k[0], 'bars_status': k[1], 'prior_bars_status': k[2], 'days': v,
+    return [{'status': k[0], 'bars_status': k[1], 'premarket': k[2], 'prior_bars_status': k[3], 'days': v,
              'published_sides': published_sides({d: ledger[d] for d in v})}
             for k, v in sorted(groups.items(), key=lambda kv: (-len(kv[1]), str(kv[0])))]
 
 
-def group_kind(group: dict) -> str:
-    """stale_daily (the builder's verdict on a missing prior daily bar),
-    bars_not_kept (the session's own bars were dropped, the map built with
-    no premarket snapshot), or other."""
-    if group['status'] == 'stale_daily':
-        return 'stale_daily'
-    if group['status'] == 'ok' and group['bars_status'] not in (None, 'ok'):
-        return 'bars_not_kept'
-    return 'other'
-
-
 def group_reason(group: dict) -> str:
     """What a ledger-only group's lines say, in a sentence."""
-    kind = group_kind(group)
-    if kind == 'stale_daily':
-        own = ('' if group['bars_status'] in (None, 'ok')
-               else f"; the session's own bars were not kept either ({group['bars_status']})")
+    if group['status'] == 'session_bars_unavailable':
+        return (f"session_bars_unavailable: the session's own bars are not kept ({group['bars_status']}), "
+                f"so its premarket is not read and no map is built; the census skipped these days because "
+                f"they had no premarket bars")
+    if group['status'] == 'stale_daily':
         return (f"stale_daily: the prior session's daily bar is missing (its bars: "
-                f"{group['prior_bars_status']}), so the builder publishes no level{own}; the census skipped "
-                f"these days because the prior session was not in its daily frame")
-    if kind == 'bars_not_kept':
-        return (f"the session's own bars were not kept ({group['bars_status']}), so there is no 09:25 "
-                f"premarket snapshot and the line holds the builder's no-snapshot map (reference: the "
-                f"prior close); the census skipped these days because they had no premarket bars")
-    return f"status {group['status']}, bars {group['bars_status']}, prior session's bars {group['prior_bars_status']}"
+                f"{group['prior_bars_status']}), so the builder publishes no level; the census skipped these "
+                f"days because the prior session was not in its daily frame")
+    if group['status'] == 'ok':
+        return (f"a map whose session's bars are kept, premarket {group['premarket']}; the census's loop "
+                f"wrote no line for these days")
+    return f"no map: status {group['status']}, bars {group['bars_status']}"
 
 
 def run_wall_clock(path, ticker: Optional[str]) -> dict:
@@ -170,16 +161,16 @@ def reconcile(ledger: Dict[str, dict], census: Dict[str, dict], tolerance: float
                               'ledger_premarket_status': ledger[day].get('premarket_status')})
     ledger_only = sorted(set(ledger) - set(census))
     groups = ledger_only_groups(ledger, ledger_only)
-    by_kind: Dict[str, List[str]] = {}
+    by_status: Dict[str, List[str]] = {}
     for group in groups:
-        by_kind.setdefault(group_kind(group), []).extend(group['days'])
+        by_status.setdefault(str(group['status']), []).extend(group['days'])
     return {
         'ledger_days': len(ledger), 'census_days': len(census), 'days_in_both': len(both),
         'ledger_first_day': min(ledger) if ledger else None, 'ledger_last_day': max(ledger) if ledger else None,
         'ledger_only': ledger_only, 'census_only': sorted(set(census) - set(ledger)),
         'ledger_only_groups': groups,
-        'ledger_only_kinds': {k: {'days': len(v), 'published_sides': published_sides({d: ledger[d] for d in v})}
-                              for k, v in sorted(by_kind.items())},
+        'ledger_only_by_status': {k: {'days': len(v), 'published_sides': published_sides({d: ledger[d] for d in v})}
+                                  for k, v in sorted(by_status.items())},
         'ledger_published_sides': published_sides(ledger),
         'ledger_published_sides_in_both': published_sides({d: ledger[d] for d in both}),
         'census_published_sides': published_sides(census),
@@ -250,8 +241,8 @@ def main(argv: Optional[List[str]] = None) -> int:
               f"{result['ladder']['published_sides']} with a trigger")
     print(f"days in both: {result['days_in_both']}; ledger only: {len(result['ledger_only'])}; "
           f"census only: {len(result['census_only'])}")
-    for kind, total in result['ledger_only_kinds'].items():
-        print(f"  ledger only, {kind}: {total['days']} days, {total['published_sides']} sides with a trigger")
+    for status, total in result['ledger_only_by_status'].items():
+        print(f"  ledger only, status {status}: {total['days']} days, {total['published_sides']} sides with a trigger")
     for group in result['ledger_only_groups']:
         print(f"  ledger only, {len(group['days'])} days ({group['published_sides']} sides with a trigger, "
               f"first {', '.join(group['days'][:3])}): {group_reason(group)}")

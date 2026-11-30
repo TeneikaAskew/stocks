@@ -43,12 +43,12 @@ A session whose inputs are missing is written with the reason on its line,
 never with a default (CLAUDE.md 3.7). Every NYSE session of the range gets a
 line: `bars.status` is the session's own bars (ok, the reason the run dropped
 them, such as the export's not_measured verdict, or no_bars), `bars.premarket`
-the premarket selection (session_bars_not_kept when the session's bars were
-dropped: no snapshot is built from them and the builder makes its
-no-snapshot map), `prior_session` the session before it with its bars status
-and whether the daily history holds its bar (a stale_daily line is the
-builder's daily_data_freshness verdict on that missing bar), and `status`
-the builder's status or the reason no map was built.
+the premarket selection, `prior_session` the session before it with its bars
+status and whether the daily history holds its bar (a stale_daily line is the
+builder's daily_data_freshness verdict on that missing bar), and `status` the
+builder's status or the reason no map was built: session_bars_unavailable
+whenever bars.status is not ok, since no map is built from bars the run does
+not keep, so such a line carries no side to trade.
 """
 from __future__ import annotations
 
@@ -94,11 +94,11 @@ FIT_KEYS = ('trigger_window_long_atr', 'trigger_window_short_atr', 'pm_spike_atr
             'pm_stale_print_atr', 'level_cluster_atr')
 LEDGER_SOURCE = 'offline_recalibration'
 # bars.status of a session with no bar at all in the inputs (a session
-# whose bars were read and dropped carries its own reason instead), and
-# bars.premarket of a session whose bars were dropped: its premarket is not
-# read, so no snapshot is built from bars the run does not keep.
+# whose bars were read and dropped carries its own reason instead), and the
+# status of every session whose bars.status is not ok: its premarket is not
+# read and no map is built from bars the run does not keep.
 NO_BARS = 'no_bars'
-SESSION_BARS_NOT_KEPT = 'session_bars_not_kept'
+SESSION_BARS_UNAVAILABLE = 'session_bars_unavailable'
 
 POLICY_SQL = (
     "SELECT param_key, method_id, statistic_q, lookback_sessions, min_sample, extra, "
@@ -856,6 +856,12 @@ def run_ticker(ticker: str, inputs: Inputs, policy_rows: List[dict], sched: pd.D
             recorded_filter = recorded_filter_for(stored) if recorded and blank is None else None
             if recorded and blank is None and recorded_filter is None:
                 blank = 'recorded_filter_unavailable'
+            if blank is None and bars_rec['status'] != 'ok':
+                # The run does not keep this session's bars (bars.status says
+                # why, the export's not_measured verdict among them): the
+                # premarket is not read and no map is built, so the line
+                # carries no trigger a consumer could trade.
+                blank = SESSION_BARS_UNAVAILABLE
             if blank is not None:
                 line = _blank_line(ticker, day, cutoff_rec, blank, bars_rec, prior_session,
                                    calibration, inputs, stored)
@@ -863,15 +869,8 @@ def run_ticker(ticker: str, inputs: Inputs, policy_rows: List[dict], sched: pd.D
                 prior_row = hist.iloc[-1]
                 atrs = {'atr_14': _num(prior_row.get('atr_14')), 'atr_5': _num(prior_row.get('atr_5'))}
                 prior = {'close': _num(prior_row['Close']), 'open': _num(prior_row['Open']), **atrs}
-                if bars_rec['status'] in ('ok', NO_BARS):
-                    snapshot, pm_rec = premarket_for(ticker, day, pm_sessions.get(day), cutoff_utc, prior,
-                                                     params, recorded_filter)
-                else:
-                    # The run dropped this session's bars (bars.status says
-                    # why): no snapshot is built from them, and the builder
-                    # gets none.
-                    snapshot, pm_rec = None, {'status': SESSION_BARS_NOT_KEPT, 'premarket_bars': 0,
-                                              'premarket_last': None}
+                snapshot, pm_rec = premarket_for(ticker, day, pm_sessions.get(day), cutoff_utc, prior,
+                                                 params, recorded_filter)
                 bars_rec.update({'premarket': pm_rec['status'], 'premarket_bars': pm_rec['premarket_bars'],
                                  'premarket_last': pm_rec['premarket_last']})
                 base = build_session_levels(ticker, day.date(), hist, atrs, snapshot, params)
