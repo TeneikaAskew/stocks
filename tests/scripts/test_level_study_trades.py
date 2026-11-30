@@ -279,6 +279,32 @@ def test_aggregate_reads_the_written_ledger_and_nothing_else(tmp_path):
         assert {b: int(table.loc[b, "n"]) for b in expected} == expected, name
 
 
+def test_reach_counts_target_touches_not_exits(tmp_path):
+    """#2172: two traded rows with the same exit under every rule (same bar, price, reason and R)
+    that touched different targets first. Reach is read from the ledger's <rule>_max_rung columns
+    (hold-v1's), so the T2 and T3 reach rates tell them apart even though every R is equal."""
+    base = {"day": "2026-03-02", "side": "CALL", "atr": 2.0, "trigger": 100.0, "entry_status": "entered",
+            "skip_reason": "", "traded": True, "entry_min": 10, "fill": 100.2, "stop": 99.2,
+            "T1": 101.0, "T2": 102.0, "T3": 103.0}
+    exits = {}
+    for slug in ("t1_or_loss", "ratchet", "hold"):
+        exits.update({f"{slug}_exit_bar": 389, f"{slug}_exit_price": 100.7, f"{slug}_exit_reason": "close",
+                      f"{slug}_r": 0.5})
+    rows = [dict(base, symbol="IWM", **exits, hold_max_rung=1, ratchet_max_rung=1, t1_or_loss_max_rung=1),
+            dict(base, symbol="SPY", **exits, hold_max_rung=3, ratchet_max_rung=3, t1_or_loss_max_rung=1)]
+    pd.DataFrame(rows).to_csv(tmp_path / "trades.csv", index=False)
+    assert aggregate.main(["--trades", str(tmp_path / "trades.csv"), "--out", str(tmp_path / "tables")]) == 0
+    overall = pd.read_csv(tmp_path / "tables" / "reach_rates.csv").set_index("scope").loc["overall"]
+    assert overall.n == 2
+    assert overall.t1_reach == pytest.approx(1.0)
+    assert overall.t2_reach == pytest.approx(0.5) and overall.t3_reach == pytest.approx(0.5)
+    by = pd.read_csv(tmp_path / "tables" / "reach_rates.csv")
+    by = by[by.scope == "ticker_year"].set_index("symbol")
+    assert by.loc["IWM", "t3_reach"] == pytest.approx(0.0) and by.loc["SPY", "t3_reach"] == pytest.approx(1.0)
+    mean_r = pd.read_csv(tmp_path / "tables" / "mean_r_by_period.csv")
+    assert set(mean_r[mean_r.n > 0].mean_r.round(9)) == {0.5}  # the exits alone cannot tell them apart
+
+
 def test_aggregate_refuses_a_ledger_without_the_hold_rule(tmp_path):
     ledger = _synthetic_ledger().drop(columns=["hold_r", "hold_max_rung"])
     ledger.to_csv(tmp_path / "trades.csv", index=False)
