@@ -32,10 +32,9 @@ session's bars are those from 09:30 ET to the exchange's close for that day
 (``lib.eastern_time.session_close``: 13:00 ET on a half day).
 
 ``--touch``: ``raw`` fills the rules' ``touch_high``/``touch_low`` from the
-stored high and low; ``touch-extremes`` fills them from
-``lib.bar_prints.touch_extremes`` (the misprint-aware consumers spec's helper;
-not on this tree yet, so that choice fails loudly until it lands). The choice
-and the session's flagged bar-side count are on every row.
+stored high and low, and is the one value it accepts: the clean-bar source
+arrives with the experiment spec that needs it. The choice and the session's
+flagged bar-side count (0 under raw) are on every row.
 
 Ledger (CLAUDE.md 3.7)
 ----------------------
@@ -67,7 +66,7 @@ from lib.eastern_time import ET, session_close
 
 REPO = Path(__file__).resolve().parents[3]
 
-TOUCH_SOURCES = ("raw", "touch-extremes")
+TOUCH_SOURCES = ("raw",)
 SIDES = ("CALL", "PUT")
 MAX_TARGETS = 3
 _BAR_COLUMNS = ("ts", "open", "high", "low", "close")
@@ -212,36 +211,14 @@ def sessions_by_day(bars: pd.DataFrame, days: Iterable[str]) -> dict[str, pd.Dat
 
 def touch_columns(bars: pd.DataFrame, source: str) -> tuple[pd.DataFrame, int]:
     """The session's bars with ``touch_high`` and ``touch_low`` filled from
-    *source*, and the count of flagged bar-sides. ``raw``: the stored high and
-    low, nothing flagged. ``touch-extremes``: ``lib.bar_prints.touch_extremes``,
-    expected to return a frame aligned with the bars holding ``touch_high``,
-    ``touch_low``, ``flagged_high`` and ``flagged_low``; a tree without it
-    fails here rather than falling back to the stored extremes."""
-    if source == "raw":
-        out = bars.copy()
-        out["touch_high"] = bars["high"]
-        out["touch_low"] = bars["low"]
-        return out, 0
-    if source == "touch-extremes":
-        from lib import bar_prints
-        helper = getattr(bar_prints, "touch_extremes", None)
-        if helper is None:
-            raise RuntimeError(
-                "lib.bar_prints.touch_extremes is not on this tree (the misprint-aware consumers "
-                "spec's helper); run with --touch raw until it lands")
-        touched = helper(bars)
-        for column in ("touch_high", "touch_low", "flagged_high", "flagged_low"):
-            if column not in touched.columns:
-                raise ValueError(f"touch_extremes returned no {column!r} column")
-        if len(touched) != len(bars):
-            raise ValueError(f"touch_extremes returned {len(touched)} rows for {len(bars)} bars")
-        out = bars.copy()
-        out["touch_high"] = touched["touch_high"].to_numpy(dtype=float)
-        out["touch_low"] = touched["touch_low"].to_numpy(dtype=float)
-        flagged = int(touched["flagged_high"].to_numpy(dtype=bool).sum()
-                      + touched["flagged_low"].to_numpy(dtype=bool).sum())
-        return out, flagged
-    raise ValueError(f"touch source must be one of {TOUCH_SOURCES}, got {source!r}")
+    *source*, and the count of flagged bar-sides. ``raw``, the only source:
+    the stored high and low, nothing flagged."""
+    if source not in TOUCH_SOURCES:
+        raise ValueError(f"touch source must be one of {TOUCH_SOURCES}, got {source!r}")
+    out = bars.copy()
+    out["touch_high"] = bars["high"]
+    out["touch_low"] = bars["low"]
+    return out, 0
 
 
 # ─── One side ─────────────────────────────────────────────────────────────

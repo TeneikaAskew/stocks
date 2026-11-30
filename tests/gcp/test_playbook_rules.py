@@ -1174,8 +1174,11 @@ class TestRecordTrades:
 
 # ─── 5. Touch source ──────────────────────────────────────────────────────
 
-def test_touch_source(tmp_path, monkeypatch):
-    """The rules read touch_high and touch_low only; the command fills them."""
+def test_touch_source(tmp_path):
+    """The rules read touch_high and touch_low only; the command fills them from the stored high
+    and low under --touch raw, the one value --touch accepts, and records the source and the
+    flagged bar-side count (0 under raw) on every row. The clean-bar source arrives with the
+    experiment spec that needs it, so the command neither imports nor accepts it."""
     source = (REPO / "lib" / "playbook_rules.py").read_text()
     tree = ast.parse(source)
     offenders = []
@@ -1197,38 +1200,33 @@ def test_touch_source(tmp_path, monkeypatch):
     raw, raw_flagged = trades.touch_columns(bars, "raw")
     assert raw["touch_high"].equals(bars["high"]) and raw["touch_low"].equals(bars["low"])
     assert raw_flagged == 0
+    assert trades.TOUCH_SOURCES == ("raw",)
+    for other in ("touch-extremes", "clipped"):
+        with pytest.raises(ValueError):
+            trades.touch_columns(bars, other)
 
-    calls = []
+    # The command reaches for no clean-bar helper: no import of lib.bar_prints, no touch_extremes.
+    command = ast.parse((REPO / "scripts" / "analysis" / "level_study" / "trades.py").read_text())
+    reaches = [n.lineno for n in ast.walk(command)
+               if (isinstance(n, ast.ImportFrom) and ("bar_prints" in (n.module or "")
+                                                     or any(a.name == "bar_prints" for a in n.names)))
+               or (isinstance(n, ast.Import) and any("bar_prints" in a.name for a in n.names))
+               or (isinstance(n, ast.Attribute) and n.attr == "touch_extremes")
+               or (isinstance(n, ast.Name) and n.id == "touch_extremes")
+               or (isinstance(n, ast.Constant) and n.value == "touch-extremes")]
+    assert reaches == [], reaches
 
-    def fake_touch_extremes(frame):
-        calls.append(len(frame))
-        return pd.DataFrame({
-            "ts": frame["ts"].to_numpy(), "touch_high": frame["high"].to_numpy(),
-            "touch_low": frame["low"].to_numpy(),
-            "flagged_high": np.zeros(len(frame), dtype=bool), "flagged_low": np.zeros(len(frame), dtype=bool),
-        })
-
-    import lib.bar_prints as bar_prints
-    monkeypatch.setattr(bar_prints, "touch_extremes", fake_touch_extremes, raising=False)
-    ext, ext_flagged = trades.touch_columns(bars, "touch-extremes")
-    assert calls == [len(bars)] and ext_flagged == 0
-    assert ext["touch_high"].equals(raw["touch_high"]) and ext["touch_low"].equals(raw["touch_low"])
-
-    with pytest.raises(ValueError):
-        trades.touch_columns(bars, "clipped")
-
-    # Whole ledgers: identical apart from the recorded source.
     common = ["--maps", str(FIXTURES / "maps"), "--bars-dir", str(FIXTURES / "bars"),
               "--entry", "confirmed-close-v1", "--filter", "day-type-v1", "--stop", "structural-v1",
               "--exits", "t1-or-loss-v1,ratchet-v1,hold-v1"]
+    with pytest.raises(SystemExit):
+        trades.main(common + ["--touch", "touch-extremes", "--out", str(tmp_path / "ext")])
+    assert not (tmp_path / "ext").exists()
     assert trades.main(common + ["--touch", "raw", "--out", str(tmp_path / "raw")]) == 0
-    assert trades.main(common + ["--touch", "touch-extremes", "--out", str(tmp_path / "ext")]) == 0
-    a = pd.read_csv(tmp_path / "raw" / "trades.csv")
-    b = pd.read_csv(tmp_path / "ext" / "trades.csv")
-    assert list(a["touch_source"].unique()) == ["raw"]
-    assert list(b["touch_source"].unique()) == ["touch-extremes"]
-    assert list(a["touch_flagged"].unique()) == [0] and list(b["touch_flagged"].unique()) == [0]
-    pd.testing.assert_frame_equal(a.drop(columns="touch_source"), b.drop(columns="touch_source"))
+    ledger = pd.read_csv(tmp_path / "raw" / "trades.csv")
+    assert len(ledger) == 2
+    assert list(ledger["touch_source"].unique()) == ["raw"]
+    assert list(ledger["touch_flagged"].unique()) == [0]
 
 
 # ─── 6. Import-only ───────────────────────────────────────────────────────
