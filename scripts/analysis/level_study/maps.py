@@ -761,6 +761,10 @@ def ledger_line(ticker: str, day: pd.Timestamp, cutoff_rec: dict, bars_rec: dict
             'stale_print_atr': _num((pre_params.get('pm_stale_print_atr') or {}).get('value')),
             'spike_atr': _num((pre_params.get('pm_spike_atr') or {}).get('value')),
             'source': filter_source,
+            # The snapshot's own record, verbatim (gcp.fetchers.fetch_market_data
+            # premarket_snapshot): the thresholds and what each extreme rule
+            # dropped, as a stored level_basis records them.
+            'pre_filter_params': pre_params,
         }
     rec = {
         'symbol': ticker, 'day': day.date().isoformat(), 'cutoff': cutoff_rec, 'bars': bars_rec,
