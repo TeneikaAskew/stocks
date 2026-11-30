@@ -302,7 +302,7 @@ SCRATCH_LAST_MINUTE = 15 * 60 + 59
 FLOOR_TOLERANCE = 1e-6        # in ATR: the record's prices carry ten significant digits
 RECONCILE = FIXTURES / "reconcile"
 # tests/fixtures/level_study/reconcile/ holds the census lines of the four sessions of
-# test_reconciliation_causes_on_the_fixture and their stored bars from 09:30 to 15:59 ET, with the
+# test_reconcile_causes and their stored bars from 09:30 to 15:59 ET, with the
 # bar before and after each on that tape (the clip's neighbours), copied from the study's files:
 #   census-IWM.jsonl     48815482729b83d432a6e0a7e443325a816815813835b82cc43cf19a57de5e18
 #   census-QQQ.jsonl     44c12269c80fa7525840e161ee458c5b8660f6c7de3f3740a27814b1bbade317
@@ -638,7 +638,7 @@ def test_record_columns_compare_the_floored_stop_as_the_record_wrote_it():
     assert in_record_columns(unmoved, 99.9) == (pytest.approx(100.0), 99.9)
 
 
-def test_reconciliation_causes_on_the_fixture(tmp_path):
+def test_reconcile_causes(tmp_path):
     """The restated item 8 over the committed fixture: one session of each cause, the row on it
     that differs from the record explained by exactly that cause and reproduced by its rerun."""
     maps = RECONCILE / "maps"
