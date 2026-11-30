@@ -39,7 +39,15 @@ the ledger. No function here computes a level, a trigger, a stop, a target,
 an ATR, a premarket extreme or a calibration value (held by AST in
 tests/scripts/test_level_study_maps.py::test_production_functions_only).
 A session whose inputs are missing is written with the reason on its line,
-never with a default (CLAUDE.md 3.7).
+never with a default (CLAUDE.md 3.7). Every NYSE session of the range gets a
+line: `bars.status` is the session's own bars (ok, the reason the run dropped
+them, such as the export's not_measured verdict, or no_bars), `bars.premarket`
+the premarket selection (session_bars_not_kept when the session's bars were
+dropped: no snapshot is built from them and the builder makes its
+no-snapshot map), `prior_session` the session before it with its bars status
+and whether the daily history holds its bar (a stale_daily line is the
+builder's daily_data_freshness verdict on that missing bar), and `status`
+the builder's status or the reason no map was built.
 """
 from __future__ import annotations
 
@@ -84,6 +92,12 @@ RTH_OPEN = time(9, 30)
 FIT_KEYS = ('trigger_window_long_atr', 'trigger_window_short_atr', 'pm_spike_atr',
             'pm_stale_print_atr', 'level_cluster_atr')
 LEDGER_SOURCE = 'offline_recalibration'
+# bars.status of a session with no bar at all in the inputs (a session
+# whose bars were read and dropped carries its own reason instead), and
+# bars.premarket of a session whose bars were dropped: its premarket is not
+# read, so no snapshot is built from bars the run does not keep.
+NO_BARS = 'no_bars'
+SESSION_BARS_NOT_KEPT = 'session_bars_not_kept'
 
 POLICY_SQL = (
     "SELECT param_key, method_id, statistic_q, lookback_sessions, min_sample, extra, "
@@ -705,9 +719,11 @@ def _clean(obj):
 
 
 def _blank_line(ticker: str, day: pd.Timestamp, cutoff_rec: dict, status: str, bars_rec: dict,
-                calibration: Optional[dict], inputs: Inputs, stored: Optional[dict]) -> dict:
+                prior_session: Optional[dict], calibration: Optional[dict], inputs: Inputs,
+                stored: Optional[dict]) -> dict:
     rec = {
         'symbol': ticker, 'day': day.date().isoformat(), 'cutoff': cutoff_rec, 'bars': bars_rec,
+        'prior_session': prior_session,
         'status': status, 'rule_version': None, 'calibration': calibration,
         'atr': None, 'atr_basis': None, 'atr_14': None, 'atr_5': None, 'atr_source': inputs.atr_source,
         'daily_source': inputs.daily_source, 'reference': None, 'reference_source': None,
@@ -728,9 +744,9 @@ def stored_record(stored: dict) -> dict:
             'prices': dict(stored.get('prices') or {})}
 
 
-def ledger_line(ticker: str, day: pd.Timestamp, cutoff_rec: dict, bars_rec: dict, calibration: dict,
-                inputs: Inputs, base, unspaced, snapshot: Optional[dict], filter_source: str,
-                stored: Optional[dict]) -> dict:
+def ledger_line(ticker: str, day: pd.Timestamp, cutoff_rec: dict, bars_rec: dict,
+                prior_session: Optional[dict], calibration: dict, inputs: Inputs, base, unspaced,
+                snapshot: Optional[dict], filter_source: str, stored: Optional[dict]) -> dict:
     bb, nb = base.to_basis(), unspaced.to_basis()
     guides = base.to_level_map().atr_levels
     pre = bb.get('premarket') or {}
@@ -748,6 +764,7 @@ def ledger_line(ticker: str, day: pd.Timestamp, cutoff_rec: dict, bars_rec: dict
         }
     rec = {
         'symbol': ticker, 'day': day.date().isoformat(), 'cutoff': cutoff_rec, 'bars': bars_rec,
+        'prior_session': prior_session,
         'status': bb['status'], 'rule_version': bb['rule_version'], 'calibration': calibration,
         'atr': _num(bb['atr']), 'atr_basis': bb['atr_basis'], 'atr_14': _num(bb['atr_14']),
         'atr_5': _num(bb['atr_5']), 'atr_source': inputs.atr_source, 'daily_source': inputs.daily_source,
@@ -779,13 +796,36 @@ def _premarket_sessions(minutes: pd.DataFrame) -> Dict[pd.Timestamp, pd.DataFram
     return dict(tuple(pm.groupby(pm['timestamp'].dt.normalize())))
 
 
+def bars_status(inputs: Inputs, kept: set, day: pd.Timestamp) -> str:
+    """The session's own bars: 'ok' when the run keeps them, the reason
+    they were dropped (the export's not_measured verdict, insane prices, an
+    irregular grid), or no_bars when the inputs hold none."""
+    dropped = inputs.day_status.get(pd.Timestamp(day).date())
+    if dropped is not None:
+        return dropped
+    return 'ok' if pd.Timestamp(day) in kept else NO_BARS
+
+
+def prior_session_record(sched: pd.DataFrame, day: pd.Timestamp, inputs: Inputs,
+                         kept: set) -> Optional[dict]:
+    """The NYSE session before `day`, its bars status and whether the daily
+    history holds its bar: the session a stale_daily line is missing."""
+    at = sched.index.get_loc(day)
+    if at == 0:
+        return None
+    prior = sched.index[at - 1]
+    return {'day': prior.date().isoformat(), 'bars_status': bars_status(inputs, kept, prior),
+            'in_daily': bool(prior in inputs.daily.index)}
+
+
 def run_ticker(ticker: str, inputs: Inputs, policy_rows: List[dict], sched: pd.DataFrame,
                args: argparse.Namespace, stored_rows: Dict[tuple, dict], out_path: Path) -> dict:
     days = sched.loc[args.start:args.end].index
     bank = HistoryCalibrator(ticker, inputs.daily, inputs.minutes, before=args.end + pd.Timedelta(days=1))
     pm_sessions = _premarket_sessions(inputs.minutes)
+    kept = set(pd.DatetimeIndex(inputs.minutes['timestamp']).normalize().unique())
     weeks: Dict[pd.Timestamp, tuple] = {}
-    counts = {'lines': 0, 'published_sides': 0, 'with_premarket': 0, 'status': {}}
+    counts = {'lines': 0, 'published_sides': 0, 'with_premarket': 0, 'status': {}, 'bars_status': {}}
     recorded = args.cutoff == RECORDED
     with out_path.open('w', encoding='utf-8') as out:
         for day in days:
@@ -795,39 +835,49 @@ def run_ticker(ticker: str, inputs: Inputs, policy_rows: List[dict], sched: pd.D
                 weeks[effective] = fit_week(bank, sched, effective, policy_for(policy_rows, effective), ticker)
             params, calibration = weeks[effective]
             cutoff_utc, cutoff_rec = declared_cutoff(args.cutoff, day, stored)
-            bars_rec = {'source': inputs.bars_source,
-                        'status': inputs.day_status.get(day.date(), 'ok'),
-                        'premarket_bars': None, 'premarket_last': None}
+            # bars.status is the session's own bars and is never replaced by
+            # the premarket selection, which has its own key.
+            bars_rec = {'source': inputs.bars_source, 'status': bars_status(inputs, kept, day),
+                        'premarket': None, 'premarket_bars': None, 'premarket_last': None}
+            prior_session = prior_session_record(sched, day, inputs, kept)
             hist = inputs.daily[inputs.daily.index < day]
+            blank = None
             if cutoff_utc is None:
-                line = _blank_line(ticker, day, cutoff_rec, 'recorded_cutoff_unavailable', bars_rec,
-                                   calibration, inputs, stored)
+                blank = 'recorded_cutoff_unavailable'
             elif recorded and rule_version_status((stored['basis'] or {}).get('rule_version')) in REFUSED_RULE_VERSION_STATUSES:
-                line = _blank_line(ticker, day, cutoff_rec, 'rule_version_refused', bars_rec,
-                                   calibration, inputs, stored)
+                blank = 'rule_version_refused'
             elif not len(hist):
-                line = _blank_line(ticker, day, cutoff_rec, 'no_daily_history', bars_rec,
+                blank = 'no_daily_history'
+            recorded_filter = recorded_filter_for(stored) if recorded and blank is None else None
+            if recorded and blank is None and recorded_filter is None:
+                blank = 'recorded_filter_unavailable'
+            if blank is not None:
+                line = _blank_line(ticker, day, cutoff_rec, blank, bars_rec, prior_session,
                                    calibration, inputs, stored)
             else:
-                recorded_filter = recorded_filter_for(stored) if recorded else None
-                if recorded and recorded_filter is None:
-                    line = _blank_line(ticker, day, cutoff_rec, 'recorded_filter_unavailable', bars_rec,
-                                       calibration, inputs, stored)
-                else:
-                    prior_row = hist.iloc[-1]
-                    atrs = {'atr_14': _num(prior_row.get('atr_14')), 'atr_5': _num(prior_row.get('atr_5'))}
-                    prior = {'close': _num(prior_row['Close']), 'open': _num(prior_row['Open']), **atrs}
+                prior_row = hist.iloc[-1]
+                atrs = {'atr_14': _num(prior_row.get('atr_14')), 'atr_5': _num(prior_row.get('atr_5'))}
+                prior = {'close': _num(prior_row['Close']), 'open': _num(prior_row['Open']), **atrs}
+                if bars_rec['status'] in ('ok', NO_BARS):
                     snapshot, pm_rec = premarket_for(ticker, day, pm_sessions.get(day), cutoff_utc, prior,
                                                      params, recorded_filter)
-                    bars_rec.update(pm_rec)
-                    base = build_session_levels(ticker, day.date(), hist, atrs, snapshot, params)
-                    unspaced = build_session_levels(ticker, day.date(), hist, atrs, snapshot,
-                                                    with_spacing(params, 0.0))
-                    line = ledger_line(ticker, day, cutoff_rec, bars_rec, calibration, inputs, base, unspaced,
-                                       snapshot, 'recorded' if recorded else 'calibrated', stored)
+                else:
+                    # The run dropped this session's bars (bars.status says
+                    # why): no snapshot is built from them, and the builder
+                    # gets none.
+                    snapshot, pm_rec = None, {'status': SESSION_BARS_NOT_KEPT, 'premarket_bars': 0,
+                                              'premarket_last': None}
+                bars_rec.update({'premarket': pm_rec['status'], 'premarket_bars': pm_rec['premarket_bars'],
+                                 'premarket_last': pm_rec['premarket_last']})
+                base = build_session_levels(ticker, day.date(), hist, atrs, snapshot, params)
+                unspaced = build_session_levels(ticker, day.date(), hist, atrs, snapshot,
+                                                with_spacing(params, 0.0))
+                line = ledger_line(ticker, day, cutoff_rec, bars_rec, prior_session, calibration, inputs,
+                                   base, unspaced, snapshot, 'recorded' if recorded else 'calibrated', stored)
             out.write(json.dumps(_clean(line), allow_nan=False) + '\n')
             counts['lines'] += 1
             counts['status'][line['status']] = counts['status'].get(line['status'], 0) + 1
+            counts['bars_status'][bars_rec['status']] = counts['bars_status'].get(bars_rec['status'], 0) + 1
             if line['sides'] is not None:
                 published = [s for s in line['sides'].values() if s['trigger'] is not None]
                 counts['published_sides'] += len(published)
