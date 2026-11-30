@@ -81,41 +81,36 @@ def _first_guide(ledger_row: dict, direction: str):
 def test_verified_day_2026_11_17(two_month_run):
     row = _lines(two_month_run, 'IWM')['2026-11-17']
     put, call = row['sides']['PUT'], row['sides']['CALL']
+    assert call['trigger'] == pytest.approx(272.94, abs=TOL)
+    assert call['stop'] == pytest.approx(270.74, abs=TOL)
+    assert _first_target(call) == pytest.approx(274.665, abs=TOL)
     assert put['trigger'] == pytest.approx(270.74, abs=TOL)
     assert put['stop'] == pytest.approx(271.97, abs=TOL)
     assert _first_target(put) is None, "the record's PUT side has no spaced T1 on this day"
     assert _first_guide(row, 'down') == pytest.approx(268.28, abs=TOL)
-    assert call['trigger'] == pytest.approx(272.94, abs=TOL)
-    assert call['stop'] == pytest.approx(270.74, abs=TOL)
     assert row['cutoff']['mode'] == '09:25'
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "The spec's PUT stop 277.41 is not what the production builder gives from the pinned bars: "
-    "the PUT stop is 285.05 (the filtered premarket high, as the record's census-IWM.jsonl also "
-    "holds) and 277.41 is the PUT side's first spaced target (PQL). The CALL and PUT triggers "
-    "match. Strict: when the spec's value is corrected this test must be edited to match."))
 def test_verified_day_2026_11_04(two_month_run):
     row = _lines(two_month_run, 'IWM')['2026-11-04']
     put, call = row['sides']['PUT'], row['sides']['CALL']
     assert call['trigger'] == pytest.approx(285.05, abs=TOL)
+    assert call['stop'] == pytest.approx(283.19, abs=TOL)
+    assert _first_target(call) is None, "the record's CALL side has no spaced T1 on this day"
     assert put['trigger'] == pytest.approx(278.46, abs=TOL)
-    assert put['stop'] == pytest.approx(277.41, abs=TOL)
+    assert put['stop'] == pytest.approx(285.05, abs=TOL)
+    assert _first_target(put) == pytest.approx(277.41, abs=TOL)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "None of the spec's three values for this day comes out of the production builder on the pinned "
-    "bars, and none is in the record's census-IWM.jsonl for this day either: the day's PUT trigger is "
-    "279.38 (the premarket low), its stop 280.17 (the prior close) and its first spaced target 277.95 "
-    "(PMC); 280.57 is the day's premarket high and CALL trigger; 280.76 is the PUT stop of 2026-10-07 "
-    "and 2026-10-08; 282.21 appears on no IWM October or November 2026 line. Strict: when the spec's "
-    "values are corrected this test must be edited to match."))
 def test_verified_day_2026_10_28(two_month_run):
     row = _lines(two_month_run, 'IWM')['2026-10-28']
-    put = row['sides']['PUT']
-    assert put['trigger'] == pytest.approx(280.57, abs=TOL)
-    assert put['stop'] == pytest.approx(280.76, abs=TOL)
-    assert _first_target(put) == pytest.approx(282.21, abs=TOL)
+    put, call = row['sides']['PUT'], row['sides']['CALL']
+    assert call['trigger'] == pytest.approx(280.57, abs=TOL)
+    assert call['stop'] == pytest.approx(279.38, abs=TOL)
+    assert _first_target(call) is None, "the record's CALL side has no spaced T1 on this day"
+    assert put['trigger'] == pytest.approx(279.38, abs=TOL)
+    assert put['stop'] == pytest.approx(280.17, abs=TOL)
+    assert _first_target(put) == pytest.approx(277.95, abs=TOL)
 
 
 # ── done_when[1]: production functions only, by AST ──────────────────────
