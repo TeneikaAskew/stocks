@@ -726,6 +726,21 @@ def test_fixtures_name_their_source():
     assert (FIX / prov['stored_rows']['file']).exists()
 
 
+def test_fixtures_are_tracked():
+    """Every fixture file is in git: .gitignore's *.csv once hid the daily
+    copies and the stored rows, so the tests passed in the checkout that
+    held them and failed in a clean one."""
+    import subprocess
+
+    try:
+        listed = subprocess.run(['git', '-C', str(ROOT), 'ls-files', '--', str(FIX.relative_to(ROOT))],
+                                capture_output=True, text=True, check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        pytest.skip(f"not a git checkout: {exc}")
+    on_disk = {str(p.relative_to(ROOT)) for p in FIX.rglob('*') if p.is_file() and '__pycache__' not in p.parts}
+    assert on_disk - set(listed) == set(), f"fixture files git does not track: {sorted(on_disk - set(listed))}"
+
+
 def test_bars_fixture_is_signed():
     manifests = sorted(BARS.glob('*-manifest.json'))
     assert {p.name for p in manifests} >= {'IWM-manifest.json', 'SPY-manifest.json'}
