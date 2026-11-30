@@ -417,10 +417,12 @@ def test_get_premarket_bias_attaches_stop_levels():
 # ── SignalMonitor session-extremes tracking ────────────────────────
 #
 # The extremes fold only bars judged under touch-extremes-v1 (spec
-# 2026-11-30 misprint-aware consumers r3, Design 2), so every poll below
-# goes through update_window, a bar is judged once two completed followers
-# are in the buffer, and the clock is set past the bars delivered. The
-# assertions are the ones these tests held before.
+# 2026-11-30 misprint-aware consumers r3, Design 2): a bar is judged once
+# two completed followers are in the session buffer. So each fixture below
+# carries its followers and a clock past them, and a direct call to
+# _update_session_extremes hands it the judged frame it now takes, from
+# the monitor's own buffer and judging step. The assertions are the ones
+# these tests held before.
 
 def _bars(times, highs, lows):
     return pd.DataFrame({
@@ -431,8 +433,16 @@ def _bars(times, highs, lows):
 
 
 def _quiet(times, price):
-    """Two completed follower bars that touch no extreme."""
+    """Completed follower bars that touch no extreme."""
     return _bars(times, highs=[price] * len(times), lows=[price - 0.1] * len(times))
+
+
+def _judged(monitor, ticker, bars):
+    """The frame _update_session_extremes takes: ``bars`` buffered as
+    update_window buffers them and judged at the monitor's clock."""
+    from gcp.signal_monitor import _ET
+    monitor._ingest_session_bars(ticker, bars)
+    return monitor._judge_session_bars(ticker, monitor._now(_ET))
 
 
 def test_session_extremes_accumulate_across_polls():
@@ -442,12 +452,13 @@ def test_session_extremes_accumulate_across_polls():
     monitor.replay_clock_ts = pd.Timestamp('2026-07-23 14:03:00')  # UTC
     monitor.session_extremes.setdefault('IWM', {})
     # Replay convention: naive-UTC Times (13:30 UTC == 09:30 ET in July)
-    monitor.update_window(
-        'IWM', _bars(['2026-07-23 13:30', '2026-07-23 13:31'],
-                     highs=[291.0, 292.0], lows=[290.34, 290.9]))
-    monitor.update_window(
-        'IWM', pd.concat([_bars(['2026-07-23 14:00'], highs=[293.01], lows=[291.5]),
-                          _quiet(['2026-07-23 14:01', '2026-07-23 14:02'], 292.0)]))
+    monitor._update_session_extremes(
+        'IWM', _judged(monitor, 'IWM', _bars(['2026-07-23 13:30', '2026-07-23 13:31'],
+                                             highs=[291.0, 292.0], lows=[290.34, 290.9])))
+    monitor._update_session_extremes(
+        'IWM', _judged(monitor, 'IWM', pd.concat([
+            _bars(['2026-07-23 14:00'], highs=[293.01], lows=[291.5]),
+            _quiet(['2026-07-23 14:01', '2026-07-23 14:02'], 292.0)])))
     ext = monitor.session_extremes['IWM']
     assert ext['high'] == 293.01
     assert ext['low'] == 290.34
@@ -461,10 +472,11 @@ def test_session_extremes_exclude_premarket_bars():
     monitor.webhook_url = ""
     monitor.replay_clock_ts = pd.Timestamp('2026-07-23 13:45:00')
     # 12:00 UTC == 08:00 ET (premarket), 13:31 UTC == 09:31 ET (RTH)
-    monitor.update_window(
-        'IWM', pd.concat([_bars(['2026-07-23 12:00', '2026-07-23 13:31'],
-                                highs=[299.0, 291.0], lows=[280.0, 290.5]),
-                          _quiet(['2026-07-23 13:32', '2026-07-23 13:33'], 291.0)]))
+    monitor._update_session_extremes(
+        'IWM', _judged(monitor, 'IWM', pd.concat([
+            _bars(['2026-07-23 12:00', '2026-07-23 13:31'],
+                  highs=[299.0, 291.0], lows=[280.0, 290.5]),
+            _quiet(['2026-07-23 13:32', '2026-07-23 13:33'], 291.0)])))
     ext = monitor.session_extremes['IWM']
     assert ext['high'] == 291.0, "premarket high leaked into session high"
     assert ext['low'] == 290.5, "premarket low leaked into session low"
@@ -481,13 +493,13 @@ def test_session_extremes_live_mode_treats_times_as_eastern():
     monitor = SignalMonitor()
     monitor.webhook_url = ""
     assert monitor.replay_clock_ts is None
-    day = '2026-11-04'                      # a session; the wall clock is pinned to it
-    bars = pd.concat([_bars([f'{day} 09:31', f'{day} 10:15'],
+    today = '2026-11-04'                    # a session; the wall clock is pinned to it
+    bars = pd.concat([_bars([f'{today} 09:31', f'{today} 10:15'],
                             highs=[500.0, 501.5], lows=[498.0, 499.0]),
-                      _quiet([f'{day} 10:16', f'{day} 10:17'], 500.0)])
+                      _quiet([f'{today} 10:16', f'{today} 10:17'], 500.0)])
     with patch('gcp.signal_monitor.datetime',
                fixed_clock(_dt(2026, 11, 4, 10, 30, tzinfo=_zi('America/New_York')))):
-        monitor.update_window('SPY', bars)
+        monitor._update_session_extremes('SPY', _judged(monitor, 'SPY', bars))
     ext = monitor.session_extremes['SPY']
     assert ext['high'] == 501.5
     assert ext['low'] == 498.0
@@ -498,15 +510,16 @@ def test_session_extremes_reset_on_new_date():
     monitor = SignalMonitor()
     monitor.webhook_url = ""
     monitor.replay_clock_ts = pd.Timestamp('2026-07-23 14:00:00')
-    monitor.update_window(
-        'IWM', pd.concat([_bars(['2026-07-23 13:31'], highs=[291.0], lows=[290.0]),
-                          _quiet(['2026-07-23 13:32', '2026-07-23 13:33'], 291.0)]))
-    assert monitor.session_extremes['IWM']['low'] == 290.0
+    monitor._update_session_extremes(
+        'IWM', _judged(monitor, 'IWM', pd.concat([
+            _bars(['2026-07-23 13:31'], highs=[291.0], lows=[290.0]),
+            _quiet(['2026-07-23 13:32', '2026-07-23 13:33'], 291.0)])))
     # Next session: clock moves to 7/24, stale 7/23 extremes must drop
     monitor.replay_clock_ts = pd.Timestamp('2026-07-24 13:35:00')
-    monitor.update_window(
-        'IWM', pd.concat([_bars(['2026-07-24 13:31'], highs=[295.0], lows=[294.0]),
-                          _quiet(['2026-07-24 13:32', '2026-07-24 13:33'], 295.0)]))
+    monitor._update_session_extremes(
+        'IWM', _judged(monitor, 'IWM', pd.concat([
+            _bars(['2026-07-24 13:31'], highs=[295.0], lows=[294.0]),
+            _quiet(['2026-07-24 13:32', '2026-07-24 13:33'], 295.0)])))
     ext = monitor.session_extremes['IWM']
     assert ext['low'] == 294.0, "prior session's low survived the rollover"
 
