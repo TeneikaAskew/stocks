@@ -29,10 +29,11 @@ per ticker) by default, or from parquet months under --bars-dir (the pinned
 export, signed by its manifest) with the daily bars derived from the
 regular-session bars by lib.data_loader.DataLoader.aggregate_to_timeframe and
 lib.indicators.calculate_atr, or read from --daily-dir. With --bars-dir the
-run reads no database. The run writes manifest.json: git commit, command,
+run reads no database. The run writes manifest.json: the git commit (read
+when the run starts, with whether tracked files differed from it), command,
 cutoff, range, the policy rows and the sha256 of every input file or the
 text and row count of every query; a second run over the same inputs is
-byte-identical.
+byte-identical. No clock is written there: timings go to stderr.
 
 This module selects dates, assembles inputs, declares the cutoff and writes
 the ledger. No function here computes a level, a trigger, a stop, a target,
@@ -891,18 +892,30 @@ def run_ticker(ticker: str, inputs: Inputs, policy_rows: List[dict], sched: pd.D
     return counts
 
 
-def git_commit() -> Optional[str]:
-    try:
-        return subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True,
-                              check=True, cwd=Path(__file__).resolve().parent).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
+def git_state() -> dict:
+    """The checkout's HEAD commit and whether tracked files differ from it,
+    each None when git cannot say. Read once, when the run starts: a commit
+    made while a run is going is not the code that ran."""
+    here = Path(__file__).resolve().parent
+
+    def git(*argv) -> Optional[str]:
+        try:
+            return subprocess.run(['git', *argv], capture_output=True, text=True, check=True,
+                                  cwd=here).stdout
+        except (OSError, subprocess.CalledProcessError):
+            return None
+
+    commit = git('rev-parse', 'HEAD')
+    status = git('status', '--porcelain', '--untracked-files=no')
+    return {'commit': commit.strip() if commit is not None else None,
+            'tracked_changes': bool(status.strip()) if status is not None else None}
 
 
 def run(args: argparse.Namespace, query_fn: Optional[QueryFn] = None) -> dict:
     """The whole run; returns the per-ticker counts. `query_fn(sql, params)`
     is the strict reader for the table paths (gcp.database
     query_to_dataframe_strict unless given); a --bars-dir run never calls it."""
+    git = git_state()
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     log = RunLog()
@@ -951,7 +964,8 @@ def run(args: argparse.Namespace, query_fn: Optional[QueryFn] = None) -> dict:
                       'history_start': args.history_start.date().isoformat(),
                       'bars_dir': args.bars_dir, 'daily_dir': args.daily_dir, 'policy': args.policy,
                       'stored': args.stored},
-        'git_commit': git_commit(),
+        'git_commit': git['commit'],
+        'git_tracked_changes': git['tracked_changes'],
         'cutoff': args.cutoff, 'start': args.start.date().isoformat(), 'end': args.end.date().isoformat(),
         'tickers': args.tickers,
         'policy': {'source': policy_source, 'rows': [_clean(r) for r in policy_rows]},

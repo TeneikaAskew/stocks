@@ -554,6 +554,26 @@ def test_reproducible(two_month_run, tmp_path):
         assert (again / name).read_bytes() == (two_month_run / name).read_bytes(), name
 
 
+def test_manifest_names_the_commit_the_run_started_on(tmp_path, monkeypatch):
+    """The manifest's commit is read once, before any ticker is built, with
+    whether tracked files differed from it: a commit made while a run is
+    going is not the code that ran, and the manifest must not name it."""
+    states = iter([{'commit': 'a' * 40, 'tracked_changes': True},
+                   {'commit': 'b' * 40, 'tracked_changes': False}])
+    calls = []
+
+    def git_state():
+        calls.append(1)
+        return next(states)
+
+    monkeypatch.setattr(maps, 'git_state', git_state)
+    out = _run(tmp_path / 'g', start='2026-11-17', end='2026-11-17')
+    manifest = json.loads((out / 'manifest.json').read_text())
+    assert len(calls) == 1
+    assert manifest['git_commit'] == 'a' * 40
+    assert manifest['git_tracked_changes'] is True
+
+
 # ── done_when[6]: reads are batched ──────────────────────────────────────
 
 def _synthetic_minutes(month: str) -> pd.DataFrame:
