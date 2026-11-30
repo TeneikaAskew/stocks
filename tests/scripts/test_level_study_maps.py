@@ -690,6 +690,8 @@ def test_census_reconciliation_counts(tmp_path, capsys):
     assert groups[('ok', 'not_measured:odd', 'ok')]['published_sides'] == 1
     assert groups[('stale_daily', 'ok', 'not_measured:odd')]['days'] == ['2020-01-06']
     assert groups[('stale_daily', 'ok', 'not_measured:odd')]['published_sides'] == 0
+    assert result['ledger_only_kinds'] == {'bars_not_kept': {'days': 1, 'published_sides': 1},
+                                           'stale_daily': {'days': 1, 'published_sides': 0}}
     assert 'XYZ took 1.5 s of a 8.6 s run' in printed
     assert 'one per side' in printed and 'with a trigger or without' in printed
     assert 'every NYSE session' in printed and 'the days the record' in printed
