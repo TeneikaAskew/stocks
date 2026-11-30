@@ -1,6 +1,6 @@
 # Level study delivery program (brief levels, signal replay, card odds)
 
-> **For agentic workers:** this is a program plan, not a gated implementation plan. It names the specs and the implementation plans that carry each piece; the gate reads those, not this file. Every code change below goes through `product-delivery` (spec approved, plan ready, one branch, one PR, two review rounds).
+> **For agentic workers:** this is a program plan (a dated record under `docs/plans/`), not a gated implementation plan. It names the specs and the implementation plans that carry each piece; the gate reads those, not this file. Every code change below goes through `product-delivery` (spec approved, plan ready, one branch, one PR, two review rounds).
 
 **Owner:** TBD. **Written:** 2026-11-30, from the level study record (`docs/research/2026-11-29-intraday-brief-level-study/`, PR #2158), the misprint-aware consumers spec (#2159, r2), Codex's findings on both, and the owner's amendments of 2026-11-30.
 
@@ -44,7 +44,7 @@ All walk-forward: choose or fit on 2017 to 2022, score 2023 to 2025 and 2026 sep
 - **Ten minutes in**: one status line from E-B (progress toward T1, next rung, momentum held or faded, warned-trade reach rate). No exit.
 - **Resolver**: records which rung was reached, the fraction of the way to T1, and how the trade ended, for both the first-target and the thirds policies, so "T1 missed" stops being the only label.
 - **Record**: dated correction appended to the level study record after #2158 merges (the four rows, the reconciled buckets, the ten-minute test, the IWM example); issues #815 and #915 closed or re-cut against section 7's ledger.
-- **Evidence per change** (CLAUDE.md definition of done): spec and plan under the gate; pytest; Playwright screenshots before and after from the hermetic suite; a cloud spec against staging once deployed; the resolver's SQL rows; all on the PR.
+- **Evidence per change** (CLAUDE.md definition of done and AGENTS.md Browser proof): spec and plan under the gate; pytest; for a stocks change that alters a response, an API test of the changed response in that PR (solyra's hermetic suite intercepts every `/api` call and cannot prove a stocks change); for a solyra change, the hermetic Playwright suite with screenshots saved by the test; runs against the deployed site before the merge and once staging has deployed it are the owner's close-out steps posted on the PR, not boxes the PR ticks; the resolver's SQL rows; all on the PR.
 
 ## Order and dependencies
 
