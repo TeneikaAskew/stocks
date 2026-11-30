@@ -326,3 +326,28 @@ def touch_extremes(bars: pd.DataFrame) -> pd.DataFrame:
         "low_flagged": flagged["low"],
         "judged": judged,
     })
+
+
+def judging_minute(bars: pd.DataFrame) -> pd.Series:
+    """The instant at which each input bar's judgement under
+    ``touch_extremes`` becomes final: the end of the minute of the last bar
+    that judges it (in the body of the session, two bars after it; at the
+    close, the close itself), as tz-aware UTC. NaT for a bar the input does
+    not judge. Same input contract as ``touch_extremes``.
+
+    A consumer records this beside the bar's own minute as ``judged_ts``:
+    it is the first clock at which any poll could have confirmed the touch,
+    so a live poll, a whole-session fold and a replay record the same value
+    for the same bar.
+    """
+    n = len(bars)
+    if n == 0:
+        return pd.Series(pd.DatetimeIndex([], tz="UTC"), name="judged_at")
+    _checked_prices(bars)
+    utc = pd.DatetimeIndex(bars["ts"]).tz_convert("UTC")
+    position = np.arange(n)
+    required = np.minimum(TOUCH_PARAMS["neighbours"], _session_minutes_to_close(bars["ts"]))
+    judged = (n - 1 - position) >= required
+    judge_at = np.minimum(position + required, n - 1)
+    out = utc[judge_at] + pd.Timedelta(minutes=1)
+    return pd.Series(out.where(judged, pd.NaT), name="judged_at").reset_index(drop=True)

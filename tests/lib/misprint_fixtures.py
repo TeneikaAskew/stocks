@@ -101,3 +101,28 @@ def to_monitor_frame(bars: pd.DataFrame) -> pd.DataFrame:
     })
     out["Volume"] = bars["volume"].to_numpy() if "volume" in bars.columns else 1000
     return out
+
+
+def fixed_clock(instant):
+    """A ``datetime`` stand-in whose ``now`` / ``utcnow`` read the aware
+    ``instant``, for ``patch('gcp.signal_monitor.datetime', fixed_clock(...))``:
+    the live monitor's wall clock, pinned so a test that stamps bars on a
+    session day is the same test on a weekend. Everything else is the real
+    class (``isinstance`` included)."""
+    from datetime import datetime as _real, timezone
+
+    if instant.tzinfo is None:
+        raise ValueError("fixed_clock needs an aware instant")
+
+    class _Clock(_real):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return instant.astimezone(timezone.utc).replace(tzinfo=None)
+            return instant.astimezone(tz)
+
+        @classmethod
+        def utcnow(cls):
+            return instant.astimezone(timezone.utc).replace(tzinfo=None)
+
+    return _Clock
