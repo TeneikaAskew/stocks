@@ -10,9 +10,14 @@ when they are unset.
 """
 from __future__ import annotations
 
+import copy
+import dataclasses
+import itertools
 import json
 import os
+from collections import Counter
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -20,6 +25,7 @@ import pytest
 
 from lib import playbook_rules as rules
 from lib.bar_prints import isolated_prints
+from lib.eastern_time import ET, session_close
 from scripts.analysis.level_study import aggregate, trades
 
 REPO = Path(__file__).resolve().parents[2]
@@ -259,17 +265,64 @@ def test_aggregate_refuses_a_ledger_without_the_hold_rule(tmp_path):
 
 
 # ─── 8. Reconciliation with the record ────────────────────────────────────
+#
+# Spec item 8, as restated on the spec PR: every row of the command's ledger that differs from the
+# record's 4,128 rows is explained by exactly one named cause, and each cause is verified by
+# re-running the module's own rules (``trades.run_side``: entry, filter, stop and exits in the
+# command's order) with that cause's deviation applied, which must reproduce the record's entry
+# minute, fill, stop and three R (and T1). A row with no cause, or whose cause does not reproduce,
+# fails; so does a row that two causes reproduce. The deviations live in this test only:
+# lib.playbook_rules keeps the rules the spec names, and the command runs them unchanged.
+#
+#   opened_through        the session's first bar opens at or beyond the trigger; rerun with the
+#                         opening-gap check off (the scratch had none)
+#   half_day_after_close  session_close is 13:00 ET that day; rerun over the stored bars through
+#                         15:59 ET (the scratch's between_time('09:30', '15:59'))
+#   structural_floor      the record's stop is 0.10 ATR from its fill; rerun with the brief's stop
+#                         moved to at least 0.10 ATR from the fill (exp3.py's MINRISK, applied
+#                         under STOP=structural too)
+#   flagged_bar           the session holds a bar-side flagged by lib.bar_prints.isolated_prints or
+#                         by the scratch clip; rerun on the clipped bars (cleanbars.py)
+#
+# The record's fill and stop columns: its stop is the map's brief stop on every row and its fill is
+# that stop plus the trade's risk, because exp3.py wrote no entry price and miss_anatomy.csv rebuilt
+# it as ``entry = stop + sg * risk_atr * atr`` (an identity on all 4,128 rows of that file). Where
+# the scratch kept the brief's stop that is the traded fill; where its floor moved the stop the
+# record's fill is the brief's stop plus 0.10 ATR, which is not a traded price. So a rerun is
+# compared in those columns: brief stop, and brief stop plus the rerun's risk. For every cause but
+# structural_floor the rerun's stop is the brief's and this is its own fill and stop exactly.
 
-SPIKE_ATR = 0.3  # the scratch clip: a wick beyond this many ATR past both neighbours and the body
+CHOICES = {"entry": "confirmed-close-v1", "filter": "day-type-v1", "stop": "structural-v1",
+           "exits": EXITS.split(",")}
+CAUSES = ("opened_through", "half_day_after_close", "structural_floor", "flagged_bar")
+SPIKE_ATR = 0.3               # the scratch clip: a wick beyond this many ATR past both neighbours and the body
+SCRATCH_MIN_RISK_ATR = 0.10   # exp3.py's MINRISK
+SCRATCH_FIRST_MINUTE = 9 * 60 + 30
+SCRATCH_LAST_MINUTE = 15 * 60 + 59
+FLOOR_TOLERANCE = 1e-6        # in ATR: the record's prices carry ten significant digits
+RECONCILE = FIXTURES / "reconcile"
+# tests/fixtures/level_study/reconcile/ holds the census lines of the four sessions of
+# test_reconciliation_causes_on_the_fixture and their stored bars from 09:30 to 15:59 ET, with the
+# bar before and after each on that tape (the clip's neighbours), copied from the study's files:
+#   census-IWM.jsonl     48815482729b83d432a6e0a7e443325a816815813835b82cc43cf19a57de5e18
+#   census-QQQ.jsonl     44c12269c80fa7525840e161ee458c5b8660f6c7de3f3740a27814b1bbade317
+#   census-SPY.jsonl     9c026845d4dcecad546f7b9a172642192d2086de5c599365351af25cf302d4e3
+#   IWM-2017-05.parquet  193fe5120297f832622624d30bf3ab25d849123bd96e23db2992099358d0e69b
+#   IWM-2017-06.parquet  59ec86b9613a579f1df58d2bca77056599d909c77229b3602bd17ff5ca9ac214
+#   QQQ-2019-02.parquet  3879f04b63e7bd07f2f583b268227d6425614d6104a9db85fbb6cd839bda0a20
+#   SPY-2019-06.parquet  a92e4b6a4127016984537b9036b47f4ccf273bb433d800fd1055f67356c0f6cb
+#   SPY-2024-12.parquet  c3f14325861dc7e08258ad45132e381a4abfd319c2487cae78573db5f206972a
 
 
-def scratch_clip_flags(bars: pd.DataFrame, atr: float) -> int:
-    """The record's scratch clip (cleanbars.py), reproduced here only to explain
-    differences: the count of bar-sides whose high (low) extends more than
-    SPIKE_ATR ATR beyond the bar's own body and both neighbouring bars'
-    extremes. The first and last bars of a session have one neighbour here
-    (the scratch's tape was continuous across sessions)."""
+def scratch_clip(bars: pd.DataFrame, atr) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The record's scratch clip (cleanbars.py), reproduced: a bar's high (low) more than SPIKE_ATR
+    ATR beyond the bar's own body and both neighbouring bars' extremes is clipped to the largest
+    (smallest) of those. *bars* is a continuous tape, so a session's first and last bars are judged
+    against the bars before and after it, as the scratch's tape did; *atr* is each bar's day's ATR
+    (a scalar or one value per bar), and a bar whose ATR is unknown (NaN) is never clipped.
+    Returns (high, low, flagged_high, flagged_low)."""
     o, h, lo, c = (bars[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
+    atr = np.broadcast_to(np.asarray(atr, dtype=float), h.shape)
     body_hi, body_lo = np.maximum(o, c), np.minimum(o, c)
     ph, nh = np.r_[np.nan, h[:-1]], np.r_[h[1:], np.nan]
     pl, nl = np.r_[np.nan, lo[:-1]], np.r_[lo[1:], np.nan]
@@ -277,7 +330,274 @@ def scratch_clip_flags(bars: pd.DataFrame, atr: float) -> int:
     cap_lo = np.fmin(body_lo, np.fmin(pl, nl))
     up = (h - cap_hi) / atr
     dn = (cap_lo - lo) / atr
-    return int(((up > SPIKE_ATR) & np.isfinite(up)).sum() + ((dn > SPIKE_ATR) & np.isfinite(dn)).sum())
+    flag_hi = (up > SPIKE_ATR) & np.isfinite(up)
+    flag_lo = (dn > SPIKE_ATR) & np.isfinite(dn)
+    return np.where(flag_hi, cap_hi, h), np.where(flag_lo, cap_lo, lo), flag_hi, flag_lo
+
+
+def scratch_clip_flags(bars: pd.DataFrame, atr: float) -> int:
+    """The count of bar-sides the scratch clip flags in *bars* at one ATR."""
+    _, _, flag_hi, flag_lo = scratch_clip(bars, atr)
+    return int(flag_hi.sum() + flag_lo.sum())
+
+
+class ScratchTape:
+    """One symbol's stored bars as the record's scratch read them, loaded once: every bar from
+    09:30 to 15:59 ET of every day (so a half day's bars after its 13:00 close are on it), each
+    with its high and low also as the scratch clip left them, clipped over the continuous tape at
+    the ATR of the bar's day from the maps; indexed by session date."""
+
+    def __init__(self, bars_dir: Path, symbol: str, atr_by_day: dict[str, float]):
+        bars = trades.read_symbol_bars(bars_dir, symbol)
+        local = bars["ts"].dt.tz_convert(ET)
+        minute = (local.dt.hour * 60 + local.dt.minute).to_numpy()
+        keep = (minute >= SCRATCH_FIRST_MINUTE) & (minute <= SCRATCH_LAST_MINUTE)
+        tape = bars.loc[keep].reset_index(drop=True)
+        day = local[keep].dt.tz_localize(None).to_numpy().astype("datetime64[D]")
+        days, first, inverse = np.unique(day, return_index=True, return_inverse=True)
+        labels = [str(d) for d in days]
+        bounds = list(first) + [len(tape)]
+        self.slices = {label: slice(bounds[i], bounds[i + 1]) for i, label in enumerate(labels)}
+        atr = np.array([atr_by_day.get(label, np.nan) for label in labels], dtype=float)[inverse]
+        high, low, flag_hi, flag_lo = scratch_clip(tape, atr)
+        self.tape = tape.assign(clipped_high=high, clipped_low=low, flagged_high=flag_hi, flagged_low=flag_lo)
+
+    def day(self, day: str, clipped: bool = False) -> pd.DataFrame:
+        """The day's bars from 09:30 to 15:59 ET; with *clipped*, the clipped high and low."""
+        part = self.tape.iloc[self.slices[day]]
+        frame = part[["ts", "open", "high", "low", "close"]]
+        if clipped:
+            frame = frame.assign(high=part["clipped_high"].to_numpy(), low=part["clipped_low"].to_numpy())
+        return frame.reset_index(drop=True)
+
+    def session(self, day: str, clipped: bool = False) -> pd.DataFrame:
+        """The command's session: 09:30 ET to lib.eastern_time.session_close (trades.session_bars)."""
+        return trades.session_bars(self.day(day, clipped), day)
+
+    def clipped_sides(self, day: str, through_1559: bool = False) -> list[tuple[pd.Timestamp, str, float, float]]:
+        """(ts, side, stored, clipped) of each bar-side the scratch clip flags within the command's
+        session of *day* (through 15:59 ET with *through_1559*)."""
+        part = self.tape.iloc[self.slices[day]]
+        if not through_1559:
+            part = part[part["ts"] < pd.Timestamp(session_close(day))]
+        out = []
+        for row in part.itertuples():
+            if row.flagged_high:
+                out.append((row.ts, "high", row.high, row.clipped_high))
+            if row.flagged_low:
+                out.append((row.ts, "low", row.low, row.clipped_low))
+        return out
+
+
+def _side_bars(session: pd.DataFrame) -> tuple[rules.SideBars, int]:
+    touched, flagged = trades.touch_columns(session, "raw")
+    return rules.SideBars.from_frame(touched), flagged
+
+
+def _without_opening_gap(bars: rules.SideBars, side: str, trigger: float) -> rules.SideBars:
+    """The opened_through deviation: the first bar's open moved to the nearest price inside the
+    trigger. confirmed-close-v1's opening-gap check is the only reader of the first bar's open (its
+    fill is the open of a bar after a complete group, the filter and the stops read no open, and
+    the exits read opens after the fill bar only), so the module's own group scan, fill, filter,
+    stop and exits then run unchanged: the rule with the gap check off."""
+    sign = rules.direction_sign(side)
+    opens = bars.open.copy()
+    opens[0] = np.nextafter(trigger, -sign * np.inf)
+    return dataclasses.replace(bars, open=opens)
+
+
+def rerun_side(causes, tape: ScratchTape, record: dict, side: str) -> dict:
+    """The command's ledger row for one side (trades.run_side: the module's rules in the command's
+    order) with each deviation in *causes* applied: half_day_after_close reads the day's stored
+    bars through 15:59 ET instead of the session, flagged_bar the clipped bars, opened_through
+    switches the opening-gap check off, and structural_floor moves the brief's stop to at least
+    0.10 ATR from the fill (by the module's own floor, five-minute-floored-v1's, taken from the
+    brief's stop)."""
+    causes = frozenset([causes] if isinstance(causes, str) else causes)
+    unknown = causes - set(CAUSES)
+    if unknown:
+        raise ValueError(f"unknown causes {sorted(unknown)}")
+    day = record["day"]
+    clipped = "flagged_bar" in causes
+    through_1559 = "half_day_after_close" in causes
+    frame = tape.day(day, clipped) if through_1559 else tape.session(day, clipped)
+    bars, flagged = _side_bars(frame)
+    if clipped:
+        flagged = len(tape.clipped_sides(day, through_1559=through_1559))
+    if "opened_through" in causes:
+        bars = _without_opening_gap(bars, side, record["sides"][side]["trigger"])
+    row = trades.run_side(bars, side, record, CHOICES, "raw", flagged)
+    brief_stop = record["sides"][side]["stop"]
+    if "structural_floor" not in causes or row["entry_status"] != "entered" or brief_stop is None:
+        return row
+    floored = rules.stop_five_minute_floored(side, fill=row["fill"], group_extreme=float(brief_stop),
+                                             atr=float(record["atr"])).stop
+    moved = copy.deepcopy(record)
+    moved["sides"][side]["stop"] = floored
+    return trades.run_side(bars, side, moved, CHOICES, "raw", flagged)
+
+
+def applicable_causes(tape: ScratchTape, record: dict, side: str, expected: Optional[pd.Series]) -> list[str]:
+    """The causes whose condition holds for one side of one session, in CAUSES order."""
+    day = record["day"]
+    session = tape.session(day)
+    sign = rules.direction_sign(side)
+    out = []
+    trigger = record["sides"][side]["trigger"]
+    if trigger is not None and sign * (float(session["open"].iloc[0]) - float(trigger)) >= 0:
+        out.append("opened_through")
+    close = pd.Timestamp(session_close(day)).tz_convert(ET)
+    if (close.hour, close.minute) == (13, 0):
+        out.append("half_day_after_close")
+    if expected is not None:
+        risk_atr = sign * (float(expected["fill"]) - float(expected["stop"])) / float(expected["atr"])
+        if abs(risk_atr - SCRATCH_MIN_RISK_ATR) <= FLOOR_TOLERANCE:
+            out.append("structural_floor")
+    if len(isolated_prints(session)[0]) or tape.clipped_sides(day):
+        out.append("flagged_bar")
+    return out
+
+
+def in_record_columns(row: dict, brief_stop: float) -> tuple[float, float]:
+    """A traded row's (fill, stop) as the record's columns hold them: the brief's stop, and the
+    brief's stop plus the row's risk (see the section note)."""
+    return float(brief_stop) + (float(row["fill"]) - float(row["stop"])), float(brief_stop)
+
+
+def reproduces(row: dict, expected: Optional[pd.Series], brief_stop: Optional[float]) -> bool:
+    """Whether a ledger row is the record's: not traded where the record has no row; else traded
+    with the record's entry minute, its fill and stop in the record's columns and T1 (to the price
+    tolerance), and its three R (to R_TOLERANCE): the comparisons trades.reconcile makes."""
+    if expected is None:
+        return not row["traded"]
+    if not row["traded"]:
+        return False
+    fill, stop = in_record_columns(row, brief_stop)
+    pairs = [(expected["entry_min"], row["entry_min"], 0), (expected["fill"], fill, trades.PRICE_TOLERANCE),
+             (expected["stop"], stop, trades.PRICE_TOLERANCE), (expected["T1"], row["T1"], trades.PRICE_TOLERANCE)]
+    pairs += [(expected[theirs], row[mine], trades.R_TOLERANCE) for theirs, mine in trades.R_COLUMNS.items()]
+    return all(trades._close(theirs, mine, tolerance) for theirs, mine, tolerance in pairs)
+
+
+def check_record_stops(expected: pd.DataFrame, maps: dict) -> None:
+    """The premise of the record-column comparison: every record row's stop, trigger and T1 are
+    its map's brief stop, trigger and first target."""
+    wrong = []
+    for row in expected.itertuples():
+        side = maps[row.symbol][row.day]["sides"][row.side]
+        brief = (side["stop"], side["trigger"], side["targets"][0]["price"] if side["targets"] else None)
+        if any(b is None or abs(float(b) - float(v)) > trades.PRICE_TOLERANCE
+               for b, v in zip(brief, (row.stop, row.trigger, row.T1))):
+            wrong.append(f"{row.symbol} {row.day} {row.side}: record {row.stop}/{row.trigger}/{row.T1}, map {brief}")
+    assert wrong == [], "\n".join(wrong)
+
+
+def _describe(row: Optional[dict], brief_stop: Optional[float] = None) -> str:
+    if row is None:
+        return "no row"
+    if not row["traded"]:
+        return f"not traded ({row['entry_status']}/{row['skip_reason']})"
+    text = (f"entry_min {row['entry_min']:g} fill {row['fill']:.4f} stop {row['stop']:.4f} T1 {row['T1']:.4f} "
+            f"R t1 {row['t1_or_loss_r']:+.3f} ratchet {row['ratchet_r']:+.3f} hold {row['hold_r']:+.3f}")
+    if brief_stop is not None and not trades._close(row["stop"], brief_stop, trades.PRICE_TOLERANCE):
+        fill, stop = in_record_columns(row, brief_stop)
+        text += f" (in the record's columns fill {fill:.4f} stop {stop:.4f})"
+    return text
+
+
+def _describe_record(expected: Optional[pd.Series]) -> str:
+    if expected is None:
+        return "no trade"
+    return (f"entry_min {expected['entry_min']:g} fill {expected['fill']:.4f} stop {expected['stop']:.4f} "
+            f"T1 {expected['T1']:.4f} R t1 {expected['exit_t1_or_loss_r']:+.3f} ratchet {expected['ratchet_r']:+.3f} "
+            f"hold {expected['hold_r']:+.3f}")
+
+
+def explain_differences(ledger: pd.DataFrame, expected: pd.DataFrame, maps_path: Path,
+                        bars_dir: Path) -> list[dict]:
+    """One entry per (symbol, day, side) that trades.reconcile finds different from the record:
+    its kind (missing, value or extra), the causes whose condition holds, the rerun under each,
+    the causes whose rerun reproduces the record (the row is explained when exactly one does) and,
+    for a row not explained, the smallest set of causes whose deviations together reproduce it."""
+    differences = trades.reconcile(ledger, expected)
+    by_row: dict[tuple, list[dict]] = {}
+    for d in differences:
+        by_row.setdefault((d["symbol"], d["day"], d["side"]), []).append(d)
+    maps = trades.read_maps(maps_path)
+    check_record_stops(expected, maps)
+    record_rows = expected.set_index(["symbol", "day", "side"])
+    commands = ledger.set_index(["symbol", "day", "side"])
+    tapes: dict[str, ScratchTape] = {}
+    out = []
+    for key in sorted(by_row):
+        symbol, day, side = key
+        if symbol not in tapes:
+            tapes[symbol] = ScratchTape(bars_dir, symbol, {d: r["atr"] for d, r in maps[symbol].items()})
+        tape, record = tapes[symbol], maps[symbol][day]
+        brief_stop = record["sides"][side]["stop"]
+        exp = record_rows.loc[key] if key in record_rows.index else None
+        has_bars = day in tape.slices  # a day with no stored bar: no cause can be checked
+        applicable = applicable_causes(tape, record, side, exp) if has_bars else []
+        reruns = {cause: rerun_side(cause, tape, record, side) for cause in applicable}
+        reproducing = [cause for cause, row in reruns.items() if reproduces(row, exp, brief_stop)]
+        together = None
+        if len(reproducing) != 1 and has_bars:
+            for size in range(2, len(CAUSES) + 1):
+                found = [combo for combo in itertools.combinations(CAUSES, size)
+                         if reproduces(rerun_side(combo, tape, record, side), exp, brief_stop)]
+                if found:
+                    together = found
+                    break
+        out.append({
+            "key": key, "kind": by_row[key][0]["kind"], "columns": [d["column"] for d in by_row[key]],
+            "applicable": applicable, "reruns": reruns, "expected": exp, "brief_stop": brief_stop,
+            "command": commands.loc[key].to_dict() if key in commands.index else None,
+            "reproducing": reproducing, "together": together,
+            "clipped": tape.clipped_sides(day, through_1559=True) if has_bars else [],
+            "isolated": ([(r.ts, r.side, r.observed) for r in isolated_prints(tape.session(day))[0].itertuples()]
+                         if has_bars else []),
+        })
+    return out
+
+
+def report_lines(explained: list[dict]) -> tuple[list[str], Counter]:
+    lines, counts = [], Counter()
+    for entry in explained:
+        symbol, day, side = entry["key"]
+        cause = entry["reproducing"][0] if len(entry["reproducing"]) == 1 else "UNEXPLAINED"
+        counts[cause] += 1
+        line = (f"{cause:20s} {symbol} {day} {side} {entry['kind']} ({','.join(entry['columns'])})"
+                f" | conditions {','.join(entry['applicable']) or 'none'}"
+                f" | reproduced by {','.join(entry['reproducing']) or 'none'}"
+                f"\n    record  {_describe_record(entry['expected'])}"
+                f"\n    command {_describe(entry['command'])}")
+        line += "".join(f"\n    rerun {c:20s} {_describe(row, entry['brief_stop'])}" for c, row in entry["reruns"].items())
+        if cause == "UNEXPLAINED":
+            together = " or ".join("+".join(combo) for combo in entry["together"]) if entry["together"] else "none"
+            line += f"\n    reproduced only by causes together: {together}"
+        flagged = [f"{pd.Timestamp(ts).tz_convert(ET):%H:%M} {s} {stored:g}->{clipped:g} (clip)"
+                   for ts, s, stored, clipped in entry["clipped"]]
+        flagged += [f"{pd.Timestamp(ts).tz_convert(ET):%H:%M} {s} {observed:g} (isolated_prints)"
+                    for ts, s, observed in entry["isolated"]]
+        if flagged:
+            line += "\n    flagged bar-sides through 15:59: " + "; ".join(flagged)
+        lines.append(line)
+    return lines, counts
+
+
+def _report(explained: list[dict]) -> tuple[str, Counter]:
+    lines, counts = report_lines(explained)
+    head = (f"{len(explained)} rows differ from the record; per cause: "
+            + ", ".join(f"{c} {counts[c]}" for c in (*CAUSES, "UNEXPLAINED")))
+    return head + "\n" + "\n".join(lines) + "\n", counts
+
+
+def _assert_explained(explained: list[dict]) -> Counter:
+    text, counts = _report(explained)
+    print("\n" + text)
+    unexplained = [line for entry, line in zip(explained, report_lines(explained)[0]) if len(entry["reproducing"]) != 1]
+    assert unexplained == [], f"{len(unexplained)} rows without exactly one reproducing cause:\n" + "\n".join(unexplained)
+    return counts
 
 
 def test_scratch_clip_reproduction():
@@ -285,6 +605,55 @@ def test_scratch_clip_reproduction():
                          "low": [99.9, 99.9, 99.9], "close": [100.0, 100.0, 100.0]})
     assert scratch_clip_flags(bars, atr=2.0) == 1   # 0.9 / 2.0 = 0.45 ATR past both neighbours and the body
     assert scratch_clip_flags(bars, atr=4.0) == 0   # 0.225 ATR: under the clip
+    high, low, flag_hi, flag_lo = scratch_clip(bars, 2.0)
+    assert list(high) == [100.1, 100.1, 100.1] and list(low) == [99.9, 99.9, 99.9]  # clipped to the neighbours
+    assert list(flag_hi) == [False, True, False] and not flag_lo.any()
+    # An unknown ATR never clips; a session's first bar is judged against the bar before it on the tape.
+    assert scratch_clip_flags(bars, atr=np.nan) == 0
+    tape = pd.DataFrame({"open": [100.0, 100.0, 100.0], "high": [101.0, 101.0, 100.1],
+                         "low": [99.9, 99.9, 99.9], "close": [100.0, 100.0, 100.0]})
+    _, _, flag_hi, _ = scratch_clip(tape, np.array([np.nan, 2.0, 2.0]))
+    assert not flag_hi[1]  # the prior day's last bar reached 101.0 too: not isolated
+    _, _, flag_hi, _ = scratch_clip(tape.iloc[1:].reset_index(drop=True), 2.0)
+    assert flag_hi[0]      # the same bar with no bar before it is flagged
+
+
+def test_without_opening_gap_switches_off_only_the_gap_check():
+    rows = [(101.0, 101.0, 101.0, 101.0)] * 5 + [(101.2, 101.3, 101.1, 101.2)] * 5
+    ts = pd.date_range("2026-11-17 14:30", periods=len(rows), freq="1min", tz="UTC")
+    frame = pd.DataFrame(rows, columns=["open", "high", "low", "close"]).assign(ts=ts)
+    bars, _ = _side_bars(frame)
+    assert rules.entry_confirmed_close(bars, "CALL", 100.5).status == "opened_through"
+    e = rules.entry_confirmed_close(_without_opening_gap(bars, "CALL", 100.5), "CALL", 100.5)
+    assert e.status == "entered" and e.fill_bar == 5 and e.fill == pytest.approx(101.2)
+    assert bars.open[0] == 101.0  # the session's own bars are not changed
+
+
+def test_record_columns_compare_the_floored_stop_as_the_record_wrote_it():
+    """A floored rerun (fill 100.00, stop 99.80, risk 0.10 ATR at ATR 2.0) in the record's columns
+    is the brief's stop 99.90 and 99.90 + 0.20; a rerun on the brief's stop is its own fill and stop."""
+    floored = {"fill": 100.0, "stop": 99.8}
+    assert in_record_columns(floored, 99.9) == (pytest.approx(100.1), 99.9)
+    unmoved = {"fill": 100.0, "stop": 99.9}
+    assert in_record_columns(unmoved, 99.9) == (pytest.approx(100.0), 99.9)
+
+
+def test_reconciliation_causes_on_the_fixture(tmp_path):
+    """The restated item 8 over the committed fixture: one session of each cause, the row on it
+    that differs from the record explained by exactly that cause and reproduced by its rerun."""
+    maps = RECONCILE / "maps"
+    ledger, _ = _run_trades(tmp_path, maps=maps, bars=RECONCILE / "bars", touch="raw")
+    sessions = {(symbol, day) for symbol, days in trades.read_maps(maps).items() for day in days}
+    assert len(sessions) == len(CAUSES)
+    record = pd.read_csv(EXPECTED, comment="#")
+    expected = record[[(s, d) in sessions for s, d in zip(record.symbol, record.day)]].reset_index(drop=True)
+    explained = explain_differences(ledger, expected, maps, RECONCILE / "bars")
+    counts = _assert_explained(explained)
+    assert counts == Counter({cause: 1 for cause in CAUSES}), counts
+    kinds = {entry["reproducing"][0]: entry["kind"] for entry in explained}
+    assert kinds == {"opened_through": "missing", "half_day_after_close": "value",
+                     "structural_floor": "value", "flagged_bar": "extra"}, kinds
+    assert {entry["reproducing"][0]: entry["applicable"] for entry in explained} == {c: [c] for c in CAUSES}
 
 
 @pytest.mark.skipif(not (os.environ.get("LEVEL_STUDY_MAPS") and os.environ.get("LEVEL_STUDY_BARS")),
@@ -297,21 +666,6 @@ def test_reconciles_with_record(tmp_path):
     ledger, _ = _run_trades(out, maps=maps, bars=bars_dir, touch="raw")
     expected = pd.read_csv(EXPECTED, comment="#")
     assert len(expected) == 4128
-
-    differences = trades.reconcile(ledger, expected)
-    flagged_sessions = {}
-    for symbol, day in sorted({(d["symbol"], d["day"]) for d in differences}):
-        session = trades.read_session_bars(bars_dir, symbol, day)
-        atr = trades.read_maps(maps)[symbol][day]["atr"]
-        flags, _ = isolated_prints(session)
-        flagged_sessions[(symbol, day)] = (len(flags), scratch_clip_flags(session, atr))
-    lines = []
-    for d in differences:
-        iso, clip = flagged_sessions[(d["symbol"], d["day"])]
-        lines.append(f"{d['symbol']} {d['day']} {d['side']} {d['kind']} {d['column']}: "
-                     f"expected {d['expected']} got {d['actual']} (isolated_prints {iso}, scratch clip {clip})")
-    print(f"\n{len(differences)} differing rows against the record:\n" + "\n".join(lines))
-    unexplained = [line for d, line in zip(differences, lines)
-                   if flagged_sessions[(d["symbol"], d["day"])] == (0, 0)]
-    assert unexplained == [], "\n".join(unexplained)
-    assert len(differences) <= 40, len(differences)
+    explained = explain_differences(ledger, expected, maps, bars_dir)
+    (out / "reconciliation.txt").write_text(_report(explained)[0])
+    _assert_explained(explained)
