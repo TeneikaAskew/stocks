@@ -1,0 +1,480 @@
+"""The level study's trades command (FEAT-STRAT-001).
+
+Spec: docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-rules.md
+(Design 2). Runs the versioned rules of ``lib.playbook_rules`` per side per
+session over a maps ledger and stored 1-minute bars, and writes one CSV row
+per side per session plus a manifest. This command only assembles inputs
+and writes the ledger: every rule lives in ``lib.playbook_rules``
+(REQ-REPLAY-001: no bar loop here).
+
+Usage::
+
+    python -m scripts.analysis.level_study.trades --maps <dir|file> --bars-dir <dir> \\
+        --entry confirmed-close-v1 --filter day-type-v1 --stop structural-v1 \\
+        --exits t1-or-loss-v1,ratchet-v1,hold-v1 --touch raw --out <dir>
+
+Inputs
+------
+``--maps``: the maps ledger, one JSON line per ticker-day with ``symbol``,
+``day`` (YYYY-MM-DD), ``atr`` and ``sides`` holding ``CALL`` and ``PUT``, each
+with ``trigger``, ``stop`` (price or null) and ``targets`` (a list of
+``{"price": ...}`` in ladder order). A file, or a directory of ``*.jsonl``
+files. The census ledgers of the study record carry exactly this schema and
+the maps command's ledger keeps these keys.
+
+``--bars-dir``: ``<SYMBOL>-YYYY-MM.parquet`` files of stored 1-minute bars
+with ``ts`` (tz-aware UTC), ``open``, ``high``, ``low``, ``close``. A
+session's bars are those from 09:30 ET to the exchange's close for that day
+(``lib.eastern_time.session_close``: 13:00 ET on a half day).
+
+``--touch``: ``raw`` fills the rules' ``touch_high``/``touch_low`` from the
+stored high and low; ``touch-extremes`` fills them from
+``lib.bar_prints.touch_extremes`` (the misprint-aware consumers spec's helper;
+not on this tree yet, so that choice fails loudly until it lands). The choice
+and the session's flagged bar-side count are on every row.
+
+Ledger (CLAUDE.md 3.7)
+----------------------
+A side that is not traded stays on the ledger with ``entry_status`` and
+``skip_reason`` (no_trigger, opened_through, no_cross, late_cross,
+opposite_printed_first, late_and_flat, opposite_trigger_unavailable,
+no_stop, fill_beyond_stop, no_targets, no_bars). A value a side does not
+have is NaN, never 0. No costs, no slippage, no sizing: R only.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable, Optional
+
+import numpy as np
+import pandas as pd
+
+from lib import playbook_rules as rules
+from lib.eastern_time import ET, session_close
+
+REPO = Path(__file__).resolve().parents[3]
+
+TOUCH_SOURCES = ("raw", "touch-extremes")
+SIDES = ("CALL", "PUT")
+MAX_TARGETS = 3
+_BAR_COLUMNS = ("ts", "open", "high", "low", "close")
+_SESSION_OPEN_MINUTE = 9 * 60 + 30
+
+NOT_RUN = "not_run"
+
+
+# ─── Maps ─────────────────────────────────────────────────────────────────
+
+def _check_record(record: dict, where: str) -> None:
+    for key in ("symbol", "day", "atr", "sides"):
+        if key not in record:
+            raise ValueError(f"{where}: map record lacks {key!r}")
+    for side in SIDES:
+        if side not in record["sides"]:
+            raise ValueError(f"{where}: map record lacks sides[{side!r}]")
+        for key in ("trigger", "stop", "targets"):
+            if key not in record["sides"][side]:
+                raise ValueError(f"{where}: sides[{side!r}] lacks {key!r}")
+        for target in record["sides"][side]["targets"]:
+            if "price" not in target:
+                raise ValueError(f"{where}: a target of sides[{side!r}] lacks 'price'")
+    atr = record["atr"]
+    if atr is None or not math.isfinite(atr) or atr <= 0:
+        raise ValueError(f"{where}: atr {atr!r} is not a positive finite value")
+
+
+def read_maps(path: Path | str) -> dict[str, dict[str, dict]]:
+    """The maps ledger as {symbol: {day: record}}, from a file or a directory
+    of ``*.jsonl`` files. Raises on a record that lacks a key the rules need
+    or repeats a (symbol, day)."""
+    path = Path(path)
+    files = sorted(path.glob("*.jsonl")) if path.is_dir() else [path]
+    if not files:
+        raise FileNotFoundError(f"no *.jsonl maps ledger under {path}")
+    out: dict[str, dict[str, dict]] = {}
+    for file in files:
+        with open(file) as handle:
+            for number, line in enumerate(handle, start=1):
+                if not line.strip():
+                    continue
+                record = json.loads(line)
+                where = f"{file}:{number}"
+                _check_record(record, where)
+                days = out.setdefault(record["symbol"], {})
+                if record["day"] in days:
+                    raise ValueError(f"{where}: {record['symbol']} {record['day']} appears twice")
+                days[record["day"]] = record
+    return out
+
+
+# ─── Bars ─────────────────────────────────────────────────────────────────
+
+def _checked_bars(frame: pd.DataFrame, where: str) -> pd.DataFrame:
+    missing = [c for c in _BAR_COLUMNS if c not in frame.columns]
+    if missing:
+        raise ValueError(f"{where}: bars lack columns {missing}")
+    ts = pd.to_datetime(frame["ts"])
+    if ts.dt.tz is None:
+        raise ValueError(f"{where}: ts must be tz-aware (UTC)")
+    frame = frame[list(_BAR_COLUMNS)].copy()
+    frame["ts"] = ts.dt.tz_convert("UTC")
+    return frame
+
+
+def bars_files(bars_dir: Path | str, symbol: str) -> list[Path]:
+    files = sorted(Path(bars_dir).glob(f"{symbol}-*.parquet"))
+    if not files:
+        raise FileNotFoundError(f"no {symbol}-*.parquet under {bars_dir}")
+    return files
+
+
+def read_symbol_bars(bars_dir: Path | str, symbol: str, months: Optional[Iterable[str]] = None) -> pd.DataFrame:
+    """Every stored bar of *symbol* under *bars_dir* (or of the YYYY-MM
+    *months* given), ts ascending, UTC."""
+    files = bars_files(bars_dir, symbol)
+    if months is not None:
+        wanted = set(months)
+        files = [f for f in files if f.stem[len(symbol) + 1:] in wanted]
+        if not files:
+            raise FileNotFoundError(f"no {symbol} bars for months {sorted(wanted)} under {bars_dir}")
+    frames = [_checked_bars(pd.read_parquet(f, columns=list(_BAR_COLUMNS)), str(f)) for f in files]
+    bars = pd.concat(frames, ignore_index=True).sort_values("ts", kind="stable").reset_index(drop=True)
+    return bars
+
+
+def session_bars(frame: pd.DataFrame, day: str) -> pd.DataFrame:
+    """The regular-session bars of *day* (YYYY-MM-DD, Eastern) in *frame*:
+    from 09:30 ET to the exchange's close, the close excluded. Raises when
+    *day* is not a session (``session_close`` has no close to give)."""
+    close = pd.Timestamp(session_close(day))
+    local = pd.to_datetime(frame["ts"]).dt.tz_convert(ET)
+    minute = local.dt.hour * 60 + local.dt.minute
+    on_day = local.dt.strftime("%Y-%m-%d") == day
+    keep = on_day & (minute >= _SESSION_OPEN_MINUTE) & (frame["ts"] < close)
+    return frame.loc[keep].reset_index(drop=True)
+
+
+def read_session_bars(bars_dir: Path | str, symbol: str, day: str) -> pd.DataFrame:
+    """One session's regular-session stored bars from the month's file."""
+    return session_bars(read_symbol_bars(bars_dir, symbol, months=[day[:7]]), day)
+
+
+def sessions_by_day(bars: pd.DataFrame, days: Iterable[str]) -> dict[str, pd.DataFrame]:
+    """Regular-session bars for each of *days*, from one symbol's bars.
+    A day with no stored bar is absent from the result."""
+    local = pd.to_datetime(bars["ts"]).dt.tz_convert(ET)
+    day_key = local.dt.strftime("%Y-%m-%d")
+    wanted = set(days)
+    grouped = {day: group for day, group in bars[day_key.isin(wanted)].groupby(day_key[day_key.isin(wanted)])}
+    out = {}
+    for day in sorted(wanted):
+        if day not in grouped:
+            continue
+        session = session_bars(grouped[day], day)
+        if len(session):
+            out[day] = session
+    return out
+
+
+# ─── Touch source ─────────────────────────────────────────────────────────
+
+def touch_columns(bars: pd.DataFrame, source: str) -> tuple[pd.DataFrame, int]:
+    """The session's bars with ``touch_high`` and ``touch_low`` filled from
+    *source*, and the count of flagged bar-sides. ``raw``: the stored high and
+    low, nothing flagged. ``touch-extremes``: ``lib.bar_prints.touch_extremes``,
+    expected to return a frame aligned with the bars holding ``touch_high``,
+    ``touch_low``, ``flagged_high`` and ``flagged_low``; a tree without it
+    fails here rather than falling back to the stored extremes."""
+    if source == "raw":
+        out = bars.copy()
+        out["touch_high"] = bars["high"]
+        out["touch_low"] = bars["low"]
+        return out, 0
+    if source == "touch-extremes":
+        from lib import bar_prints
+        helper = getattr(bar_prints, "touch_extremes", None)
+        if helper is None:
+            raise RuntimeError(
+                "lib.bar_prints.touch_extremes is not on this tree (the misprint-aware consumers "
+                "spec's helper); run with --touch raw until it lands")
+        touched = helper(bars)
+        for column in ("touch_high", "touch_low", "flagged_high", "flagged_low"):
+            if column not in touched.columns:
+                raise ValueError(f"touch_extremes returned no {column!r} column")
+        if len(touched) != len(bars):
+            raise ValueError(f"touch_extremes returned {len(touched)} rows for {len(bars)} bars")
+        out = bars.copy()
+        out["touch_high"] = touched["touch_high"].to_numpy(dtype=float)
+        out["touch_low"] = touched["touch_low"].to_numpy(dtype=float)
+        flagged = int(touched["flagged_high"].to_numpy(dtype=bool).sum()
+                      + touched["flagged_low"].to_numpy(dtype=bool).sum())
+        return out, flagged
+    raise ValueError(f"touch source must be one of {TOUCH_SOURCES}, got {source!r}")
+
+
+# ─── One side ─────────────────────────────────────────────────────────────
+
+def exit_slug(rule: str) -> str:
+    """Column prefix of an exit rule: ``t1-or-loss-v1`` -> ``t1_or_loss``."""
+    base = rule.rsplit("-v", 1)[0] if "-v" in rule else rule
+    return base.replace("-", "_")
+
+
+def _targets(record_side: dict) -> list[float]:
+    return [float(t["price"]) for t in record_side["targets"][:MAX_TARGETS]]
+
+
+def _empty_row(symbol: str, day: str, side: str, record: dict, choices: dict, touch_source: str,
+               touch_flagged: Optional[int], n_bars: Optional[int]) -> dict:
+    record_side = record["sides"][side]
+    targets = _targets(record_side)
+    row = {
+        "symbol": symbol, "day": day, "side": side, "atr": float(record["atr"]),
+        "trigger": _price_or_nan(record_side["trigger"]), "brief_stop": _price_or_nan(record_side["stop"]),
+        "n_bars": n_bars if n_bars is not None else np.nan,
+        "entry_rule": choices["entry"], "entry_status": NOT_RUN, "skip_reason": "", "traded": False,
+        "entry_min": np.nan, "fill": np.nan, "confirm_bar": np.nan,
+        "filter_rule": choices["filter"], "opposite_first_touch_bar": np.nan, "range_so_far_atr": np.nan,
+        "stop_rule": choices["stop"], "stop": np.nan, "risk_atr": np.nan,
+        "T1": targets[0] if len(targets) > 0 else np.nan,
+        "T2": targets[1] if len(targets) > 1 else np.nan,
+        "T3": targets[2] if len(targets) > 2 else np.nan,
+        "exit_rules": ",".join(choices["exits"]),
+        "touch_source": touch_source, "touch_flagged": touch_flagged if touch_flagged is not None else np.nan,
+    }
+    for rule in choices["exits"]:
+        slug = exit_slug(rule)
+        row.update({f"{slug}_exit_bar": np.nan, f"{slug}_exit_price": np.nan, f"{slug}_exit_reason": "",
+                    f"{slug}_r": np.nan, f"{slug}_max_rung": np.nan, f"{slug}_mfe_r": np.nan})
+    return row
+
+
+def _price_or_nan(value) -> float:
+    return float(value) if value is not None else np.nan
+
+
+def run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touch_source: str,
+             touch_flagged: int) -> dict:
+    """One ledger row: the rules named in *choices* run in order (entry,
+    filter, stop, exits) over one side; the first reason not to trade is the
+    row's ``skip_reason`` and the rules after it do not run."""
+    row = _empty_row(record["symbol"], record["day"], side, record, choices, touch_source, touch_flagged, len(bars))
+    record_side = record["sides"][side]
+    opposite = "PUT" if side == "CALL" else "CALL"
+    trigger = record_side["trigger"]
+    if trigger is None or not math.isfinite(trigger):
+        row["skip_reason"] = "no_trigger"
+        return row
+
+    entry = rules.ENTRY_RULES[choices["entry"]](bars, side, trigger=float(trigger))
+    row["entry_status"] = entry.status
+    if entry.status != "entered":
+        row["skip_reason"] = entry.status
+        return row
+    row.update(entry_min=entry.entry_min, fill=entry.fill, confirm_bar=entry.confirm_bar)
+
+    opposite_trigger = record["sides"][opposite]["trigger"]
+    verdict = rules.FILTER_RULES[choices["filter"]](
+        bars, side, fill_bar=entry.fill_bar,
+        opposite_trigger=float(opposite_trigger) if opposite_trigger is not None else None,
+        atr=float(record["atr"]))
+    row.update(range_so_far_atr=verdict.range_so_far_atr,
+               opposite_first_touch_bar=(verdict.opposite_first_touch_bar
+                                         if verdict.opposite_first_touch_bar is not None else np.nan))
+    if not verdict.passed:
+        row["skip_reason"] = verdict.reason
+        return row
+
+    if choices["stop"] == rules.STOP_STRUCTURAL:
+        brief_stop = record_side["stop"]
+        if brief_stop is None or not math.isfinite(brief_stop):
+            row["skip_reason"] = "no_stop"
+            return row
+        stop = rules.stop_structural(side, fill=entry.fill, brief_stop=float(brief_stop), atr=float(record["atr"]))
+    elif choices["stop"] == rules.STOP_FIVE_MINUTE_FLOORED:
+        stop = rules.stop_five_minute_floored(side, fill=entry.fill, group_extreme=entry.group_extreme,
+                                              atr=float(record["atr"]))
+    else:
+        raise ValueError(f"unknown stop rule {choices['stop']!r}")
+    row.update(stop=stop.stop, risk_atr=stop.risk_atr)
+    if stop.status != "ok":
+        row["skip_reason"] = stop.status
+        return row
+
+    targets = _targets(record_side)
+    if not targets:
+        row["skip_reason"] = "no_targets"
+        return row
+
+    risk = rules.direction_sign(side) * (entry.fill - stop.stop)
+    for rule in choices["exits"]:
+        result = rules.EXIT_RULES[rule](bars, side, fill_bar=entry.fill_bar, fill=entry.fill, stop=stop.stop,
+                                        targets=targets)
+        slug = exit_slug(rule)
+        row.update({
+            f"{slug}_exit_bar": result.exit_bar, f"{slug}_exit_price": result.exit_price,
+            f"{slug}_exit_reason": result.exit_reason, f"{slug}_r": result.r,
+            f"{slug}_max_rung": result.max_rung,
+            f"{slug}_mfe_r": rules.direction_sign(side) * (result.mfe - entry.fill) / risk,
+        })
+    row["traded"] = True
+    return row
+
+
+# ─── The run ──────────────────────────────────────────────────────────────
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _git_commit() -> dict:
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:  # a checkout without git: say so, do not invent
+        return {"git_commit": None, "git_error": str(exc)}
+    return {"git_commit": head.stdout.strip()}
+
+
+def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_dir: Path,
+        argv: Optional[list[str]] = None, log=print) -> pd.DataFrame:
+    started = time.monotonic()
+    maps = read_maps(maps_path)
+    inputs: dict[str, str] = {}
+    maps_files = sorted(Path(maps_path).glob("*.jsonl")) if Path(maps_path).is_dir() else [Path(maps_path)]
+    for file in maps_files:
+        inputs[str(file)] = _sha256(file)
+    rows: list[dict] = []
+    for symbol in sorted(maps):
+        days = maps[symbol]
+        months = sorted({day[:7] for day in days})
+        files = [f for f in bars_files(bars_dir, symbol) if f.stem[len(symbol) + 1:] in set(months)]
+        for file in files:
+            inputs[str(file)] = _sha256(file)
+        bars = read_symbol_bars(bars_dir, symbol, months=months)
+        sessions = sessions_by_day(bars, days)
+        log(f"{symbol}: {len(days)} map days, {len(sessions)} sessions with bars")
+        for day in sorted(days):
+            record = days[day]
+            if day not in sessions:
+                for side in SIDES:
+                    row = _empty_row(symbol, day, side, record, choices, touch_source, None, None)
+                    row["skip_reason"] = "no_bars"
+                    rows.append(row)
+                continue
+            touched, flagged = touch_columns(sessions[day], touch_source)
+            side_bars = rules.SideBars.from_frame(touched)
+            for side in SIDES:
+                rows.append(run_side(side_bars, side, record, choices, touch_source, flagged))
+    ledger = pd.DataFrame(rows)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ledger.to_csv(out_dir / "trades.csv", index=False)
+    elapsed = time.monotonic() - started
+    manifest = {
+        "command": argv, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        **_git_commit(),
+        "rules": choices, "params": rules.PARAMS, "touch": touch_source,
+        "inputs": inputs, "rows": int(len(ledger)), "traded_rows": int(ledger["traded"].sum()) if len(ledger) else 0,
+        "wall_clock_s": round(elapsed, 3),
+    }
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    log(f"wrote {len(ledger)} rows ({manifest['traded_rows']} traded) to {out_dir / 'trades.csv'} "
+        f"in {elapsed:.1f}s")
+    return ledger
+
+
+# ─── Reconciliation ───────────────────────────────────────────────────────
+
+R_COLUMNS = {"exit_t1_or_loss_r": "t1_or_loss_r", "ratchet_r": "ratchet_r", "hold_r": "hold_r"}
+R_TOLERANCE = 0.001
+PRICE_TOLERANCE = 1e-6
+
+
+def reconcile(ledger: pd.DataFrame, expected: pd.DataFrame) -> list[dict]:
+    """Every difference between the command's traded rows and the record's
+    ledger, matched on (symbol, day, side): a record row the command did not
+    trade (``missing``, with the command's status and reason), a traded row
+    the record does not hold (``extra``), and per column ``entry_min``,
+    ``fill``, ``stop``, ``T1`` (equal to PRICE_TOLERANCE) and each R (within
+    R_TOLERANCE) a ``value`` difference, one entry per differing column."""
+    key = ["symbol", "day", "side"]
+    mine = ledger.set_index(key)
+    traded = ledger[ledger["traded"].astype(bool)].set_index(key)
+    theirs = expected.set_index(key)
+    out: list[dict] = []
+    for idx, exp in theirs.iterrows():
+        symbol, day, side = idx
+        if idx not in traded.index:
+            if idx in mine.index:
+                row = mine.loc[idx]
+                actual = f"{row['entry_status']}/{row['skip_reason'] if isinstance(row['skip_reason'], str) else ''}"
+            else:
+                actual = "no row"
+            out.append(dict(symbol=symbol, day=day, side=side, kind="missing", column="traded",
+                            expected="traded", actual=actual))
+            continue
+        row = traded.loc[idx]
+        for column, tolerance in (("entry_min", 0), ("fill", PRICE_TOLERANCE), ("stop", PRICE_TOLERANCE),
+                                  ("T1", PRICE_TOLERANCE)):
+            if not _close(exp[column], row[column], tolerance):
+                out.append(dict(symbol=symbol, day=day, side=side, kind="value", column=column,
+                                expected=exp[column], actual=row[column]))
+        for theirs_col, mine_col in R_COLUMNS.items():
+            if not _close(exp[theirs_col], row[mine_col], R_TOLERANCE):
+                out.append(dict(symbol=symbol, day=day, side=side, kind="value", column=theirs_col,
+                                expected=exp[theirs_col], actual=row[mine_col]))
+    for idx in traded.index.difference(theirs.index):
+        symbol, day, side = idx
+        out.append(dict(symbol=symbol, day=day, side=side, kind="extra", column="traded",
+                        expected="not traded", actual="traded"))
+    return out
+
+
+def _close(a, b, tolerance: float) -> bool:
+    a, b = float(a), float(b)
+    if math.isnan(a) or math.isnan(b):
+        return math.isnan(a) and math.isnan(b)
+    return abs(a - b) <= tolerance
+
+
+# ─── CLI ──────────────────────────────────────────────────────────────────
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--maps", required=True, type=Path, help="maps ledger: a .jsonl file or a directory of them")
+    p.add_argument("--bars-dir", required=True, type=Path, help="directory of <SYMBOL>-YYYY-MM.parquet bars")
+    p.add_argument("--entry", required=True, choices=sorted(rules.ENTRY_RULES))
+    p.add_argument("--filter", required=True, choices=sorted(rules.FILTER_RULES))
+    p.add_argument("--stop", required=True, choices=sorted(rules.STOP_RULES))
+    p.add_argument("--exits", required=True, help="comma-separated exit rules, in ledger column order")
+    p.add_argument("--touch", required=True, choices=TOUCH_SOURCES)
+    p.add_argument("--out", required=True, type=Path, help="output directory for trades.csv and manifest.json")
+    return p
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = _parser().parse_args(argv)
+    exits = [e.strip() for e in args.exits.split(",") if e.strip()]
+    unknown = [e for e in exits if e not in rules.EXIT_RULES]
+    if unknown or not exits:
+        _parser().error(f"--exits must name rules among {sorted(rules.EXIT_RULES)}; unknown: {unknown}")
+    if len(set(exits)) != len(exits):
+        _parser().error("--exits names a rule twice")
+    choices = {"entry": args.entry, "filter": args.filter, "stop": args.stop, "exits": exits}
+    run(args.maps, args.bars_dir, choices, args.touch, args.out, argv=list(argv) if argv is not None else sys.argv[1:])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
