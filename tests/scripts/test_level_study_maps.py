@@ -234,7 +234,7 @@ _STAT_CALLS = {
 }
 _PRODUCTION_CALLS = {
     'build_session_levels', 'premarket_snapshot', 'trigger_window', 'policy_seeds',
-    'policy_wide_param', 'calculate_atr', 'session_schedule', 'stored_intraday_to_eastern',
+    'policy_wide_param', 'calculate_atr', 'session_schedule', 'place_stored_rows',
     'HistoryCalibrator', 'aggregate_to_timeframe',
 }
 
@@ -253,8 +253,10 @@ def _call_name(node: ast.Call) -> str:
 
 
 def test_production_functions_only():
-    modules = sorted(PACKAGE.glob('*.py'))
-    assert modules, PACKAGE
+    # The maps command and its census reconciliation; the sibling rules
+    # command's modules in this package answer to their own spec.
+    modules = [PACKAGE / 'maps.py', PACKAGE / 'reconcile_census.py']
+    assert all(m.exists() for m in modules), modules
     offences, calls_seen = [], set()
     for path in modules:
         tree = ast.parse(path.read_text(), filename=str(path))
@@ -616,7 +618,8 @@ def _synthetic_minutes(month: str) -> pd.DataFrame:
     for day in sched.index[:3]:
         for hh, mm in ((4, 0), (7, 30), (9, 0), (9, 24), (10, 0), (12, 0), (15, 59)):
             ts = pd.Timestamp(day).replace(hour=hh, minute=mm).tz_localize('America/New_York').tz_convert('UTC')
-            rows.append({'ts': ts, 'open': 100.0, 'high': 100.5, 'low': 99.5, 'close': 100.2, 'volume': 1000})
+            rows.append({'ts': ts, 'open': 100.0, 'high': 100.5, 'low': 99.5, 'close': 100.2, 'volume': 1000,
+                         'inserted_at': ts})
     return pd.DataFrame(rows)
 
 
@@ -710,6 +713,62 @@ def test_subrange_equals_longer_run(two_month_run, tmp_path):
             diffs += _close_values(a[key], b[key], f"{day} {key}")
         diffs += _close_values(a['calibration'], b['calibration'], f"{day} calibration")
     assert not diffs, "\n".join(diffs[:40])
+
+
+def _table_reader(rows: pd.DataFrame):
+    """A fake strict reader: the stored intraday rows for any month query
+    (checking it selects inserted_at), daily rows for the daily query."""
+    seen = []
+
+    def query_fn(sql, params=None):
+        seen.append(sql)
+        if 'market_data_intraday' in sql:
+            assert 'inserted_at' in sql, sql
+            lo, hi = pd.Timestamp(params['start']), pd.Timestamp(params['end'])
+            return rows[(rows['ts'] >= lo) & (rows['ts'] < hi)].reset_index(drop=True).copy()
+        if 'market_data_daily' in sql:
+            return _synthetic_daily('2025-04-01', '2025-05-05')
+        raise AssertionError(sql)
+
+    return query_fn, seen
+
+
+def test_database_reader_places_proven_rows():
+    """Issue #2173: the database path places each stored row as the
+    production calibrator does (gcp.calibrate_level_params.read_minutes,
+    lib.eastern_time.place_stored_rows with inserted_at): a row proven a
+    true UTC instant is read where it is stored, any other by the resolver.
+    The fixture is tests/gcp/test_recompute_readers_by_proof.py's SPY
+    2025-05-05, a thin Monday stored as true UTC from 04:00 to 13:29 ET that
+    the resolver alone reads as a whole regular session four hours late."""
+    from datetime import date
+
+    from gcp import calibrate_level_params as calibrator
+    from tests.gcp.test_recompute_readers_by_proof import PROVEN, UNPROVEN, thin_monday
+
+    sched = maps.schedule_for('2025-04-01', '2025-05-30')
+    for inserted in (PROVEN, UNPROVEN):
+        rows = thin_monday(inserted)
+        query_fn, seen = _table_reader(rows)
+        inputs = maps.load_table_inputs(query_fn, 'SPY', '2025-05-01', '2025-05-05', sched, maps.RunLog())
+        ours = inputs.minutes[inputs.minutes['timestamp'].dt.normalize() == pd.Timestamp('2025-05-05')]
+        theirs = calibrator.read_minutes(lambda sql, params=None: rows.copy(), 'SPY',
+                                         date(2025, 5, 5), date(2025, 5, 6))
+        assert list(ours['timestamp']) == list(theirs['timestamp']), inserted
+        for col in ('open', 'high', 'low', 'close'):
+            assert list(ours[col]) == list(theirs[col]), (inserted, col)
+        assert len([q for q in seen if 'market_data_intraday' in q]) == 1
+    # Proven: the premarket bars sit on their own minutes, 04:00 to 13:29 ET.
+    rows = thin_monday(PROVEN)
+    query_fn, _ = _table_reader(rows)
+    minutes = maps.load_table_inputs(query_fn, 'SPY', '2025-05-01', '2025-05-05', sched, maps.RunLog()).minutes
+    assert minutes['timestamp'].min() == pd.Timestamp('2025-05-05 04:00')
+    assert minutes['timestamp'].max() == pd.Timestamp('2025-05-05 13:29')
+    assert (minutes['timestamp'] < pd.Timestamp('2025-05-05 09:30')).sum() == 330
+    # Rows without inserted_at raise, as the calibrator's reader does.
+    query_fn, _ = _table_reader(thin_monday(PROVEN).drop(columns='inserted_at'))
+    with pytest.raises(KeyError, match='inserted_at'):
+        maps.load_table_inputs(query_fn, 'SPY', '2025-05-01', '2025-05-05', sched, maps.RunLog())
 
 
 def test_bars_dir_reads_no_database(tmp_path):
