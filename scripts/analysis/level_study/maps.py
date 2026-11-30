@@ -151,7 +151,8 @@ def parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
     p.add_argument('--history-start', default=None,
                    help='first date of bars read for the calibration lookback and the daily history '
                         '(default: 1,150 days before --start, the 750-session lookback plus the ATR '
-                        'warm-up); the record used every month from 2015-01')
+                        'warm-up; with --bars-dir and no --daily-dir the daily bars are derived from '
+                        'every pinned month through --end); the record used every month from 2015-01')
     args = p.parse_args(argv)
     args.tickers = [t.strip().upper() for t in args.tickers.split(',') if t.strip()]
     if not args.tickers:
@@ -360,7 +361,12 @@ def load_parquet_inputs(bars_dir, ticker: str, end, schedule: pd.DataFrame,
                         log: Optional[RunLog] = None, daily_dir=None, history_start=None) -> Inputs:
     """The ticker's manifest months from `history_start`'s month (every
     month when None) to `end`'s, each file checked against the manifest's
-    sha256, through the session filters above."""
+    sha256, through the session filters above. Without `daily_dir` the
+    daily bars are derived from every manifest month through `end`, as
+    market_data_daily holds the whole history: lib.indicators.calculate_atr
+    is Wilder's smoothing, so an ATR derived from bars starting at
+    `history_start` would depend on --start. The minute bars returned start
+    at `history_start`'s month."""
     bars_dir = Path(bars_dir)
     end = pd.Timestamp(end).normalize()
     first_month = pd.Timestamp(history_start).strftime('%Y-%m') if history_start is not None else ''
@@ -370,9 +376,10 @@ def load_parquet_inputs(bars_dir, ticker: str, end, schedule: pd.DataFrame,
     manifest = json.loads(manifest_path.read_text())
     log.file(manifest_path)
     parts, excluded = [], {}
-    months = [m for m in sorted(manifest['months']) if first_month <= m <= last_month]
-    if not months:
+    kept_months = [m for m in sorted(manifest['months']) if first_month <= m <= last_month]
+    if not kept_months:
         raise ValueError(f"{manifest_path.name} lists no month between {first_month or 'the start'} and {last_month}")
+    months = kept_months if daily_dir is not None else [m for m in sorted(manifest['months']) if m <= last_month]
     for month in months:
         path = bars_dir / f'{ticker}-{month}.parquet'
         if not path.exists():
@@ -396,14 +403,20 @@ def load_parquet_inputs(bars_dir, ticker: str, end, schedule: pd.DataFrame,
     frame = pd.concat(parts, ignore_index=True).sort_values('ts').reset_index(drop=True)
     if frame['ts'].duplicated().any():
         raise ValueError(f"{ticker}: the parquet months hold duplicate bars")
-    minutes, status = _keep_sessions(frame, schedule, end, excluded)
-    minutes = minutes.reset_index(drop=True)[['ts', 'timestamp', 'open', 'high', 'low', 'close', 'volume']]
+    if daily_dir is None:
+        # The run's schedule starts at --history-start; the daily bars need
+        # the sessions of every month read.
+        schedule = schedule_for(f'{months[0]}-01', end)
+    kept, status = _keep_sessions(frame, schedule, end, excluded)
+    kept = kept.reset_index(drop=True)[['ts', 'timestamp', 'open', 'high', 'low', 'close', 'volume']]
+    in_window = kept['timestamp'].dt.strftime('%Y-%m') >= first_month
+    minutes = kept[in_window].reset_index(drop=True)
     if daily_dir is not None:
         daily, daily_source, atr_source = load_daily_file(daily_dir, ticker, end, log)
     else:
-        daily = daily_from_bars(minutes, schedule)
+        daily = daily_from_bars(kept, schedule)
         daily_source = (f"derived: lib.data_loader.DataLoader.aggregate_to_timeframe over the "
-                        f"regular-session bars of {bars_dir}")
+                        f"regular-session bars of every {bars_dir} month through --end")
         atr_source = 'lib.indicators.calculate_atr over the derived daily bars'
     return Inputs(ticker, daily, minutes, status, bars_source=f"parquet:{bars_dir}",
                   daily_source=daily_source, atr_source=atr_source)
