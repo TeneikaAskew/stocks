@@ -61,6 +61,28 @@ from lib.eastern_time import ET_NAME, market_date, session_close
 logger = logging.getLogger(__name__)
 
 
+def _iso(ts) -> Optional[str]:
+    """An instant as ISO text for to_dict; None stays None."""
+    return None if ts is None else pd.Timestamp(ts).isoformat()
+
+
+def _leg_touches(monitor, ticker: str, direction: str) -> tuple:
+    """((touched_ts, judged_ts) of the fire's leg, the same of the opposite
+    leg): the last transition of the trackers SignalMonitor._resolve_level_state
+    reads level_state and opp_level_state from, through the same gate (level
+    gate on, trackers built for today, playbook available). (None, None) for
+    a leg that never moved, and for both legs whenever no tracker is read."""
+    none = ((None, None), (None, None))
+    if monitor.signal_cfg.level_gate_mode == 'off':
+        return none
+    trackers = monitor.leg_trackers.get(ticker) or {}
+    if trackers.get('date') != monitor._now(_ET).date() or trackers.get('unavailable'):
+        return none
+    own_key = 'call' if direction == 'CALL' else 'put'
+    opp_key = 'put' if own_key == 'call' else 'call'
+    return tuple((trackers[k].touched_ts, trackers[k].judged_ts) for k in (own_key, opp_key))
+
+
 @dataclass
 class FireRecord:
     """One captured signal-fire event from the replay."""
@@ -78,6 +100,13 @@ class FireRecord:
     level_state:       Optional[str] = None
     opp_level_state:   Optional[str] = None
     rvol_mod:          Optional[float] = None
+    # The last transition of the trackers level_state and opp_level_state are
+    # read from: the minute price touched the level and the minute that touch
+    # was judged (misprint-aware consumers r3, item 9). None for a fresh leg.
+    level_touched_ts:     Optional[pd.Timestamp] = None
+    level_judged_ts:      Optional[pd.Timestamp] = None
+    opp_level_touched_ts: Optional[pd.Timestamp] = None
+    opp_level_judged_ts:  Optional[pd.Timestamp] = None
 
     def to_dict(self) -> dict:
         return {
@@ -89,6 +118,10 @@ class FireRecord:
             "brief_alignment":    self.brief_alignment,
             "level_state":        self.level_state,
             "opp_level_state":    self.opp_level_state,
+            "level_touched_ts":     _iso(self.level_touched_ts),
+            "level_judged_ts":      _iso(self.level_judged_ts),
+            "opp_level_touched_ts": _iso(self.opp_level_touched_ts),
+            "opp_level_judged_ts":  _iso(self.opp_level_judged_ts),
             "rvol_mod":           self.rvol_mod,
             "timeframe_tag":      self.timeframe_tag,
             "expected_hold_min":  self.expected_hold_min,
@@ -173,9 +206,7 @@ def replay_ticker(
         single_bar = bars.iloc[i:i + 1].copy()
         if 'Time' in single_bar.columns:
             _ts = pd.Timestamp(single_bar['Time'].iloc[0])
-            # The END of the bar's minute: a stored bar is a completed bar
-            # (misprint-aware consumers r3, Design 4).
-            monitor.replay_clock_ts = _ts + pd.Timedelta(minutes=1)
+            monitor.replay_clock_ts = _ts
             # `daily_trades` is SESSION state: production runs one
             # SignalMonitor per trading day, so the counter starts at 0 each
             # morning. A --start/--end replay drives many dates through one
@@ -198,7 +229,7 @@ def replay_ticker(
                 # trackers are built from, last price and fired breaks, ORB
                 # and session extremes. The monitor owns the list (Codex on
                 # #1022, rounds 9 to 11). The session that ended first gets
-                # the end-of-session step a live poll at its close performs.
+                # its end-of-session step (misprint-aware consumers r3).
                 monitor.finalize_session(ticker, session_close(session_day))
                 monitor.reset_session_state(ticker)
                 logger.info(
@@ -216,8 +247,8 @@ def replay_ticker(
             logger.warning("replay: ticker=%s bar=%d evaluate_ticker raised: %s",
                            ticker, i, e)
     if session_day is not None:
-        # The last session's close: completes its close-minute bar and the
-        # two before it, as a live poll at or past the close does.
+        # The last session's close: judges its close-minute bar and the two
+        # before it as the resolver's walk of the stored session does.
         monitor.finalize_session(ticker, session_close(session_day))
     # Clear the clock at the end so a subsequent live run isn't sticky.
     monitor.replay_clock_ts = None
@@ -625,6 +656,8 @@ def make_capturing_fire_alert(captured: list[FireRecord], monitor):
         # trackers are fed by update_window, which this harness already
         # drives bar-by-bar, so replay tags carry production semantics.
         own_state, opp_state = self._resolve_level_state(ticker, sig["direction"])
+        (own_touched, own_judged), (opp_touched, opp_judged) = _leg_touches(
+            self, ticker, sig["direction"])
         # Production fire_alert also records the corrected RVOL (audit §16);
         # compute it here too or replay rows carry a NULL the live path
         # would have filled, and the shadow comparison loses the replay arm.
@@ -674,6 +707,10 @@ def make_capturing_fire_alert(captured: list[FireRecord], monitor):
             level_state=own_state,
             opp_level_state=opp_state,
             rvol_mod=rvol_mod,
+            level_touched_ts=own_touched,
+            level_judged_ts=own_judged,
+            opp_level_touched_ts=opp_touched,
+            opp_level_judged_ts=opp_judged,
         ))
         # Production `fire_alert` increments the per-ticker fire counter at
         # this point — AFTER the level-gate early return above, so a

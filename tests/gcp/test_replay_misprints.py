@@ -3,10 +3,12 @@
 
 Spec: docs/superpowers/specs/2026-11-30-feat-signal-001-misprint-aware-consumers-r3.md
 (Design 4). scripts/replay_signal_monitor.py hands the monitor one stored bar
-per update_window call with replay_clock_ts at the END of the bar's minute,
+per update_window call with replay_clock_ts at the bar's start, as on main,
 and calls SignalMonitor.finalize_session(ticker, session_close(day)) at each
 session rollover and after the last bar, so the close-minute bar and the two
-before it are judged in replay exactly as live judges them.
+before it are judged in replay as the resolver's walk and a poll at or past
+the close judge them. Each captured fire carries the last transition of the
+leg trackers its level_state and opp_level_state are read from.
 
 Every run here goes through ``replay_ticker`` itself. evaluate_ticker is
 replaced by a recorder: the fire path is not under test, and what each
@@ -15,11 +17,13 @@ evaluation would see of the leg states is what the recorder keeps.
 
 from __future__ import annotations
 
+import json
+
 import pandas as pd
 import pytest
 
 from lib.eastern_time import session_close
-from scripts.replay_signal_monitor import replay_ticker
+from scripts.replay_signal_monitor import make_capturing_fire_alert, replay_ticker
 from tests.gcp.test_signal_monitor_misprints import (
     SPY_BRIEF, brief, deliver, et, leg_snapshot, monitor, sliding_polls, spy_session,
     whole_session_fold,
@@ -74,7 +78,7 @@ def judged_record(m) -> dict:
 # ── the two harness changes ─────────────────────────────────────────────
 
 
-def test_the_replay_clock_is_the_end_of_each_bars_minute():
+def test_the_replay_clock_is_each_bars_start_as_on_main():
     bars = regular_session(FULL_DAY).iloc[:5]
     m = monitor(brief())
     clocks = []
@@ -86,7 +90,7 @@ def test_the_replay_clock_is_the_end_of_each_bars_minute():
     m.update_window = spy
     m.evaluate_ticker = lambda t: None
     replay_ticker(m, 'SPY', to_monitor_frame(bars), [])
-    assert [clock - bar for bar, clock in clocks] == [pd.Timedelta(minutes=1)] * 5
+    assert [clock - bar for bar, clock in clocks] == [pd.Timedelta(0)] * 5
     assert m.replay_clock_ts is None                 # cleared at the end, as on main
 
 
@@ -167,3 +171,71 @@ def test_a_forming_last_bar_revised_before_the_close_decides_nothing():
     assert judged_record(live)['legs']['call']['state'] == 'fresh'
     assert judged_record(m) == judged_record(live), (
         "the replayed forming 15:59 row was judged on its own delivery")
+
+
+# ── the captured fire record carries the touch (item 9's FireRecord fields) ──
+
+
+def _fire(m, direction: str, captured: list):
+    """One capture through the replay's fire_alert stand-in at the monitor's
+    current clock."""
+    fire = make_capturing_fire_alert(captured, m)
+    latest = pd.Series({'Time': m.replay_clock_ts, 'Close': 100.30})
+    fire(m, 'SPY', {'direction': direction, 'base_score': 4, 'conditions_met': ['x']},
+         4.0, 'STRONG', 0.10, 0, latest)
+    return captured[-1]
+
+
+def test_a_captured_fire_carries_the_last_transition_of_its_leg_trackers():
+    # The call trigger 100.40 is crossed only by the 09:32 bar's high,
+    # judged when 09:34 completes (judged_ts 09:35).
+    m = monitor(brief())
+    m.evaluate_ticker = lambda t: None
+    bars = set_bar(regular_session(FULL_DAY), FULL_DAY, "09:32", high=100.45)
+    replay_ticker(m, 'SPY', to_monitor_frame(bars.iloc[:10]), [])     # 09:30 .. 09:39
+    m.replay_clock_ts = et(FULL_DAY, "09:40")
+    captured: list = []
+    call = _fire(m, 'CALL', captured)
+    assert (call.level_state, call.opp_level_state) == ('triggered', 'fresh')
+    assert call.level_touched_ts == et(FULL_DAY, "09:32").tz_convert(ET)
+    assert call.level_judged_ts == et(FULL_DAY, "09:35")
+    assert call.opp_level_touched_ts is None and call.opp_level_judged_ts is None   # fresh
+    put = _fire(m, 'PUT', captured)
+    assert (put.level_state, put.opp_level_state) == ('fresh', 'triggered')
+    assert put.level_touched_ts is None and put.level_judged_ts is None
+    assert put.opp_level_touched_ts == call.level_touched_ts
+    assert put.opp_level_judged_ts == call.level_judged_ts
+    d = call.to_dict()
+    assert d['level_touched_ts'] == call.level_touched_ts.isoformat()
+    assert d['level_judged_ts'] == call.level_judged_ts.isoformat()
+    assert d['opp_level_touched_ts'] is None and d['opp_level_judged_ts'] is None
+    json.dumps(d)
+
+
+def test_the_fire_records_touch_fields_read_the_trackers_level_state_reads():
+    """The fields are read through the same gate as level_state: no tracker
+    read (gate off, nothing built for today, an unavailable playbook, a
+    stale date) gives None for both legs, as level_state is None."""
+    def built():
+        m = monitor(brief())
+        m.evaluate_ticker = lambda t: None
+        bars = set_bar(regular_session(FULL_DAY), FULL_DAY, "09:32", high=100.45)
+        replay_ticker(m, 'SPY', to_monitor_frame(bars.iloc[:10]), [])
+        m.replay_clock_ts = et(FULL_DAY, "09:40")
+        return m
+
+    cases = {'built': built()}
+    off = built(); off.signal_cfg.level_gate_mode = 'off'; cases['gate off'] = off
+    gone = built(); gone.leg_trackers['SPY'] = {}; cases['nothing built'] = gone
+    unavailable = built(); unavailable.leg_trackers['SPY']['unavailable'] = True
+    cases['unavailable'] = unavailable
+    stale = built(); stale.replay_clock_ts = et('2026-11-05', "09:40"); cases['stale date'] = stale
+    for name, m in cases.items():
+        states = m._resolve_level_state('SPY', 'CALL')
+        fire = _fire(m, 'CALL', [])
+        touched = (fire.level_touched_ts, fire.level_judged_ts,
+                   fire.opp_level_touched_ts, fire.opp_level_judged_ts)
+        if states == (None, None):
+            assert touched == (None, None, None, None), name
+        else:
+            assert name == 'built' and touched[:2] != (None, None), name
