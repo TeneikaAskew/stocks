@@ -658,6 +658,60 @@ def test_read_shape(tmp_path):
         assert len(rows) == len(maps.schedule_for('2026-10-01', '2026-11-18'))
 
 
+def _close_values(a, b, path=''):
+    """Every number equal within 1e-9, everything else equal, as a list of
+    the paths that differ."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = [] if a.keys() == b.keys() else [f"{path}: keys {sorted(a)} != {sorted(b)}"]
+        for k in a.keys() & b.keys():
+            out += _close_values(a[k], b[k], f"{path}.{k}")
+        return out
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            return [f"{path}: {len(a)} items != {len(b)}"]
+        return [d for i, (x, y) in enumerate(zip(a, b)) for d in _close_values(x, y, f"{path}[{i}]")]
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):
+        return [] if abs(a - b) <= 1e-9 else [f"{path}: {a!r} != {b!r}"]
+    return [] if a == b else [f"{path}: {a!r} != {b!r}"]
+
+
+def test_subrange_equals_longer_run(two_month_run, tmp_path):
+    """done_when[6]: a run from a later --start gives, for every session
+    both runs cover, the same triggers, stops, targets, ATR and calibrated
+    parameters as the longer run within 1e-9, each with its own default
+    --history-start (1,150 days before --start). Over the IWM fixture the
+    longer run (2026-09-21) keeps minute bars from 2023-07 and this one
+    (2026-11-02) from 2023-09, so the windows differ by two months the
+    fixture holds; neither is cut short by the fixture's first month. Both
+    derive their daily bars from every fixture month through --end, so the
+    Wilder ATR, and the trigger windows fit on it, do not depend on --start
+    (bounded by --history-start, the 2026-11-02 run's long window was
+    2.21089 against 2.20447)."""
+    longer = _lines(two_month_run, 'IWM')
+    out = _run(tmp_path / 'later', start='2026-11-02')
+    later = _lines(out, 'IWM')
+    windows, months = {}, {}
+    for run in (two_month_run, out):
+        manifest = json.loads((run / 'manifest.json').read_text())
+        windows[run] = manifest['arguments']['history_start']
+        months[run] = sorted(Path(f['path']).name for f in manifest['inputs']['files'] if f['path'].endswith('.parquet'))
+    assert (windows[two_month_run], windows[out]) == ('2023-07-29', '2023-09-09')
+    assert months[out] == months[two_month_run] == sorted(p.name for p in BARS.glob('IWM-*.parquet'))
+    kept = maps.load_parquet_inputs(BARS, 'IWM', end='2026-11-18', schedule=_schedule_wide(), history_start='2023-09-09')
+    assert kept.minutes['timestamp'].min() >= pd.Timestamp('2023-09-01')
+    assert kept.daily.index.min() < pd.Timestamp('2023-08-01')
+    both = sorted(set(later) & set(longer))
+    assert both == sorted(later) and len(both) == 13, both
+    diffs = []
+    for day in both:
+        a, b = later[day], longer[day]
+        for key in ('status', 'atr', 'atr_14', 'atr_5', 'atr_basis', 'reference', 'prior_close', 'pre_high', 'pre_low',
+                    'guides', 'sides', 'levels'):
+            diffs += _close_values(a[key], b[key], f"{day} {key}")
+        diffs += _close_values(a['calibration'], b['calibration'], f"{day} calibration")
+    assert not diffs, "\n".join(diffs[:40])
+
+
 def test_bars_dir_reads_no_database(tmp_path):
     def query_fn(sql, params=None):
         raise AssertionError(f"the run queried the database: {sql}")
