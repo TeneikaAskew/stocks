@@ -260,6 +260,14 @@ def test_input_contract():
     with pytest.raises(ValueError, match="13:00"):
         touch_extremes(half_after_close)
 
+    # A bar before the 09:30 open is refused as one after the close is: a
+    # premarket bar in the input would count as a neighbour and move the scale.
+    before_open = flat(minutes(FULL_DAY, "09:28", "09:33"))
+    with pytest.raises(ValueError, match="before the session's open 09:30"):
+        touch_extremes(before_open)
+    with pytest.raises(ValueError, match="before the session's open 09:30"):
+        judging_minute(before_open)
+
     not_a_session = flat(minutes("2026-11-28", "10:00", "10:05"))   # a Saturday
     with pytest.raises(ValueError, match="not an NYSE session"):
         touch_extremes(not_a_session)

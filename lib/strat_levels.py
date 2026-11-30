@@ -177,6 +177,11 @@ class LegStateTracker:
     def _record(self, event: str, touched_ts: object, judged_ts: object) -> None:
         self.touches.append({'event': event, 'touched_ts': touched_ts,
                              'judged_ts': judged_ts})
+        if event == 'post_t1' and self.stop_hit:
+            # The stop was hit on an earlier bar, so `state` stays
+            # 'invalidated' and its touch stays the stop's. The later target
+            # touch is kept in `touches` only.
+            return
         self.touched_ts = touched_ts
         self.judged_ts = judged_ts
 

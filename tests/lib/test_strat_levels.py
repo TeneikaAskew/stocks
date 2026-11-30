@@ -2079,6 +2079,31 @@ class TestLegStateTrackerMisprints:
         assert all(x['touched_ts'] == t1_bar and x['judged_ts'] == t1_clock for x in t.touches[1:])
         assert (t.touched_ts, t.judged_ts) == (t1_bar, t1_clock)
 
+    def test_a_target_touched_after_the_stop_keeps_the_stops_touch_on_the_state(self):
+        # Codex P2 on #2178: the state stays 'invalidated' once the stop is hit,
+        # so the leg's touched_ts / judged_ts must stay the stop's. A T1 touch
+        # on a later bar is still recorded in `touches`, in order.
+        t = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
+        t.update(100.1, 99.9, touch_high=100.1, touch_low=99.9,
+                 touched_ts=_T_BAR, judged_ts=_T_CLOCK)
+        stop_bar = _T_BAR + pd.Timedelta(minutes=1)
+        stop_clock = _T_CLOCK + pd.Timedelta(minutes=1)
+        t.update(100.0, 98.9, touch_high=100.0, touch_low=98.9,
+                 touched_ts=stop_bar, judged_ts=stop_clock)
+        assert t.state == 'invalidated'
+        assert (t.touched_ts, t.judged_ts) == (stop_bar, stop_clock)
+        t1_bar = _T_BAR + pd.Timedelta(minutes=5)
+        t1_clock = _T_CLOCK + pd.Timedelta(minutes=5)
+        t.update(100.7, 100.2, touch_high=100.7, touch_low=100.2,
+                 touched_ts=t1_bar, judged_ts=t1_clock)
+        assert t.state == 'invalidated' and t.t1_hit
+        assert (t.touched_ts, t.judged_ts) == (stop_bar, stop_clock)
+        assert t.touches == [
+            {'event': 'triggered', 'touched_ts': _T_BAR, 'judged_ts': _T_CLOCK},
+            {'event': 'invalidated', 'touched_ts': stop_bar, 'judged_ts': stop_clock},
+            {'event': 'post_t1', 'touched_ts': t1_bar, 'judged_ts': t1_clock},
+        ]
+
     def test_an_unjudged_bar_nan_touch_values_folds_nothing(self):
         t = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
         t.update(100.6, 99.9, touch_high=float('nan'), touch_low=float('nan'))

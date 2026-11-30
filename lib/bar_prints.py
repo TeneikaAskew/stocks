@@ -211,9 +211,9 @@ _TOUCH_COLUMNS = ("ts", "touch_high", "touch_low", "high_flagged", "low_flagged"
 def _session_minutes_to_close(ts: pd.Series) -> np.ndarray:
     """Whole regular-session minutes that follow each bar before its day's
     close (0 for the close-minute bar). Raises ValueError when ts is naive,
-    spans more than one session, holds a bar at or after the close, or falls
-    on a day that is not an NYSE session."""
-    from lib.eastern_time import session_close  # noqa: PLC0415  (lazy, like eastern_time's own pandas imports)
+    spans more than one session, holds a bar before the open or at or after
+    the close, or falls on a day that is not an NYSE session."""
+    from lib.eastern_time import session_close, session_schedule  # noqa: PLC0415  (lazy, like eastern_time's own pandas imports)
 
     idx = pd.DatetimeIndex(ts)
     if idx.tz is None:
@@ -232,6 +232,16 @@ def _session_minutes_to_close(ts: pd.Series) -> np.ndarray:
         raise ValueError(
             f"bar at {at.strftime('%Y-%m-%d %H:%M')} ET is at or after the session's close "
             f"{close.tz_convert('America/New_York').strftime('%H:%M')} ET; "
+            "touch_extremes takes regular-session bars only"
+        )
+    opened = pd.Timestamp(session_schedule(days[0], days[0])["market_open"].iloc[0])
+    if opened.tzinfo is None:
+        opened = opened.tz_localize("UTC")
+    if (idx < opened).any():
+        at = eastern[int(np.argmax(idx < opened))]
+        raise ValueError(
+            f"bar at {at.strftime('%Y-%m-%d %H:%M')} ET is before the session's open "
+            f"{opened.tz_convert('America/New_York').strftime('%H:%M')} ET; "
             "touch_extremes takes regular-session bars only"
         )
     return np.ceil(remaining).astype(int) - 1
