@@ -13,7 +13,7 @@ done_when:
   - "Reads are batched: one market_data_intraday query per ticker per calendar month and one market_data_daily query per ticker for the range, through lib.eastern_time.stored_intraday_to_eastern, never a query per day (tests/scripts/test_level_study_maps.py::test_read_shape counts queries on a fake query_fn: 3 tickers x 2 months gives 6 intraday and 3 daily reads); with --bars-dir the run reads no database at all"
   - "The PR body reports the measured wall-clock of the command over 2017-01-03 to 2026-11-18 for the three tickers from pinned bars, the sides with a trigger per ticker in the ledger, in the record's census and in the record's ladder dumps, with what each counts, the count and list of ticker-days whose trigger, stop or first spaced target differs from the record's census by more than 0.005 (scripts/analysis/level_study/reconcile_census.py), and every ticker-day the ledger holds and the census lacks, grouped by the ledger's status for it with the root cause of each group"
   - "make test passes; gcp/premarket_brief.py, gcp/premarket_playbook_resolver.py, lib/strat_levels.py, lib/level_calibration.py and gcp/fetchers/fetch_market_data.py are not in the PR's diff; 02-FEATURE-CATALOG FEAT-STRAT-001 record shows Status and Last reviewed for this PR, 12-PR-ISSUE-TRACEABILITY lists it, the branch run of python3 scripts/maintenance/docs_audit.py reports nothing that origin/main does not, and python3 scripts/gate/spec_gate.py --pr origin/main passes"
-status: draft
+status: approved
 supersedes: null
 ---
 
