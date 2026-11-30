@@ -694,8 +694,8 @@ def test_resolve_one_sets_and_binds_the_new_outcome_columns(monkeypatch):
     assert bound['puts_eod_pnl_pct'] is None
     assert bound['puts_eod_pnl_dollar'] is None
     assert bound['puts_trigger_hit_ts'] == pd.Timestamp(_ts(0))
-    assert mod.RESOLVER_VERSION == '2026-11-15.v4'
-    assert bound['outcome_resolver_version'] == '2026-11-15.v4'
+    assert mod.RESOLVER_VERSION == '2026-11-30.v5'
+    assert bound['outcome_resolver_version'] == '2026-11-30.v5'
     assert bound['d'] == '2026-05-06' and bound['t'] == 'SPY'
 
 
@@ -934,7 +934,7 @@ class TestPlanOutcome:
         assert leg.entry_status == 'filled' and leg.exit_reason == 't1'
         assert leg.eod_pnl_pct == pytest.approx(1.0)
         assert leg.trigger_hit_ts == bars.iloc[1]['time'] and leg.t1_hit_ts == bars.iloc[2]['time']
-        assert leg.t2_hit_ts == bars.iloc[3]['time'] and leg.stop_hit_ts is None
+        assert leg.t2_hit_ts == pd.Timestamp(_ts(389)) and leg.stop_hit_ts is None
 
     def test_resolver_version_moves_past_the_scorer_spec(self):
         import gcp.premarket_playbook_resolver as mod
@@ -1049,7 +1049,10 @@ def test_resolve_one_binds_the_plan_columns_from_a_v3_basis(monkeypatch):
     bars = pd.DataFrame([
         {'time': _ts(0), 'open': 251.00, 'high': 251.50, 'low': 250.80, 'close': 251.40},
         {'time': _ts(1), 'open': 251.90, 'high': 252.50, 'low': 251.80, 'close': 252.40},
-        {'time': _ts(2), 'open': 260.00, 'high': 276.00, 'low': 259.00, 'close': 270.00},
+        # Closes at 275.50, so its 276.00 high is 0.50 over its own close, a
+        # traded price; at a 270.00 close the high sat 6.00 over every open and
+        # close around it, a print touch-extremes-v1 flags once it is judged.
+        {'time': _ts(2), 'open': 260.00, 'high': 276.00, 'low': 259.00, 'close': 275.50},
         {'time': _ts(389), 'open': 270.00, 'high': 271.00, 'low': 269.00, 'close': 270.00},
     ])
     bars = _completed(bars)
@@ -1166,7 +1169,7 @@ class TestSeededCutoff:
         out = resolve_plan('call', plan, bars)
         assert out.entry_status == 'entered', cross_minute
         assert out.fill_price == pytest.approx(100.00)
-        assert out.fill_ts == bars.iloc[-1]['time']
+        assert out.fill_ts == pd.Timestamp(_ts(cross_minute))
 
 
 # 2026-11-27 is a half day: 09:30 ET is 14:30 UTC and the close is 13:00 ET
@@ -1215,11 +1218,14 @@ def test_a_cross_after_a_half_day_close_is_no_plan_entry(monkeypatch):
     mod, bound = _resolve_half_day(monkeypatch, bars)
     assert bound['calls_plan_entry_status'] == 'no_cross'
     assert bound['calls_plan_r'] is None and bound['calls_plan_fill_price'] is None
-    # The existing columns read every bar to 15:59, as on origin/main.
+    # The existing columns end at the 13:00 close since 2026-11-30.v5, as the
+    # plan's walk does, so the 13:30 cross books nothing (under v4 they read
+    # every bar to 15:59 and booked it).
+    regular = bars[pd.to_datetime(bars['time'], utc=True) < pd.Timestamp(_hd(210))]
     want = mod.resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                            target_prices=[101.0, 102.0, 103.0],
-                           bars=bars.assign(time=pd.to_datetime(bars['time'], utc=True)))
-    assert bound['calls_trigger_hit_ts'] == want.trigger_hit_ts == pd.Timestamp(_hd(240))
+                           bars=regular.assign(time=pd.to_datetime(regular['time'], utc=True)))
+    assert bound['calls_trigger_hit_ts'] == want.trigger_hit_ts is None
     assert bound['calls_eod_pnl_pct'] == want.eod_pnl_pct
     assert bound['outcome_resolver_version'] == mod.RESOLVER_VERSION
 
@@ -1237,13 +1243,16 @@ def test_a_half_day_close_leg_books_the_last_bar_before_the_close(monkeypatch):
     assert bound['calls_plan_fill_ts'] == pd.Timestamp(_hd(15))
     assert bound['calls_plan_exit'] == 'close,close,close'
     assert bound['calls_plan_r'] == pytest.approx(0.5)     # 100.50, not the 13:30 print's 0.8
+    # The existing columns end at the 13:00 close since 2026-11-30.v5, as the
+    # plan's walk does (under v4 they booked the 13:30 print's close, 0.8).
+    regular = bars[pd.to_datetime(bars['time'], utc=True) < pd.Timestamp(_hd(210))]
     want = mod.resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                            target_prices=[101.0, 102.0, 103.0],
-                           bars=bars.assign(time=pd.to_datetime(bars['time'], utc=True)))
+                           bars=regular.assign(time=pd.to_datetime(regular['time'], utc=True)))
     for col in ('trigger_hit_ts', 't1_hit_ts', 't2_hit_ts', 't3_hit_ts', 'stop_hit_ts',
                 'eod_pnl_pct', 'exit_reason', 'fill_price'):
         assert bound[f'calls_{col}'] == getattr(want, col), col
-    assert bound['calls_eod_pnl_pct'] == pytest.approx(0.8)
+    assert bound['calls_eod_pnl_pct'] == pytest.approx(0.5)
 
 
 # ── FEAT-PLAYBOOK-001 B8b: a v3 plan resolves as before the bump ────────
