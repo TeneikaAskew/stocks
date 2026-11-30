@@ -536,7 +536,8 @@ def in_record_columns(row: dict, brief_stop: float) -> tuple[float, float]:
 def reproduces(row: dict, expected: Optional[pd.Series], brief_stop: Optional[float]) -> bool:
     """Whether a ledger row is the record's: not traded where the record has no row; else traded
     with the record's entry minute, its fill and stop in the record's columns and T1 (to the price
-    tolerance), and its three R (to R_TOLERANCE): the comparisons trades.reconcile makes."""
+    tolerance), its three R (to R_TOLERANCE) and its rung reached (hold-v1's max_rung against the
+    record's max_rung, equal): the comparisons trades.reconcile makes."""
     if expected is None:
         return not row["traded"]
     if not row["traded"]:
@@ -545,6 +546,7 @@ def reproduces(row: dict, expected: Optional[pd.Series], brief_stop: Optional[fl
     pairs = [(expected["entry_min"], row["entry_min"], 0), (expected["fill"], fill, trades.PRICE_TOLERANCE),
              (expected["stop"], stop, trades.PRICE_TOLERANCE), (expected["T1"], row["T1"], trades.PRICE_TOLERANCE)]
     pairs += [(expected[theirs], row[mine], trades.R_TOLERANCE) for theirs, mine in trades.R_COLUMNS.items()]
+    pairs += [(expected[theirs], row[mine], 0) for theirs, mine in trades.RUNG_COLUMNS.items()]
     return all(trades._close(theirs, mine, tolerance) for theirs, mine, tolerance in pairs)
 
 
@@ -567,7 +569,8 @@ def _describe(row: Optional[dict], brief_stop: Optional[float] = None) -> str:
     if not row["traded"]:
         return f"not traded ({row['entry_status']}/{row['skip_reason']})"
     text = (f"entry_min {row['entry_min']:g} fill {row['fill']:.4f} stop {row['stop']:.4f} T1 {row['T1']:.4f} "
-            f"R t1 {row['t1_or_loss_r']:+.3f} ratchet {row['ratchet_r']:+.3f} hold {row['hold_r']:+.3f}")
+            f"R t1 {row['t1_or_loss_r']:+.3f} ratchet {row['ratchet_r']:+.3f} hold {row['hold_r']:+.3f}"
+            f" rung {row['hold_max_rung']:g}")
     if brief_stop is not None and not trades._close(row["stop"], brief_stop, trades.PRICE_TOLERANCE):
         fill, stop = in_record_columns(row, brief_stop)
         text += f" (in the record's columns fill {fill:.4f} stop {stop:.4f})"
@@ -579,7 +582,7 @@ def _describe_record(expected: Optional[pd.Series]) -> str:
         return "no trade"
     return (f"entry_min {expected['entry_min']:g} fill {expected['fill']:.4f} stop {expected['stop']:.4f} "
             f"T1 {expected['T1']:.4f} R t1 {expected['exit_t1_or_loss_r']:+.3f} ratchet {expected['ratchet_r']:+.3f} "
-            f"hold {expected['hold_r']:+.3f}")
+            f"hold {expected['hold_r']:+.3f} rung {expected['max_rung']:g}")
 
 
 def explain_differences(ledger: pd.DataFrame, expected: pd.DataFrame, maps_path: Path,
@@ -675,6 +678,24 @@ def _assert_explained(explained: list[dict]) -> Counter:
     unexplained = [line for entry, line in zip(explained, report_lines(explained)[0]) if entry["cause_set"] is None]
     assert unexplained == [], f"{len(unexplained)} rows no single smallest cause set explains:\n" + "\n".join(unexplained)
     return counts
+
+
+def test_reconcile_compares_the_rung_reached_as_well_as_r():
+    """#2172: a row with every price and R equal to the record's but a different rung reached is a
+    difference. The record's max_rung is exp3.py's shared rung counter at the bar its last open
+    exit mode closed; every mode's stop is the original stop or tighter, so that is hold-v1's
+    exit, and the ledger's hold_max_rung is the column compared."""
+    record = pd.DataFrame([{"symbol": "IWM", "day": "2026-03-02", "side": "CALL", "entry_min": 10, "fill": 100.2,
+                            "stop": 99.2, "T1": 101.0, "exit_t1_or_loss_r": 0.8, "ratchet_r": 0.5, "hold_r": 0.5,
+                            "max_rung": 3}])
+    row = {"symbol": "IWM", "day": "2026-03-02", "side": "CALL", "traded": True, "entry_status": "entered",
+           "skip_reason": "", "entry_min": 10, "fill": 100.2, "stop": 99.2, "T1": 101.0,
+           "t1_or_loss_r": 0.8, "ratchet_r": 0.5, "hold_r": 0.5, "hold_max_rung": 3}
+    assert trades.reconcile(pd.DataFrame([row]), record) == []
+    differences = trades.reconcile(pd.DataFrame([dict(row, hold_max_rung=1)]), record)
+    assert [(d["column"], d["expected"], d["actual"]) for d in differences] == [("max_rung", 3, 1)]
+    assert not reproduces(dict(row, hold_max_rung=1), record.iloc[0], 99.2)
+    assert reproduces(row, record.iloc[0], 99.2)
 
 
 def test_scratch_clip_reproduction():

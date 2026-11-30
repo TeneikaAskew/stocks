@@ -406,6 +406,9 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
 # ─── Reconciliation ───────────────────────────────────────────────────────
 
 R_COLUMNS = {"exit_t1_or_loss_r": "t1_or_loss_r", "ratchet_r": "ratchet_r", "hold_r": "hold_r"}
+# The record's max_rung is exp3.py's rung counter at the bar its last open exit mode closed; every
+# mode's stop is the original stop or tighter, so that is hold-v1's exit and hold_max_rung's count.
+RUNG_COLUMNS = {"max_rung": "hold_max_rung"}
 R_TOLERANCE = 0.001
 PRICE_TOLERANCE = 1e-6
 
@@ -415,9 +418,13 @@ def reconcile(ledger: pd.DataFrame, expected: pd.DataFrame) -> list[dict]:
     ledger, matched on (symbol, day, side): a record row the command did not
     trade (``missing``, with the command's status and reason), a traded row
     the record does not hold (``extra``), and per column ``entry_min``,
-    ``fill``, ``stop``, ``T1`` (equal to PRICE_TOLERANCE) and each R (within
-    R_TOLERANCE) a ``value`` difference, one entry per differing column."""
+    ``fill``, ``stop``, ``T1`` (equal to PRICE_TOLERANCE), each R (within
+    R_TOLERANCE) and the rung reached (``max_rung`` against hold-v1's, equal)
+    a ``value`` difference, one entry per differing column."""
     key = ["symbol", "day", "side"]
+    missing = [c for c in RUNG_COLUMNS.values() if c not in ledger.columns]
+    if missing:
+        raise ValueError(f"the ledger has no {missing}: reconciling with the record needs hold-v1's rung count")
     mine = ledger.set_index(key)
     traded = ledger[ledger["traded"].astype(bool)].set_index(key)
     theirs = expected.set_index(key)
@@ -441,6 +448,10 @@ def reconcile(ledger: pd.DataFrame, expected: pd.DataFrame) -> list[dict]:
                                 expected=exp[column], actual=row[column]))
         for theirs_col, mine_col in R_COLUMNS.items():
             if not _close(exp[theirs_col], row[mine_col], R_TOLERANCE):
+                out.append(dict(symbol=symbol, day=day, side=side, kind="value", column=theirs_col,
+                                expected=exp[theirs_col], actual=row[mine_col]))
+        for theirs_col, mine_col in RUNG_COLUMNS.items():
+            if not _close(exp[theirs_col], row[mine_col], 0):
                 out.append(dict(symbol=symbol, day=day, side=side, kind="value", column=theirs_col,
                                 expected=exp[theirs_col], actual=row[mine_col]))
     for idx in traded.index.difference(theirs.index):
