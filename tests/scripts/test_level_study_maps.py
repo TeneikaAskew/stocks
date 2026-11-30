@@ -113,6 +113,82 @@ def test_verified_day_2026_10_28(two_month_run):
     assert _first_target(put) == pytest.approx(277.95, abs=TOL)
 
 
+# ── the sessions the record's census lacks ───────────────────────────────
+
+def _session_bars(ticker: str, month: str, day: str) -> pd.DataFrame:
+    """The fixture's bars of one session, with their Eastern minute of day."""
+    bars = pd.read_parquet(BARS / f'{ticker}-{month}.parquet')
+    et = bars['ts'].dt.tz_convert('America/New_York')
+    bars = bars.assign(day=et.dt.strftime('%Y-%m-%d'), minute=et.dt.hour * 60 + et.dt.minute)
+    return bars[bars['day'] == day]
+
+
+def test_unmeasured_session_and_the_session_after(tmp_path):
+    """The two kinds of session the ledger holds and the record's census
+    lacks, on SPY. The export lists 2017-01-20 as not measured (odd: its
+    regular-session one-minute low 226.05 is 1.00035 of the daily row's
+    225.97 while the highs agree), although its bars are whole. The record's
+    composition, which this command keeps, drops a session the export does
+    not vouch for: no premarket bars and no daily bar from it. So on
+    2017-01-20 the line names that reason and the builder has no premarket
+    snapshot (its no-snapshot map, reference the prior close), and on
+    2017-01-23 the daily history's last bar is 2017-01-19, two sessions back:
+    lib.strat_levels.build_session_levels marks the day stale_daily by
+    daily_data_freshness and publishes no level. The census wrote neither
+    day; the ledger writes both with the reason on the line (CLAUDE.md 3.7)."""
+    manifest = json.loads((BARS / 'SPY-manifest.json').read_text())
+    assert manifest['months']['2017-01']['basis']['not_measured'] == {'2017-01-20': 'odd'}
+    for day in ('2017-01-19', '2017-01-20', '2017-01-23'):
+        bars = _session_bars('SPY', '2017-01', day)
+        assert ((bars['minute'] >= 570) & (bars['minute'] < 960)).sum() == 390, day
+    assert ((_session_bars('SPY', '2017-01', '2017-01-20')['minute'] >= 240)
+            & (_session_bars('SPY', '2017-01', '2017-01-20')['minute'] < 565)).sum() == 177
+
+    out = _run(tmp_path / 'spy', tickers='SPY', start='2017-01-19', end='2017-01-23')
+    rows = _lines(out, 'SPY')
+    assert sorted(rows) == ['2017-01-19', '2017-01-20', '2017-01-23']
+
+    before = rows['2017-01-19']
+    assert before['status'] == 'ok'
+    assert before['bars']['status'] == 'ok' and before['bars']['premarket'] == 'ok'
+    assert before['bars']['premarket_bars'] == 136
+
+    unmeasured = rows['2017-01-20']
+    assert unmeasured['bars']['status'] == 'not_measured:odd'
+    assert unmeasured['bars']['premarket'] == 'session_bars_not_kept'
+    assert unmeasured['bars']['premarket_bars'] == 0 and unmeasured['bars']['premarket_last'] is None
+    assert unmeasured['status'] == 'ok'
+    assert unmeasured['last_bar_date'] == '2017-01-19'
+    assert unmeasured['prior_session'] == {'day': '2017-01-19', 'bars_status': 'ok', 'in_daily': True}
+    assert unmeasured['premarket_status'] == 'premarket_unavailable'
+    assert unmeasured['pre_high'] is None and unmeasured['pre_low'] is None
+    assert unmeasured['pre_filter'] is None
+    last_close = _session_bars('SPY', '2017-01', '2017-01-19').query('minute == 959')['close'].item()
+    assert unmeasured['prior_close'] == pytest.approx(last_close)
+    assert unmeasured['reference_source'] == 'prior_close'
+    assert unmeasured['reference'] == unmeasured['prior_close']
+
+    after = rows['2017-01-23']
+    assert after['status'] == 'stale_daily'
+    assert after['last_bar_date'] == '2017-01-19'
+    assert after['prior_session'] == {'day': '2017-01-20', 'bars_status': 'not_measured:odd',
+                                      'in_daily': False}
+    assert after['bars']['status'] == 'ok' and after['bars']['premarket'] == 'ok'
+    assert after['bars']['premarket_bars'] == 152
+    assert after['premarket_status'] == 'premarket_unavailable'
+    assert after['reference'] is None and after['prior_close'] is None
+    assert after['levels'] == [] and after['atr_rungs'] == [] and after['guides'] is None
+    for side in ('CALL', 'PUT'):
+        s = after['sides'][side]
+        assert s['trigger'] is None and s['stop'] is None and s['targets'] == [], side
+        assert s['reason'] == 'stale_daily', side
+
+    run = json.loads((out / 'manifest.json').read_text())['results']['SPY']
+    assert run['excluded_sessions'] == {'2017-01-20': 'not_measured:odd'}
+    assert run['bars_status'] == {'not_measured:odd': 1, 'ok': 2}
+    assert run['status'] == {'ok': 2, 'stale_daily': 1}
+
+
 # ── done_when[1]: production functions only, by AST ──────────────────────
 
 # Words that name a price-like quantity. Arithmetic whose operand text holds
@@ -508,9 +584,18 @@ def test_fixtures_name_their_source():
 
 
 def test_bars_fixture_is_signed():
-    manifest = json.loads((BARS / 'IWM-manifest.json').read_text())
-    assert manifest['ticker'] == 'IWM'
-    for month, meta in manifest['months'].items():
-        path = BARS / f'IWM-{month}.parquet'
-        assert path.exists(), month
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == meta['sha256'], month
+    manifests = sorted(BARS.glob('*-manifest.json'))
+    assert {p.name for p in manifests} >= {'IWM-manifest.json', 'SPY-manifest.json'}
+    months = set()
+    for path in manifests:
+        manifest = json.loads(path.read_text())
+        ticker = path.name.split('-')[0]
+        assert manifest['ticker'] == ticker
+        assert manifest['fixture_note']
+        for month, meta in manifest['months'].items():
+            bars = BARS / f'{ticker}-{month}.parquet'
+            assert bars.exists(), (ticker, month)
+            assert hashlib.sha256(bars.read_bytes()).hexdigest() == meta['sha256'], (ticker, month)
+            assert len(meta['source_sha256']) == 64 and meta['rows'] <= meta['source_rows'], (ticker, month)
+            months.add(bars.name)
+    assert months == {p.name for p in BARS.glob('*.parquet')}, "a parquet month no manifest signs"

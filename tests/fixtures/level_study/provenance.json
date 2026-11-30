@@ -2,8 +2,8 @@
  "read_on": "2026-11-30",
  "bars": {
   "dir": "bars",
-  "source": "the level study record's pinned IWM one-minute export (intraday-bars/v1/1min, docs/research/2026-11-29-intraday-brief-level-study), months 2023-07 to 2026-11",
-  "note": "each month re-encoded for the fixture as IWM-manifest.json fixture_note says (bars at or after 16:00 ET and the data_source column dropped, zstd); source_sha256 per month is the export file's, sha256 this file's; the basis block (measured sessions) is the export's",
+  "source": "the level study record's pinned one-minute export (intraday-bars/v1/1min, docs/research/2026-11-29-intraday-brief-level-study): IWM months 2023-07 to 2026-11; SPY months 2016-12 and 2017-01",
+  "note": "each month re-encoded for the fixture as each <TICKER>-manifest.json fixture_note says (bars at or after 16:00 ET and the data_source column dropped, zstd); source_sha256 per month is the export file's, sha256 this file's; the basis block (measured sessions) is the export's",
   "test": "tests/scripts/test_level_study_maps.py::test_bars_fixture_is_signed"
  },
  "daily": {
@@ -29,5 +29,39 @@
   "file": "level_param_policy.json",
   "source": "gcp/schema.sql, the level_param_policy seed INSERT (34 rows, every one effective 2015-01-02)",
   "test": "tests/scripts/test_level_study_maps.py::test_policy_fixture_matches_schema_seed"
+ },
+ "odd_session_check": {
+  "claim": "SPY 2017-01-20, listed by the export's basis as not measured (odd): its regular-session one-minute high 227.31 equals the daily row's high (ratio 1.00000) and its low 226.05 is 1.00035 of the daily row's 225.97, outside 0.99970 to 1.00030 (gcp.fetchers.fetch_alphavantage_intraday.session_basis_verdicts)",
+  "table": "market_data_daily",
+  "query": "SELECT ticker, date, open, high, low, close, data_source FROM market_data_daily WHERE ticker = 'SPY' AND date BETWEEN '2017-01-19' AND '2017-01-23' ORDER BY date",
+  "via": "scripts/db_query_cr.sh (read-only, rolled back)",
+  "execution": "db-query-4vdsd",
+  "rows": [
+   {
+    "date": "2017-01-19",
+    "open": 226.84,
+    "high": 227.0,
+    "low": 225.41,
+    "close": 225.91,
+    "data_source": "alphavantage_daily"
+   },
+   {
+    "date": "2017-01-20",
+    "open": 226.7,
+    "high": 227.31,
+    "low": 225.97,
+    "close": 226.74,
+    "data_source": "alphavantage_daily"
+   },
+   {
+    "date": "2017-01-23",
+    "open": 226.74,
+    "high": 226.81,
+    "low": 225.27,
+    "close": 226.15,
+    "data_source": "alphavantage_daily"
+   }
+  ],
+  "test": "tests/scripts/test_level_study_maps.py::test_unmeasured_session_and_the_session_after"
  }
 }
