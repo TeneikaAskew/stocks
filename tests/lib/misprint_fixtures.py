@@ -8,7 +8,9 @@ under ``tests/fixtures/misprint_sessions/`` (SPY 2026-10-16, SPY 2026-11-04,
 SPY 2026-11-05, IWM 2026-10-16), each one Eastern day's regular-session bars
 copied from the level study's pinned parquet copies of
 ``market_data_intraday`` (see that directory's ``sources.json``). Nothing
-here judges a bar: the frames carry stored prices only.
+here changes a stored price: the frames carry stored prices, and
+``with_followers`` only adds one-price follower bars to a frame the rule could
+not otherwise judge.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from lib.bar_prints import touch_extremes
 from lib.eastern_time import session_close
 
 # tests/lib/ is two levels below the repo root.
@@ -126,3 +129,45 @@ def fixed_clock(instant):
             return instant.astimezone(timezone.utc).replace(tzinfo=None)
 
     return _Clock
+
+
+def with_followers(bars: pd.DataFrame) -> pd.DataFrame:
+    """``bars`` (time, open, high, low, close) plus the follower bars rule
+    touch-extremes-v1 needs to judge each of the frame's own regular-session
+    bars (FEAT-SIGNAL-001 misprint-aware consumers r3, Design 1: a bar is
+    judged once the lesser of two and the regular-session minutes left before
+    the close have followed it, and an unjudged bar walks as no touch).
+    Fixtures written for a walk on the stored high and low often end, or jump
+    straight to the 15:59 bar, before their last bar has two bars after it.
+
+    A follower is a one-price bar at the close of the bar before it, one
+    minute after that bar and never at or past the session's close: it holds
+    no price the fixture does not, and the rule leaves it unjudged (NaN touch
+    values: no fill, touch, target or stop) unless it lands in the session's
+    last two minutes. Only the last two regular-session bars of a frame can be
+    short of followers, so at most two are added: after the last bar, or,
+    when the last bar is the close minute, after the bar before it. Bars
+    after the close are kept as they are. Raises when the fixture's own bars
+    are still not all judged.
+    """
+    df = bars.copy()
+    df['time'] = pd.to_datetime(df['time'], utc=True)
+    close = pd.Timestamp(session_close(df['time'].iloc[0].tz_convert('America/New_York').date()))
+    after = df[df['time'] >= close]
+    df = df[df['time'] < close].assign(_own=True).reset_index(drop=True)
+
+    def _judged(frame):
+        return touch_extremes(frame.drop(columns='_own').rename(columns={'time': 'ts'}))['judged']
+
+    for _ in range(2):
+        short = df.index[df['_own'].to_numpy() & ~_judged(df).to_numpy()]
+        if not len(short):
+            break
+        at = int(short[-1]) if df['time'].iloc[-1] + pd.Timedelta(minutes=1) == close else len(df) - 1
+        price = df['close'].iloc[at]
+        follower = pd.DataFrame([{'time': df['time'].iloc[at] + pd.Timedelta(minutes=1), 'open': price,
+                                  'high': price, 'low': price, 'close': price, '_own': False}])
+        df = pd.concat([df.iloc[:at + 1], follower, df.iloc[at + 1:]], ignore_index=True)
+    if not _judged(df)[df['_own'].to_numpy()].all():
+        raise ValueError('the fixture still holds bars rule touch-extremes-v1 cannot judge')
+    return pd.concat([df.drop(columns='_own'), after], ignore_index=True)
