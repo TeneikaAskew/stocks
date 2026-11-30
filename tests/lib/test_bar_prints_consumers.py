@@ -13,7 +13,7 @@ import pytest
 
 from lib.bar_prints import (
     PARAMS, RULE_VERSION, TOUCH_PARAMS, TOUCH_RULE_VERSION, isolated_prints,
-    print_geometry, touch_extremes,
+    judging_minute, print_geometry, touch_extremes,
 )
 from lib.eastern_time import session_close, session_schedule, utc_to_eastern_naive
 from tests.lib.misprint_fixtures import (
@@ -125,6 +125,71 @@ def test_a_neighbours_price_is_never_a_touch_value():
     out = touch_extremes(bars)
     assert out.loc[5, "touch_high"] == 100.02
     assert not out.loc[5, "low_flagged"] and out.loc[5, "touch_low"] == 99.98
+
+
+# A flagged high walks the largest of the bar's own open, close and low that
+# lies below the high; a flagged low the smallest of its own open, close and
+# high above the low (amended item 1). Bar 5 of eleven flat 100.00 bars, one
+# shape per row: the side flagged, the stored rule's print_kind for it, the
+# bar's (open, high, low, close), and the touch value that side walks.
+PRINT_SHAPES = [
+    ("high", "wick", (100.02, 100.60, 99.99, 100.01), 100.02),            # the top of the body
+    ("high", "open", (100.60, 100.60, 99.99, 100.01), 100.01),            # the close
+    ("high", "close", (100.01, 100.60, 99.99, 100.60), 100.01),           # the open
+    ("high", "open_and_close", (100.60, 100.60, 99.99, 100.60), 99.99),   # the low
+    ("low", "wick", (99.99, 100.01, 99.40, 99.98), 99.98),               # the bottom of the body
+    ("low", "open", (99.40, 100.01, 99.40, 99.99), 99.99),               # the close
+    ("low", "close", (99.99, 100.01, 99.40, 99.40), 99.99),              # the open
+    ("low", "open_and_close", (99.40, 100.01, 99.40, 99.40), 100.01),    # the high
+]
+
+
+@pytest.mark.parametrize("side, kind, ohlc, touch", PRINT_SHAPES,
+                         ids=[f"{s}-{k}" for s, k, *_ in PRINT_SHAPES])
+def test_a_flagged_side_walks_the_bars_own_next_price_never_its_stored_print(side, kind, ohlc, touch):
+    bars = body(11)
+    bars.loc[5, ["open", "high", "low", "close"]] = ohlc
+    out = touch_extremes(bars)
+    other = "low" if side == "high" else "high"
+    row = out.loc[5]
+    assert bool(row.judged) and bool(row[f"{side}_flagged"]) and not bool(row[f"{other}_flagged"])
+    assert row[f"touch_{side}"] == touch
+    assert row[f"touch_{side}"] != bars.loc[5, side]          # never the stored print
+    assert row[f"touch_{other}"] == bars.loc[5, other]        # the unflagged side keeps its value
+    # The shape is the one the stored rule names for that side.
+    flags, _ = isolated_prints(bars)
+    assert flags.loc[flags.ts == bars.loc[5, "ts"], ["side", "print_kind"]].values.tolist() == [[side, kind]]
+
+
+@pytest.mark.parametrize("price, side", [(100.60, "high"), (99.40, "low")])
+def test_a_flagged_one_price_bar_has_no_touch_on_its_flagged_side(price, side):
+    bars = body(11)
+    bars.loc[5, ["open", "high", "low", "close"]] = price
+    out = touch_extremes(bars)
+    other = "low" if side == "high" else "high"
+    row = out.loc[5]
+    assert bool(row.judged) and bool(row[f"{side}_flagged"])
+    assert np.isnan(row[f"touch_{side}"])                     # nothing of its own below / above it
+    assert not bool(row[f"{other}_flagged"]) and row[f"touch_{other}"] == price
+
+
+def test_judging_minute_is_the_end_of_the_last_bar_that_judges_each_bar():
+    def at(hhmm):
+        return pd.Timestamp(f"{FULL_DAY} {hhmm}", tz="America/New_York").tz_convert("UTC")
+
+    session = regular_session(FULL_DAY)                        # 09:30 .. 15:59
+    judged_at = judging_minute(session)
+    assert len(judged_at) == len(session)
+    by_minute = dict(zip(session.ts, judged_at))
+    assert by_minute[at("10:00")] == at("10:03")               # judged when 10:02 completes
+    for hhmm in ("15:57", "15:58", "15:59"):
+        assert by_minute[at(hhmm)] == at("16:00")              # the close-minute bar judges all three
+    # A prefix ending at 10:00: its last two bars are not judged yet.
+    prefix = session.iloc[:31]
+    judged_at = judging_minute(prefix)
+    assert judged_at.iloc[28] == at("10:01")                   # 09:58, judged by 10:00
+    assert judged_at.iloc[29:].isna().all()
+    assert list(judged_at.isna()) == list(~touch_extremes(prefix)["judged"])
 
 
 def test_threshold_is_the_floor_or_the_multiple():

@@ -197,7 +197,8 @@ def isolated_prints(bars: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:
 # this rule is the stored rule with a causal scale: the median of high minus
 # low over the up-to-61 regular-session bars ending at the bar that judges
 # it. Its reference, threshold and flag test are ``print_geometry``'s and
-# ``isolated_prints``'s. Every consumer (the live monitor, the playbook
+# ``isolated_prints``'s. A flagged side walks the bar's own nearest price inside
+# its minute, never the print. Every consumer (the live monitor, the playbook
 # resolver, a replay) feeds it the same input, the day's regular-session
 # bars, and reaches the same decision on the same bar by construction.
 
@@ -256,8 +257,13 @@ def touch_extremes(bars: pd.DataFrame) -> pd.DataFrame:
     bars ending at the last bar that judges it, fewer at the start of the
     input; the threshold is the larger of ``scale_multiple`` times the scale
     and ``floor_bp`` of the reference. A judged bar's touch_high is its stored
-    high unless the high is strictly above the bound, in which case it is the
-    bar's own max(open, close); touch_low mirrors it with min(open, close). A
+    high unless the high is strictly above the bound (the side is flagged),
+    in which case it is the largest of the bar's own open, close and low that
+    lies below the high: the top of the body for a wick, the close when the
+    open is the print, the open when the close is the print, the low when
+    both are, and NaN when none does (a one-price bar). touch_low mirrors it
+    with the smallest of the bar's own open, close and high that lies above
+    the low. So a flagged side never walks its stored value, and a
     neighbour's price is never a touch value. An unjudged bar has NaN touch
     values and judged False. The input is not written.
     """
@@ -302,11 +308,21 @@ def touch_extremes(bars: pd.DataFrame) -> pd.DataFrame:
     )
     scale = trailing[judge_at]
 
+    # What a flagged side walks instead of its print: the bar's own nearest
+    # price inside the minute. For the high, the largest of the open, close
+    # and low strictly below the high; for the low, the smallest of the open,
+    # close and high strictly above the low. NaN when the bar has none (one
+    # price), so the flagged side touches nothing.
+    inside_high = np.fmax(np.fmax(np.where(o < h, o, np.nan), np.where(c < h, c, np.nan)),
+                          np.where(lo < h, lo, np.nan))
+    inside_low = np.fmin(np.fmin(np.where(o > lo, o, np.nan), np.where(c > lo, c, np.nan)),
+                         np.where(h > lo, h, np.nan))
+
     touch = {}
     flagged = {}
     for side, observed, reference, sign, collapse in (
-        ("high", h, reference_high, 1.0, body_hi),
-        ("low", lo, reference_low, -1.0, body_lo),
+        ("high", h, reference_high, 1.0, inside_high),
+        ("low", lo, reference_low, -1.0, inside_low),
     ):
         threshold = np.maximum(
             TOUCH_PARAMS["scale_multiple"] * scale,
