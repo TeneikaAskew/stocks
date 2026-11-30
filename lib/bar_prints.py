@@ -186,3 +186,143 @@ def isolated_prints(bars: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:
         .reset_index(drop=True)
     )
     return flags[list(_FLAG_COLUMNS)], judged
+
+
+# ── The consumer rule: touch-extremes-v1 (FEAT-SIGNAL-001) ──────────────────
+#
+# Spec: docs/superpowers/specs/2026-11-30-feat-signal-001-misprint-aware-consumers-r3.md
+# (Design 1). ``touch_extremes`` is the one place a consumer learns what a
+# bar's high and low touched. The stored rule above rests on a scale centred
+# on the bar, which a live consumer two bars after the fact cannot know, so
+# this rule is the stored rule with a causal scale: the median of high minus
+# low over the up-to-61 regular-session bars ending at the bar that judges
+# it. Its reference, threshold and flag test are ``print_geometry``'s and
+# ``isolated_prints``'s. Every consumer (the live monitor, the playbook
+# resolver, a replay) feeds it the same input, the day's regular-session
+# bars, and reaches the same decision on the same bar by construction.
+
+TOUCH_RULE_VERSION = "touch-extremes-v1"
+TOUCH_PARAMS = {"neighbours": 2, "scale_bars": 61, "scale_multiple": 6.0, "floor_bp": 50.0}
+
+_TOUCH_COLUMNS = ("ts", "touch_high", "touch_low", "high_flagged", "low_flagged", "judged")
+
+
+def _session_minutes_to_close(ts: pd.Series) -> np.ndarray:
+    """Whole regular-session minutes that follow each bar before its day's
+    close (0 for the close-minute bar). Raises ValueError when ts is naive,
+    spans more than one session, holds a bar at or after the close, or falls
+    on a day that is not an NYSE session."""
+    from lib.eastern_time import session_close  # noqa: PLC0415  (lazy, like eastern_time's own pandas imports)
+
+    idx = pd.DatetimeIndex(ts)
+    if idx.tz is None:
+        raise ValueError("touch_extremes expects tz-aware instants in ts; got a naive column")
+    eastern = idx.tz_convert("America/New_York")
+    days = sorted(set(eastern.date))
+    if len(days) != 1:
+        raise ValueError(
+            f"touch_extremes takes one session's bars; got {len(days)} Eastern dates "
+            f"({days[0]} .. {days[-1]})"
+        )
+    close = pd.Timestamp(session_close(days[0]))   # raises for a day that is not a session
+    remaining = np.asarray((close - idx) / pd.Timedelta(minutes=1), dtype=float)
+    if (remaining <= 0).any():
+        at = eastern[int(np.argmax(remaining <= 0))]
+        raise ValueError(
+            f"bar at {at.strftime('%Y-%m-%d %H:%M')} ET is at or after the session's close "
+            f"{close.tz_convert('America/New_York').strftime('%H:%M')} ET; "
+            "touch_extremes takes regular-session bars only"
+        )
+    return np.ceil(remaining).astype(int) - 1
+
+
+def touch_extremes(bars: pd.DataFrame) -> pd.DataFrame:
+    """One row per input bar, in input order: ts, touch_high, touch_low,
+    high_flagged, low_flagged, judged. Rule ``TOUCH_RULE_VERSION``.
+
+    bars: one ticker's regular-session bars of one day, ts ascending and
+    tz-aware, with open, high, low and close, and nothing from outside the
+    regular session.
+
+    A bar is judged once the lesser of ``neighbours`` and the number of
+    regular-session minutes that follow it before that day's close
+    (``lib.eastern_time.session_close``: 16:00 ET, 13:00 ET on a half day)
+    have arrived in the input: in the body of the session two following
+    bars, the bar before the close minute when the close bar arrives, the
+    close-minute bar on its own arrival. The reference on each side is
+    ``print_geometry``'s (the opens and closes of the up-to-two bars on each
+    side and the bar's own open or close where that is not the extreme); the
+    scale is the median of high minus low over the up-to-``scale_bars`` input
+    bars ending at the last bar that judges it, fewer at the start of the
+    input; the threshold is the larger of ``scale_multiple`` times the scale
+    and ``floor_bp`` of the reference. A judged bar's touch_high is its stored
+    high unless the high is strictly above the bound, in which case it is the
+    bar's own max(open, close); touch_low mirrors it with min(open, close). A
+    neighbour's price is never a touch value. An unjudged bar has NaN touch
+    values and judged False. The input is not written.
+    """
+    n = len(bars)
+    if n == 0:
+        out = pd.DataFrame({"ts": bars["ts"].reset_index(drop=True)})
+        for name in ("touch_high", "touch_low"):
+            out[name] = np.array([], dtype=float)
+        for name in ("high_flagged", "low_flagged", "judged"):
+            out[name] = np.array([], dtype=bool)
+        return out[list(_TOUCH_COLUMNS)]
+
+    prices = _checked_prices(bars)
+    ts = bars["ts"].reset_index(drop=True)
+    o, h, lo, c = (prices[name] for name in _PRICE_COLUMNS)
+    body_hi = np.maximum(o, c)
+    body_lo = np.minimum(o, c)
+
+    neighbours = TOUCH_PARAMS["neighbours"]
+    position = np.arange(n)
+    required = np.minimum(neighbours, _session_minutes_to_close(ts))
+    followers = n - 1 - position
+    judged = followers >= required
+    # The bar that judges each judged bar: its last required follower.
+    judge_at = np.minimum(position + required, n - 1)
+
+    reference_high = np.where(o < h, o, np.nan)
+    reference_high = np.fmax(reference_high, np.where(c < h, c, np.nan))
+    reference_low = np.where(o > lo, o, np.nan)
+    reference_low = np.fmin(reference_low, np.where(c > lo, c, np.nan))
+    for distance in range(1, neighbours + 1):
+        for offset in (-distance, distance):
+            reference_high = np.fmax(reference_high, _shifted(body_hi, offset))
+            reference_low = np.fmin(reference_low, _shifted(body_lo, offset))
+
+    # Causal scale: the trailing median of the range, read at the judging bar.
+    trailing = (
+        pd.Series(h - lo)
+        .rolling(TOUCH_PARAMS["scale_bars"], min_periods=1)
+        .median()
+        .to_numpy()
+    )
+    scale = trailing[judge_at]
+
+    touch = {}
+    flagged = {}
+    for side, observed, reference, sign, collapse in (
+        ("high", h, reference_high, 1.0, body_hi),
+        ("low", lo, reference_low, -1.0, body_lo),
+    ):
+        threshold = np.maximum(
+            TOUCH_PARAMS["scale_multiple"] * scale,
+            TOUCH_PARAMS["floor_bp"] / _BP * reference,
+        )
+        bound = reference + sign * threshold
+        # A NaN bound (no reference at all) holds no comparison: unflagged.
+        is_flagged = judged & (sign * (observed - bound) > 0)
+        flagged[side] = is_flagged
+        touch[side] = np.where(judged, np.where(is_flagged, collapse, observed), np.nan)
+
+    return pd.DataFrame({
+        "ts": ts,
+        "touch_high": touch["high"],
+        "touch_low": touch["low"],
+        "high_flagged": flagged["high"],
+        "low_flagged": flagged["low"],
+        "judged": judged,
+    })

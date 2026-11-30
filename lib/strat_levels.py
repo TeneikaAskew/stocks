@@ -163,20 +163,51 @@ class LegStateTracker:
     # the completed bar kept it (Codex review, PR #803).
     _first_bar_key: object = None
     _seen_any_bar: bool = False
+    # FEAT-SIGNAL-001 misprint-aware consumers (spec 2026-11-30 r3, Design 2):
+    # the minute price touched the level that last moved this leg's state and
+    # the clock at which lib.bar_prints.touch_extremes judged that bar, so a
+    # trader or an audit can see the touch and the confirmation lag side by
+    # side. `touches` keeps one record per state move, in order. None until a
+    # caller that judges bars (the live monitor, a replay) passes them; the
+    # resolver walks completed sessions and records neither.
+    touched_ts: object = None
+    judged_ts: object = None
+    touches: list = field(default_factory=list)
+
+    def _record(self, event: str, touched_ts: object, judged_ts: object) -> None:
+        self.touches.append({'event': event, 'touched_ts': touched_ts,
+                             'judged_ts': judged_ts})
+        self.touched_ts = touched_ts
+        self.judged_ts = judged_ts
 
     def update(self, bar_high: float, bar_low: float,
                opening_price: Optional[float] = None,
-               bar_key: object = None) -> None:
+               bar_key: object = None, *,
+               touch_high: Optional[float] = None,
+               touch_low: Optional[float] = None,
+               touched_ts: object = None,
+               judged_ts: object = None) -> None:
         """Fold one bar's high/low into the leg state (chronological).
 
         `opening_price` is that bar's open, required to recognise a
         gap-through. `bar_key` identifies the bar (its timestamp); passing
         it lets a re-delivered snapshot of the same minute be folded again
         without being mistaken for a new bar.
+
+        `touch_high` / `touch_low` are the bar's touch values under
+        ``lib.bar_prints.touch_extremes`` (rule touch-extremes-v1): when
+        given, they are what the leg compares against its trigger, target
+        and stop, and `bar_high` / `bar_low` (the stored extremes) are kept
+        only as the caller's record of the bar. A NaN touch value is an
+        unjudged bar and folds nothing. `touched_ts` is the bar's own
+        minute and `judged_ts` the clock at which it was judged; both are
+        recorded on every state move (see ``touches``).
         """
         if self.trigger is None or self.trigger <= 0:
             return
-        if bar_high != bar_high or bar_low != bar_low:  # NaN bar
+        hi = bar_high if touch_high is None else touch_high
+        lo = bar_low if touch_low is None else touch_low
+        if hi != hi or lo != lo:  # NaN bar, or an unjudged bar
             return
         is_call = (self.direction == 'call')
         if not self._seen_any_bar:
@@ -186,14 +217,16 @@ class LegStateTracker:
         # bar, so only the very first update can be the opening bar.
         first_bar = (bar_key is not None and bar_key == self._first_bar_key)
         if not self.triggered:
-            crossed = (bar_high >= self.trigger) if is_call else (bar_low <= self.trigger)
+            crossed = (hi >= self.trigger) if is_call else (lo <= self.trigger)
             if not crossed:
                 return
             self.triggered = True
+            self._record('triggered', touched_ts, judged_ts)
         # From the trigger bar inclusive — same bar may sweep T1/stop.
         if not self.t1_hit and self.t1 is not None and self.t1 > 0:
-            if (bar_high >= self.t1) if is_call else (bar_low <= self.t1):
+            if (hi >= self.t1) if is_call else (lo <= self.t1):
                 self.t1_hit = True
+                self._record('post_t1', touched_ts, judged_ts)
                 # Gap-through: the opening bar's OPEN was already past the
                 # trigger, and that same bar cleared T1.
                 if first_bar and opening_price is not None:
@@ -202,8 +235,9 @@ class LegStateTracker:
                     if gapped:
                         self.opened_through = True
         if not self.stop_hit and self.stop is not None and self.stop > 0:
-            if (bar_low <= self.stop) if is_call else (bar_high >= self.stop):
+            if (lo <= self.stop) if is_call else (hi >= self.stop):
                 self.stop_hit = True
+                self._record('invalidated', touched_ts, judged_ts)
 
     @property
     def state(self) -> str:
