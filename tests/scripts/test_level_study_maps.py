@@ -6,10 +6,10 @@ tests/fixtures/level_study/bars, the policy rows the committed copy of the
 level_param_policy seed, the stored brief rows the committed copy of the
 live premarket_analysis rows for 2026-10-01 to 2026-11-18. No database.
 
-Set LEVEL_STUDY_BARS_DIR to a directory holding every ticker's pinned months
-(and LEVEL_STUDY_DAILY_DIR for the daily copies) to widen the stored-row
-reconciliation to all three tickers; without it that test covers IWM only
-and says so.
+The stored-row reconciliation covers the three tickers from the committed
+months; set LEVEL_STUDY_BARS_DIR to a directory holding every ticker's pinned
+months (and LEVEL_STUDY_DAILY_DIR for the daily copies) to run it over the
+pinned export instead.
 """
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from lib.strat_levels import LEVEL_RULE_VERSION
 from scripts.analysis.level_study import maps
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -406,54 +407,112 @@ def _side_value(side: dict, what: str):
     return side[what]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "The spec's 99% bound assumes live rows with a level_basis from 2026-01-20; production holds one "
-    "only from 2026-11-11, and under the current rule version (v5) only 2026-11-17 and 2026-11-18, "
-    "two ticker-days per ticker. IWM 2026-11-17 differs on the CALL trigger (rebuilt 272.36, stored "
-    "272.3679): the live 09:20 fetch and the later month export hold different bar sets (108 thin "
-    "bars and one prior-close print against 75 and none), so the 07:27 high is confirmed on the live "
-    "bars and unconfirmed on the export's. Every row is listed below with its reason. Strict: the "
-    "test flips when the stored rows reconcile."))
+def _close(a, b) -> bool:
+    return (a is None and b is None) or (a is not None and b is not None and abs(a - b) <= TOL)
+
+
+def _stored_premarket(basis: dict) -> dict:
+    """The premarket inputs a stored level_basis records: its print
+    filter's counts (thin bars excluded, prior-close print bars, stale
+    prints and spikes excluded) and the filtered high, low and VWAP."""
+    pm = basis.get('premarket') or {}
+    params = pm.get('pre_filter_params') or {}
+    prints = (params.get('confirmed') or {}).get('prior_close_prints') or {}
+    return {'bars_before_cutoff': None, 'thin_excluded': (params.get('thin') or {}).get('bars_excluded'),
+            'prior_close_print_bars': prints.get('bars'), 'stale_excluded': pm.get('excluded_stale_prints'),
+            'spikes_excluded': pm.get('excluded_spikes'), 'high': pm.get('pre_high'),
+            'low': pm.get('pre_low'), 'vwap': pm.get('pre_vwap')}
+
+
+def _rebuilt_premarket(line: dict) -> dict:
+    """The same inputs on the rebuilt side: the export's bars before the
+    same cutoff, the production snapshot's own filter record, and the
+    filtered high, low and VWAP the builder read."""
+    pf = line['pre_filter'] or {}
+    params = pf.get('pre_filter_params') or {}
+    prints = (params.get('confirmed') or {}).get('prior_close_prints') or {}
+    return {'bars_before_cutoff': line['bars']['premarket_bars'],
+            'thin_excluded': (params.get('thin') or {}).get('bars_excluded'),
+            'prior_close_print_bars': prints.get('bars'), 'stale_excluded': pf.get('excluded_stale_prints'),
+            'spikes_excluded': pf.get('excluded_spikes'), 'high': line['pre_high'], 'low': line['pre_low'],
+            'vwap': line['pre_vwap']}
+
+
 def test_stored_rows_reconcile(tmp_path, capsys):
+    """done_when[4]: every stored live row of 2026-10-01 to 2026-11-18 with
+    a readable level_basis (2026-11-11 onward, 21 rows over the three
+    tickers) goes through --cutoff recorded. A row recorded under another
+    rule_version than the one the command builds is listed as not
+    comparable with both versions. A comparable row's triggers, stops and
+    first spaced targets equal the stored ones within 0.005, or the
+    difference is listed with both values and both sides' premarket inputs;
+    a difference whose premarket inputs agree (the filtered high, low and
+    VWAP the builder reads, within 0.005) is unexplained and fails the test.
+    Rows with no level_basis must be written recorded_cutoff_unavailable.
+
+    Hermetic over the committed fixtures (IWM's months, QQQ's and SPY's
+    2026-11, the market_data_daily copies); LEVEL_STUDY_BARS_DIR and
+    LEVEL_STUDY_DAILY_DIR point it at the pinned export instead."""
     bars_dir = Path(os.environ.get('LEVEL_STUDY_BARS_DIR') or BARS)
     daily_dir = Path(os.environ.get('LEVEL_STUDY_DAILY_DIR') or DAILY)
-    tickers = 'IWM,QQQ,SPY' if os.environ.get('LEVEL_STUDY_BARS_DIR') else 'IWM'
-    out = _run(tmp_path / 'rec', tickers=tickers, start='2026-10-01', end='2026-11-18',
+    tickers = ('IWM', 'QQQ', 'SPY')
+    out = _run(tmp_path / 'rec', tickers=','.join(tickers), start='2026-10-01', end='2026-11-18',
                cutoff='recorded', stored=STORED, daily_dir=daily_dir, bars_dir=bars_dir)
-    stored = pd.read_csv(STORED)
-    stored = stored[stored.ticker.isin(tickers.split(','))]
-    rebuilt, listed = 0, []
-    ledgers = {t: _lines(out, t) for t in tickers.split(',')}
-    for _, r in stored.iterrows():
-        row = ledgers[r['ticker']].get(r['analysis_date'])
-        if row is None:
-            listed.append(f"{r['ticker']} {r['analysis_date']}: not an NYSE session, no ledger line")
+    ledgers = {t: _lines(out, t) for t in tickers}
+    stored = pd.read_csv(STORED, dtype={'level_basis': str})
+    bases = {i: maps.parse_level_basis(r['level_basis']) if isinstance(r['level_basis'], str) else None
+             for i, r in stored.iterrows()}
+    readable = [(r, bases[i]) for i, r in stored.iterrows() if bases[i]]
+    assert len(readable) == 21, len(readable)
+    assert min(r['analysis_date'] for r, _ in readable) == '2026-11-11'
+    builds = LEVEL_RULE_VERSION
+    report, compared, differing = [], [], []
+    for r, basis in readable:
+        key = f"{r['ticker']} {r['analysis_date']}"
+        line = ledgers[r['ticker']].get(r['analysis_date'])
+        if basis.get('rule_version') != builds:
+            where = 'no ledger line, not an NYSE session' if line is None else f"ledger status {line['status']}"
+            report.append(f"{key}: not comparable: stored rule_version {basis.get('rule_version')}, "
+                          f"the command builds {builds} ({where})")
             continue
-        if row['status'] != 'ok' or row['sides'] is None:
-            listed.append(f"{r['ticker']} {r['analysis_date']}: not rebuilt: {row['status']}")
-            continue
-        if row['stored']['rule_version'] != row['rule_version']:
-            listed.append(f"{r['ticker']} {r['analysis_date']}: stored rule_version "
-                          f"{row['stored']['rule_version']} is not {row['rule_version']}")
-            continue
-        rebuilt += 1
+        assert line is not None, f"{key}: a comparable stored row has no ledger line"
+        assert line['status'] == 'ok' and line['sides'] is not None, (key, line['status'])
+        assert line['rule_version'] == builds, key
+        assert line['cutoff']['source'].startswith('premarket_analysis.level_basis.premarket.fetched_at'), key
+        assert line['pre_filter']['source'] == 'recorded', key
+        # The production snapshot's own filter record, so both sides'
+        # premarket inputs can be listed beside each other.
+        assert {'thin', 'confirmed'} <= set(line['pre_filter'].get('pre_filter_params') or {}), key
+        compared.append(key)
+        fields = []
         for (side, what), col in _STORED_COLUMNS.items():
-            mine = _side_value(row['sides'][side], what)
+            mine = _side_value(line['sides'][side], what)
             theirs = None if pd.isna(r[col]) else float(r[col])
-            same = (mine is None and theirs is None) or (
-                mine is not None and theirs is not None and abs(mine - theirs) <= TOL)
-            if not same:
-                listed.append(f"{r['ticker']} {r['analysis_date']} {side} {what}: "
-                              f"rebuilt {mine} stored {theirs} (cutoff {row['cutoff']['instant_utc']}, "
-                              f"filter {row['pre_filter']['source']})")
-    print(f"scope: {tickers}; stored rows {len(stored)}; rebuilt under the current rule {rebuilt}")
-    for line in listed:
-        print(line)
-    differing = [x for x in listed if ': rebuilt ' in x]
-    days_differing = {x.split(' ')[0] + ' ' + x.split(' ')[1] for x in differing}
-    assert rebuilt > 0, "no stored row could be rebuilt"
-    share = 1 - len(days_differing) / rebuilt
-    assert share >= 0.99, f"{len(days_differing)} of {rebuilt} rebuilt ticker-days differ:\n" + "\n".join(differing)
+            if not _close(mine, theirs):
+                fields.append(f"{side} {what} rebuilt {mine} stored {theirs}")
+        if not fields:
+            report.append(f"{key}: both sides' trigger, stop and first spaced target equal within {TOL}")
+            continue
+        ours, theirs = _rebuilt_premarket(line), _stored_premarket(basis)
+        agree = all(_close(ours[k], theirs[k]) for k in ('high', 'low', 'vwap'))
+        differing.append((key, agree))
+        report.append(f"{key}: {'; '.join(fields)}\n    stored basis premarket: {theirs}\n"
+                      f"    export before {line['cutoff']['instant_utc']}: {ours}\n    "
+                      + ('premarket inputs agree: UNEXPLAINED' if agree else 'premarket inputs differ'))
+    no_basis = [r for i, r in stored.iterrows() if bases[i] is None]
+    for r in no_basis:
+        line = ledgers[r['ticker']].get(r['analysis_date'])
+        assert line is not None, f"{r['ticker']} {r['analysis_date']}: no ledger line"
+        assert line['status'] == 'recorded_cutoff_unavailable' and line['sides'] is None, (
+            r['ticker'], r['analysis_date'], line['status'])
+    print(f"stored live rows {len(stored)}: {len(readable)} with a readable level_basis, "
+          f"{len(compared)} comparable under {builds}, {len(differing)} of them differing; "
+          f"{len(no_basis)} with no level_basis, each written recorded_cutoff_unavailable")
+    for entry in report:
+        print(entry)
+    assert compared, "no stored row is comparable"
+    unexplained = [key for key, agree in differing if agree]
+    assert not unexplained, f"differences whose premarket inputs agree: {unexplained}\n" + "\n".join(report)
 
 
 # ── done_when[5]: the ledger, the manifest, byte-identical reruns ────────

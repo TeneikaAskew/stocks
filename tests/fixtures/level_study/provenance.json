@@ -2,7 +2,7 @@
  "read_on": "2026-11-30",
  "bars": {
   "dir": "bars",
-  "source": "the level study record's pinned one-minute export (intraday-bars/v1/1min, docs/research/2026-11-29-intraday-brief-level-study): IWM months 2023-07 to 2026-11; SPY months 2016-12 and 2017-01",
+  "source": "the level study record's pinned one-minute export (intraday-bars/v1/1min, docs/research/2026-11-29-intraday-brief-level-study): IWM months 2023-07 to 2026-11; QQQ 2026-11; SPY 2016-12, 2017-01 and 2026-11",
   "note": "each month re-encoded for the fixture as each <TICKER>-manifest.json fixture_note says (bars at or after 16:00 ET and the data_source column dropped, zstd); source_sha256 per month is the export file's, sha256 this file's; the basis block (measured sessions) is the export's",
   "test": "tests/scripts/test_level_study_maps.py::test_bars_fixture_is_signed"
  },

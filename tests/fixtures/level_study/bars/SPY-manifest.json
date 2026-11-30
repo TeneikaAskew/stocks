@@ -1,7 +1,7 @@
 {
  "ticker": "SPY",
  "version": 1,
- "fixture_note": "Months 2016-12 and 2017-01 of the pinned SPY one-minute export (intraday-bars/v1/1min), re-encoded for the test fixture as the IWM months are: bars at or after 16:00 ET and the data_source column dropped, zstd compression. source_sha256 and source_rows are the export file's; sha256 and rows are this file's. The basis block is the export's. 2017-01 holds 2017-01-20, the session the export lists as not measured (odd), and the session after it; 2016-12 is the daily history before them.",
+ "fixture_note": "Months 2016-12, 2017-01 and 2026-11 of the pinned SPY one-minute export (intraday-bars/v1/1min), re-encoded for the test fixture as the IWM months are: bars at or after 16:00 ET and the data_source column dropped, zstd compression. source_sha256 and source_rows are the export file's; sha256 and rows are this file's. The basis block is the export's. 2017-01 holds 2017-01-20, the session the export lists as not measured (odd), and the session after it, with 2016-12 the daily history before them; 2026-11 holds the sessions of the stored brief rows that carry a level_basis (2026-11-11 to 2026-11-18), whose daily history comes from daily/SPY-daily.csv.",
  "months": {
   "2016-12": {
    "basis": {
@@ -66,6 +66,47 @@
    "stored_rows": 13938,
    "source_sha256": "ddc089be21ddf45a4d729001baf499faef6ef0cbf24e5fc4f8a2e69b88c211a9",
    "source_rows": 13938
+  },
+  "2026-11": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 15,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {
+     "2026-11-23": "daily_source_unknown"
+    },
+    "odd": 0,
+    "state": "partial"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-24T02:01:38.107487+00:00",
+   "file": "intraday-bars/v1/1min/SPY/2026-11.parquet",
+   "first_ts": "2026-11-02T09:00:00+00:00",
+   "flags": {
+    "bars_judged": 15142,
+    "checked_at": "2026-11-24T02:01:25.340883+00:00",
+    "extended_high": 61,
+    "extended_low": 182,
+    "regular_high": 3,
+    "regular_low": 0,
+    "rule_version": "isolated-print-v1"
+   },
+   "inferred_rows": 0,
+   "last_ts": "2026-11-24T01:00:00+00:00",
+   "rows": 11514,
+   "sessions": {
+    "expected": 16,
+    "missing": 0,
+    "ok": 16,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "sha256": "21f2c759a5fcdbd290a37b152ba28542ae0474001fda653145d64d4cc004bf19",
+   "stored_rows": 15144,
+   "source_sha256": "5543db779c758a5f5dcc576cb30506ce471dfed257d26ec0746bcda0c11c9187",
+   "source_rows": 15144
   }
  }
 }
