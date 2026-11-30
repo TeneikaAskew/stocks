@@ -2,6 +2,7 @@
 feat_id: FEAT-SIGNAL-001
 req_ids: [REQ-SIGNAL-001, REQ-DATA-001, REQ-DATA-003, REQ-REL-001, REQ-REPLAY-001, REQ-CAP-001, REQ-CAP-002]
 issues: [915]
+site_source_notes: [DASHBOARD-01, SIGNALS-04]
 canvases: []
 done_when:
   - "tests/lib/test_bar_prints_consumers.py passes for lib.bar_prints.touch_extremes(bars): over one ticker's regular-session bars of one day (ts ascending, open, high, low, close) it returns a frame in input order with ts, touch_high, touch_low, high_flagged, low_flagged and judged under rule touch-extremes-v1: a bar is judged when the lesser of two and the number of regular-session minutes that follow it before that day's close per lib.eastern_time.session_close have arrived in the input, so a bar at the close minute is judged on arrival and the bar before it when the close bar arrives; its reference on each side is print_geometry's (the opens and closes of the up-to-two bars on each side and its own open or close where that is not the extreme); its scale is the median of high minus low over the up-to-61 input bars ending at the last bar that judges it, fewer at the start of the input; its threshold is max(6 x scale, 0.0050 x reference); a judged bar's touch_high is its stored high unless the high side is flagged, in which case it is the largest of the bar's own open, close and low that lies below the high (the top of the body for a wick, the close when the open is the print, the open when the close is the print, the low when both are) and NaN when none does (a one-price bar), and touch_low mirrors it with the smallest of the bar's own open, close and high that lies above the low; so a flagged side never walks its stored value, and the test covers a wick, an open print, a close print and an open-and-close print on each side; a neighbour's price is never a touch value; an unjudged bar has NaN touch values and judged false; no stored value is changed and the function writes nothing; TOUCH_RULE_VERSION is 'touch-extremes-v1' and TOUCH_PARAMS is {'neighbours': 2, 'scale_bars': 61, 'scale_multiple': 6.0, 'floor_bp': 50.0}; lib.bar_prints.judging_minute(bars) returns, in input order, the end of the minute of the last bar that judges each judged bar and NaT for an unjudged one (on main neither function exists)"
@@ -102,7 +103,11 @@ Effect: a trigger, target or stop touch is recognised once the two bars after it
 
 An AST test holds the two consumer files this spec changes (monitor, playbook resolver) to the helper: no comparison of a stored high or low against a trigger, target or stop price survives outside it; the EOD resolver's `_detect_exit` keeps reading no high or low; and the replay harness's `simulate_exit` is named as out of scope rather than silently passed over.
 
-### 7. Capacity (CLAUDE.md rule 0)
+### 7. Site record
+
+The code this spec changes sits behind two site components: the briefing strip, whose `premarket_analysis` rows the playbook resolver scores (DASHBOARD-01), and the signals table, whose alerts the monitor fires beside its leg states (SIGNALS-04). The frontmatter declares both under `site_source_notes`, so the implementation PR updates the FEAT-SIGNAL-001 implementation-source note of each in `docs/product/03-SITE-TRACEABILITY.md` and regenerates `docs/review-evidence/site-source-snapshot.json`, which is how item 14's docs audit stays clean. The notes describe backend source and tests only; no site response changes shape in this spec.
+
+### 8. Capacity (CLAUDE.md rule 0)
 
 - Volume: live, one session buffer a ticker of at most 390 regular-session bars, grown by up to 100 bars a poll; stored, one session of about 390 bars.
 - Velocity: zero new database reads. The playbook resolver's existing read narrows to the regular session; the live path reads nothing new.
