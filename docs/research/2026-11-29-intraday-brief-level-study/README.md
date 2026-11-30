@@ -305,3 +305,63 @@ Codex's review of sections 10 and 11 on #2158 (four findings on 2fdddb14, all ve
 **Addendum: IWM 2026-11-17, the blank-card example.** Verified on the stored bars: CALL trigger 272.94 touched 09:46; PUT trigger 270.74 touched 10:36; first five-minute close below it ends 10:39; fill at the 10:40 open, 270.64; stop 271.97 (risk 1.33 from the fill, 1.23 from the trigger); structural T1 blank; prior-month low 269.875 touched 10:42; ATR guide 268.28 touched 10:51. Under this record's day-type filter the PUT is skipped because the CALL printed first. The published thirds plan did score the day (+1.398 R in the owner's reconstruction, holding three unassigned legs to the close); what is missing is the record of which rungs it reached.
 
 **Addendum: the QQQ prints (E6, FEAT-DATA-001).** All four bars the misprint spec named as unflagged are bad on an independent feed, and the two-month sample holds ten, six of them unflagged, with one genuine 20-point wick the rule flags: TeneikaAskew/stocks#2164.
+
+## Addendum, 2026-11-30: the rules re-run as production scores them (appended; nothing above is rewritten)
+
+The study's maps and rules were written into the repository as one maps command, one trades command and versioned rule functions (specs #2162 and #2163). The figures below were measured on 2026-11-30 with that implementation, run over this record's pinned bars, before it is pushed; the implementation PRs reproduce them in their bodies from the code that merges.
+
+**The maps.** The maps command rebuilds this record's 09:25 maps through the production calibrator, premarket snapshot and level builder with no differing ticker-day for any of the three tickers: 4,583, 4,571 and 4,285 sides with a trigger (IWM, QQQ, SPY), as in the census. It writes 444 days the census lacks. Neither group produces a trade:
+
+- 231 sessions whose stored bars fail the basis check (`session_bars_unavailable`);
+- 213 sessions that follow one of them (`stale_daily`, production's own freshness rule).
+
+**The trades.** The rules reproduce 3,543 of this record's 4,128 trades exactly. Re-running the rules with the deviations below reproduces each of the other 586 rows: one cause explains 579 of them and two together explain 7.
+
+| What this record's simulator did | Rows |
+|---|---|
+| Entered sessions that opened at or beyond the trigger; production's resolver never enters them | 536 |
+| Clipped bad prints that the stored bars keep | 35 |
+| Read bars after a half day's 13:00 close | 15 |
+| Floored the structural stop at 0.10 ATR from the fill | 6 |
+| Counted the entry minute in bars (SPY 2020-03-09, the market-wide halt) | 1 |
+
+**Under production's rules on the stored bars** there are 3,592 trades and T1 is reached on 34.7% of them (this record: 36.1%). Mean R per trade, standard error in brackets:
+
+| | 2017-2021 | 2022-2025 | 2026 | All |
+|---|---|---|---|---|
+| Trades | 1,634 | 1,599 | 359 | 3,592 |
+| Ratchet | +0.034 (0.030) | +0.058 (0.030) | +0.072 (0.063) | +0.048 (0.020) |
+| Hold | +0.051 (0.032) | +0.067 (0.031) | +0.101 (0.066) | +0.063 (0.021) |
+| T1 or loss | +0.000 (0.026) | +0.039 (0.026) | +0.014 (0.049) | +0.019 (0.017) |
+| This record, ratchet | +0.025 | +0.096 | +0.118 | +0.064 |
+
+The card-time T1 reach rates by trigger-to-T1 distance, conditional on entering, become:
+
+| Trigger-to-T1 distance | Trades | Reached T1 | Same bucket in the correction above |
+|---|---|---|---|
+| Under 0.30 ATR | 467 | 62% | 63% |
+| 0.30 to 0.60 ATR | 1,877 | 42% | 44% |
+| Over 0.60 ATR | 1,248 | 14% | 15% |
+
+**What this changes in section 4.** Finding 1 holds in sign: the final rule is positive in every period under production's rules, and over the ten years together the ratchet is about 2.4 standard errors above zero. Its size and its timing change:
+
+- per trade, the 2022-2025 ratchet is +0.058 rather than +0.096;
+- no single period's ratchet is two standard errors from zero;
+- the gap between 2017-2021 and the years from 2022 is within noise.
+
+Most of this record's later-period edge was the opened-through sessions, which production excludes. As this record's simulator scored them:
+
+| Opened-through sessions | 2017-2021 | 2022-2025 | 2026 |
+|---|---|---|---|
+| Trades | 324 | 183 | 29 |
+| Ratchet | −0.043 | +0.329 | +0.528 |
+
+Whether production should enter a session that opens beyond its trigger is an experiment for the program plan (#2160), with its decision rule frozen before the run. Nothing in this addendum changes a rule.
+
+**Clean bars.** The figures above use the stored highs and lows. A scratch estimate on clipped bars gave a ratchet of +0.038, +0.073 and +0.085 for the three periods. The repository's clean-bar run follows once the misprint-aware consumers helper (#2161) is on main.
+
+That helper's rule, over the pinned 2015-2026 bars of the three tickers:
+
+- flags 459 regular-session bar-sides: 454 wicks, 3 open prints and 2 close prints;
+- agrees with the nightly flag table's rule on 420 of them and differs on 68;
+- places 51 of the 68 differences on 2025-04-23, a feed defect in which SPY's and IWM's stored highs sat near the morning's price for hours.
