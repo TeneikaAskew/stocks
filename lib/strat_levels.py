@@ -207,8 +207,15 @@ class LegStateTracker:
             return
         hi = bar_high if touch_high is None else touch_high
         lo = bar_low if touch_low is None else touch_low
-        if hi != hi or lo != lo:  # NaN bar, or an unjudged bar
+        if touch_high is None and touch_low is None:
+            if hi != hi or lo != lo:  # NaN bar
+                return
+        elif hi != hi and lo != lo:   # an unjudged bar: both touch values NaN
             return
+        # A judged bar holds NaN on one side only when that side is a flagged
+        # one-price print (lib.bar_prints.touch_extremes): every comparison
+        # with it is False, so it touches nothing, while the bar's other side
+        # is compared and the bar counts as a bar, as in the resolver's walk.
         is_call = (self.direction == 'call')
         if not self._seen_any_bar:
             self._seen_any_bar = True

@@ -607,18 +607,23 @@ class SignalMonitor:
             ext = {'date': day, 'high': None, 'low': None,
                    'high_touched_ts': None, 'high_judged_ts': None,
                    'low_touched_ts': None, 'low_judged_ts': None}
-        hi_at = judged['touch_high'].idxmax()
-        lo_at = judged['touch_low'].idxmin()
-        hi = float(judged.loc[hi_at, 'touch_high'])
-        lo = float(judged.loc[lo_at, 'touch_low'])
-        if hi == hi and (ext['high'] is None or hi > ext['high']):
-            ext['high'] = hi
-            ext['high_touched_ts'] = pd.Timestamp(judged.loc[hi_at, 'Time'])
-            ext['high_judged_ts'] = pd.Timestamp(judged.loc[hi_at, 'judged_ts'])
-        if lo == lo and (ext['low'] is None or lo < ext['low']):
-            ext['low'] = lo
-            ext['low_touched_ts'] = pd.Timestamp(judged.loc[lo_at, 'Time'])
-            ext['low_judged_ts'] = pd.Timestamp(judged.loc[lo_at, 'judged_ts'])
+        # A side can be all NaN when every bar judged here is a flagged
+        # one-price print on that side (touch_extremes): it touches nothing,
+        # so it moves no extreme.
+        if judged['touch_high'].notna().any():
+            hi_at = judged['touch_high'].idxmax()
+            hi = float(judged.loc[hi_at, 'touch_high'])
+            if ext['high'] is None or hi > ext['high']:
+                ext['high'] = hi
+                ext['high_touched_ts'] = pd.Timestamp(judged.loc[hi_at, 'Time'])
+                ext['high_judged_ts'] = pd.Timestamp(judged.loc[hi_at, 'judged_ts'])
+        if judged['touch_low'].notna().any():
+            lo_at = judged['touch_low'].idxmin()
+            lo = float(judged.loc[lo_at, 'touch_low'])
+            if ext['low'] is None or lo < ext['low']:
+                ext['low'] = lo
+                ext['low_touched_ts'] = pd.Timestamp(judged.loc[lo_at, 'Time'])
+                ext['low_judged_ts'] = pd.Timestamp(judged.loc[lo_at, 'judged_ts'])
         self.session_extremes[ticker] = ext
 
     def _reanchor_put_leg(self, ticker, times_et, new_data, rth) -> Optional[dict]:

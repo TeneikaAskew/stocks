@@ -187,6 +187,22 @@ def test_a_buffer_under_three_bars_folds_nothing_and_logs_one_line(caplog):
     assert len([r for r in caplog.records if 'under three' in r.getMessage()]) == 1
 
 
+def test_a_poll_that_judges_only_a_flagged_one_price_print_moves_no_extreme_on_its_flagged_side():
+    # Amended item 1: a flagged one-price bar has NaN on its flagged side. Fed
+    # one bar per call with the clock at each bar's start, the poll that
+    # delivers 10:03 judges 10:01 alone; its high touches nothing, its
+    # unflagged low is the print, and neither moves an extreme or a leg.
+    m = monitor(brief())
+    bars = set_bar(regular_session(FULL_DAY), FULL_DAY, "10:01",
+                   open=100.60, high=100.60, low=100.60, close=100.60)
+    for i in range(36):                                   # 09:30 .. 10:05
+        deliver(m, 'SPY', bars.iloc[[i]], bars.ts.iloc[i])
+    ext = m.session_extremes['SPY']
+    assert ext['high'] == 100.05 and ext['low'] == 100.0
+    assert m.leg_trackers['SPY']['call'].state == 'fresh'     # 100.60 would cross 100.40
+    assert m.leg_trackers['SPY']['put'].state == 'fresh'
+
+
 def test_reset_session_state_clears_the_buffer():
     m = monitor(brief())
     deliver(m, 'SPY', regular_session(FULL_DAY).iloc[:5], et(FULL_DAY, "09:35"))

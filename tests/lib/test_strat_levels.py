@@ -2084,6 +2084,27 @@ class TestLegStateTrackerMisprints:
         t.update(100.6, 99.9, touch_high=float('nan'), touch_low=float('nan'))
         assert t.state == 'fresh' and t.touches == []
 
+    def test_a_judged_one_price_print_touches_nothing_on_its_flagged_side_and_is_still_a_bar(self):
+        # A flagged one-price print is judged with NaN on its flagged side only
+        # (touch_extremes, amended item 1). That side crosses nothing, and the
+        # bar still counts: as the session's opening bar here, so the next bar
+        # opening past the trigger is not read as the open gapping through.
+        t = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
+        t.update(99.0, 99.0, 99.0, _T_BAR, touch_high=99.0, touch_low=float('nan'),
+                 touched_ts=_T_BAR, judged_ts=_T_CLOCK)
+        assert t.state == 'fresh'
+        later = _T_BAR + pd.Timedelta(minutes=1)
+        t.update(100.8, 100.2, 100.2, later, touch_high=100.8, touch_low=100.2,
+                 touched_ts=later, judged_ts=_T_CLOCK + pd.Timedelta(minutes=1))
+        assert t.state == 'post_t1' and not t.opened_through
+        # An isolated one-price print below the stop: its low is the flagged
+        # side (NaN) and stops nothing; its unflagged high is the print itself.
+        t2 = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
+        t2.update(100.1, 99.9, touch_high=100.1, touch_low=99.9, touched_ts=_T_BAR, judged_ts=_T_CLOCK)
+        t2.update(98.5, 98.5, 98.5, later, touch_high=98.5, touch_low=float('nan'),
+                  touched_ts=later, judged_ts=_T_CLOCK + pd.Timedelta(minutes=1))
+        assert t2.state == 'triggered' and not t2.stop_hit
+
     def test_positional_update_without_touch_values_is_unchanged(self):
         # The tracker's existing cases pass stored prices positionally; with
         # no touch value given, those are what it folds.
