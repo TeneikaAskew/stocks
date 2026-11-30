@@ -49,8 +49,12 @@ def _side(frame: pd.DataFrame) -> rules.SideBars:
 
 @pytest.fixture(scope="module")
 def iwm_1117() -> tuple[pd.DataFrame, dict]:
-    """IWM 2026-11-17: the fixture's stored bars (touch = stored high/low) and its map."""
-    bars = pd.read_parquet(FIXTURES / "bars" / "IWM-2026-11.parquet")
+    """IWM 2026-11-17: the session's stored bars from the fixture's month file, selected as the
+    command selects them (touch = stored high/low), and its map."""
+    from scripts.analysis.level_study import trades
+
+    bars = trades.read_session_bars(FIXTURES / "bars", "IWM", "2026-11-17")
+    assert len(bars) == 390
     bars["touch_high"] = bars["high"]
     bars["touch_low"] = bars["low"]
     record = json.loads((FIXTURES / "maps" / "IWM.jsonl").read_text().splitlines()[0])

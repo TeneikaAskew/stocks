@@ -84,7 +84,7 @@ def test_call_side_matches_the_rules_on_the_fixture(tmp_path):
     """The command's CALL row equals what the rules say on the same bars."""
     ledger, _ = _run_trades(tmp_path)
     call = ledger[ledger.side == "CALL"].iloc[0]
-    bars = pd.read_parquet(FIXTURES / "bars" / "IWM-2026-11.parquet")
+    bars = trades.read_session_bars(FIXTURES / "bars", "IWM", "2026-11-17")
     bars["touch_high"], bars["touch_low"] = bars["high"], bars["low"]
     side = rules.SideBars.from_frame(bars)
     record = json.loads((FIXTURES / "maps" / "IWM.jsonl").read_text().splitlines()[0])
