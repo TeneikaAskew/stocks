@@ -60,3 +60,16 @@ All walk-forward: choose or fit on 2017 to 2022, score 2023 to 2025 and 2026 sep
 ## Governance
 
 Two review rounds per PR; a PR that needs a third is split, re-cut or discarded, never stacked. Codex first-review receipts and missed/new classification per CLAUDE.md 2.5 on every PR. The research record is a dated record (DOC_REGISTRY class C): corrections are appended and dated, never rewritten. No production write without the owner's yes; re-resolution of stored rows runs only through the playbook resolver's bounded path, one ticker-date per invocation, after the merge.
+
+## Correction, 2026-12-02 (appended; nothing above is rewritten)
+
+**Item 1b, the proof.** "Replay of 2026-10 diffed against `signal_alerts` on identical frozen inputs, zero mismatches" cannot be met and is withdrawn. Measured on 2026-12-02 with the deployed replay (executions signal-monitor-vpxn7 and signal-monitor-hh2rb, nothing written):
+
+- On 2026-12-01, under the same code and exit terms as live, the replay and the live monitor each fired 15 times and 7 fires share a minute and a direction. The live monitor decides on the bar still forming when it polls; only the final bar is stored.
+- A replay of 2026-10-15 run today fires 15 PUTs where live fired 5 PUTs and 7 CALLs: the gates and settings have changed since, and the per-ticker exit terms went past their 180-day limit after 2026-11-04.
+
+The 1b spec (`docs/superpowers/specs/2026-12-02-feat-signal-001-replayable-signal-exits.md`) restates the proof in two parts: zero differences between the replay's exit and the EOD resolver's exit for the same fire on the same stored bars, and a reported, ungated count of how replayed fires line up with live alerts.
+
+**Item 1b, "R against the original risk".** A signal alert has a target and a time stop and no stop, so it has no R. The replay records exit price and return percent, as production does.
+
+**E-A and E-F.** E-A compares against the monitor's recorded live alerts for the months that have them (live rows exist from 2026-05); a final-bar replay stands in only for earlier years and is labelled as the monitor's rules on final bars, not as what the monitor did. E-F's standing test is the first part of the restated proof.
