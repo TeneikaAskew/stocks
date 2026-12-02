@@ -1,0 +1,1257 @@
+{
+ "ticker": "IWM",
+ "version": 1,
+ "fixture_note": "Months 2023-07 to 2026-11 of the pinned IWM one-minute export (intraday-bars/v1/1min), re-encoded for the test fixture: bars at or after 16:00 ET and the data_source column dropped, zstd compression. source_sha256 and source_rows are the export file's; sha256 and rows are this file's. The basis block is the export's. 2023-07 is the earliest month the default --history-start (1,150 days before --start) reads for a run starting 2026-09-21.",
+ "months": {
+  "2023-07": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:31.880731+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2023-07.parquet",
+   "first_ts": "2023-07-03T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2023-08-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 15981,
+   "source_sha256": "981794aea2bf630a3561603d184a77b4ed25a730ee8e02aa3a545f2450b261c0",
+   "source_rows": 15981,
+   "sha256": "1ef37f0beec7b3503917d4e9424f3bb5e816f6b595262a5f1edac55c64852245",
+   "rows": 12571
+  },
+  "2023-08": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 23,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:33.512885+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2023-08.parquet",
+   "first_ts": "2023-08-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2023-09-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 23,
+    "missing": 0,
+    "ok": 23,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18147,
+   "source_sha256": "d0bc4a0ee82d14469f5aacfac1fb3349daf70f81fe897e110b7770fa26fd1856",
+   "source_rows": 18147,
+   "sha256": "448e52469ca25171adfe6fc0257690d92c52ad1bb2efab2752dbeef0dafa9042",
+   "rows": 14043
+  },
+  "2023-09": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.00003,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:35.583146+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2023-09.parquet",
+   "first_ts": "2023-09-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2023-09-30T00:00:00+00:00",
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 15181,
+   "source_sha256": "a05941397db6c0cc8b864b5d10635984a42e932684ce8d7d9dea3abccfc71ec3",
+   "source_rows": 15181,
+   "sha256": "610ae2aedf421c4e4a29d8c262605c0141fa97ab55854acba6ac02f3ae814e3e",
+   "rows": 12029
+  },
+  "2023-10": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 22,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:37.047194+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2023-10.parquet",
+   "first_ts": "2023-10-02T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2023-11-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 22,
+    "missing": 0,
+    "ok": 22,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 17683,
+   "source_sha256": "54507bf978a09ac644c063b9c403aab94ea813407eac205a74b8f556f63ee144",
+   "source_rows": 17683,
+   "sha256": "ff52df4a2c10d776358d7dc72eb99421d9f71cf1abbe37e69472f548b105a2b4",
+   "rows": 13741
+  },
+  "2023-11": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:39.067018+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2023-11.parquet",
+   "first_ts": "2023-11-01T08:03:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2023-12-01T01:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 17142,
+   "source_sha256": "8a67966462946760cefd2ba305b1ccedbc77167156adbaaddc98d35165ee06a0",
+   "source_rows": 17142,
+   "sha256": "f231e8c5796a53a76ff4fc7bc4cf82a9b4df730763015b1e9ca8f2f290c418d6",
+   "rows": 13314
+  },
+  "2023-12": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.00002,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:40.567915+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2023-12.parquet",
+   "first_ts": "2023-12-01T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2023-12-30T01:00:00+00:00",
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 17461,
+   "source_sha256": "427e89c5da2da5fdd2d27bef7e2b83a2d39a3f7011a91f788fa2284c9b36e46b",
+   "source_rows": 17461,
+   "sha256": "4bf0bc6a67718fadc210d734848e27d38222c1aae95e4a394226a613a5e8923d",
+   "rows": 13197
+  },
+  "2024-01": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:41.825503+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-01.parquet",
+   "first_ts": "2024-01-02T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2024-02-01T01:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18808,
+   "source_sha256": "976c6330f194d7384a22c846801a6c61efad6b6baf422ea68d634c821d614e95",
+   "source_rows": 18808,
+   "sha256": "da70e7251b85273cd99f101ef39879e49d0794b64c1f0c8f7d40219c595ef91e",
+   "rows": 14279
+  },
+  "2024-02": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:43.302970+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-02.parquet",
+   "first_ts": "2024-02-01T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2024-03-01T01:00:00+00:00",
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 17882,
+   "source_sha256": "a29b8e2c723ed224cf20386a2b339417356f62785dafb5da0084c6cd204d8ef1",
+   "source_rows": 17882,
+   "sha256": "0fdb633d8490c8aeaba604ea996865bdc7915d4e998974885db73d15a9213f4e",
+   "rows": 13592
+  },
+  "2024-03": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.0001,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:45.021711+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-03.parquet",
+   "first_ts": "2024-03-01T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2024-03-29T00:00:00+00:00",
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 17347,
+   "source_sha256": "f7b3c4b1bd6cf1ebc93c6f5768dea336c38bed4131b63ab6dacd15f5078572e7",
+   "source_rows": 17347,
+   "sha256": "a42823869a31c5aefb4662ebffb6690e0fc427fbe0666d95413f1405ff6a9a14",
+   "rows": 13210
+  },
+  "2024-04": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 22,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:46.763534+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-04.parquet",
+   "first_ts": "2024-04-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2024-05-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 22,
+    "missing": 0,
+    "ok": 22,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 19038,
+   "source_sha256": "d4f28441b08fe15ed54a996ad553d5810b7aaae74dd858093be3c307232fe27c",
+   "source_rows": 19038,
+   "sha256": "00afc2b949d81e3b56173c8eafc57a85bc0e9139ebfb0123d20a07b161c9d240",
+   "rows": 14500
+  },
+  "2024-05": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 22,
+    "factor_max": 1.00004,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:48.333104+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-05.parquet",
+   "first_ts": "2024-05-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2024-06-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 22,
+    "missing": 0,
+    "ok": 22,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18749,
+   "source_sha256": "be62ffa0e063eb5495dad9d788a744ea67d69cf07025df2af0e3de13cf68107d",
+   "source_rows": 18749,
+   "sha256": "c10f2ff135d701779438b3fdbe26417b2b351dd689e5b98ecf71da14320a649b",
+   "rows": 14354
+  },
+  "2024-06": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 19,
+    "factor_max": 1.0,
+    "factor_min": 0.9999,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:50.042130+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-06.parquet",
+   "first_ts": "2024-06-03T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2024-06-29T00:00:00+00:00",
+   "sessions": {
+    "expected": 19,
+    "missing": 0,
+    "ok": 19,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 16946,
+   "source_sha256": "309a7410478eed417435b03f77abec3969cd45f8d5e89c3184e30c72c75b54ec",
+   "source_rows": 16946,
+   "sha256": "827537a52e0e73e31bbc393daf091a7d1e480dc49b213d2be68ae1ee8f96f5e4",
+   "rows": 12950
+  },
+  "2024-07": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 22,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:51.571033+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-07.parquet",
+   "first_ts": "2024-07-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2024-08-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 22,
+    "missing": 0,
+    "ok": 22,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 20201,
+   "source_sha256": "73e695baa5f4bc444e25904fcbc029228e9ffb8c04e78b8ef869b7af2f197206",
+   "source_rows": 20201,
+   "sha256": "0afacb9d30a1062298000b10792f0840f7cd0bdce2e591b9fc8052a6fd03a713",
+   "rows": 15283
+  },
+  "2024-08": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 22,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:53.379556+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-08.parquet",
+   "first_ts": "2024-08-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2024-08-31T00:00:00+00:00",
+   "sessions": {
+    "expected": 22,
+    "missing": 0,
+    "ok": 22,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 20049,
+   "source_sha256": "b00420f2424e501260ab24f742c5f13959857c9afd14602cc22de371d53a3156",
+   "source_rows": 20049,
+   "sha256": "72ca95c10cc3aae5fba3bdec302f95dade8aa9b7d97611e6addb283b8e1db5e1",
+   "rows": 15217
+  },
+  "2024-09": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:55.318430+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-09.parquet",
+   "first_ts": "2024-09-03T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2024-10-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18026,
+   "source_sha256": "b73bd31f0f2febaee88ac423a3044452b3a7c1df995c40b9a37da356524a9466",
+   "source_rows": 18026,
+   "sha256": "43ec64d40d82ede91045faff118361a2a0087cd08eece3587ce0d18a2666b320",
+   "rows": 13784
+  },
+  "2024-10": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 23,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:56.638728+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-10.parquet",
+   "first_ts": "2024-10-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2024-11-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 23,
+    "missing": 0,
+    "ok": 23,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 20580,
+   "source_sha256": "d8d3aa30addba178d2f645a2d71045641633015d44acf668638c17d528bd46b4",
+   "source_rows": 20580,
+   "sha256": "bf7ed0ebd7e86ee4e2dd12d5c24c73e2724064fbd5d4f4c117e11c9c568328cd",
+   "rows": 15816
+  },
+  "2024-11": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.0,
+    "factor_min": 0.99995,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:49:58.397345+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-11.parquet",
+   "first_ts": "2024-11-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2024-11-29T22:00:00+00:00",
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18262,
+   "source_sha256": "3d709825ff41a7889fff526ccf3a1e67ba0306400edaea7ed53eb82b978ca7ec",
+   "source_rows": 18262,
+   "sha256": "c09d5c9789d88499a2a60d843f386c776fa0a50d8a8fcd218b7a74bc3849a666",
+   "rows": 13988
+  },
+  "2024-12": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:00.087718+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2024-12.parquet",
+   "first_ts": "2024-12-02T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-01-01T01:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18896,
+   "source_sha256": "5ac9f12adbef4942c8ffbf40719d5418ab027af0a307f725e27fe7c48adb0983",
+   "source_rows": 18896,
+   "sha256": "1ef1dd85c2341f9d38f8c44dd7d8a7000fe98797c92146a0752b65914136a657",
+   "rows": 14423
+  },
+  "2025-01": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.0,
+    "factor_min": 0.99995,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:02.185192+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-01.parquet",
+   "first_ts": "2025-01-02T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-02-01T01:00:00+00:00",
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18101,
+   "source_sha256": "82ede9fa8ce7dd9dfd08067797dad82325af4281932dad021f329c0ccebb34e3",
+   "source_rows": 18101,
+   "sha256": "9f78a19dd5a5d81ba046c39896cd885cf287da00671fc6f0d30abc44c53dc34f",
+   "rows": 13840
+  },
+  "2025-02": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 19,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:04.877425+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-02.parquet",
+   "first_ts": "2025-02-03T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-03-01T01:00:00+00:00",
+   "sessions": {
+    "expected": 19,
+    "missing": 0,
+    "ok": 19,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 17069,
+   "source_sha256": "8e8a8c03b0233114491f6d13156bb9716c29d264f1f19e4d72a8edfb0387b392",
+   "source_rows": 17069,
+   "sha256": "275b8d8275964f196445d341f92a8782db474bdb36ed1faba4ababa04c981e9e",
+   "rows": 13099
+  },
+  "2025-03": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:07.884921+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-03.parquet",
+   "first_ts": "2025-03-03T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-04-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18901,
+   "source_sha256": "372039cde4583b11c4c2daf6fb83fdf876a33f309f9734ef84600807cece2920",
+   "source_rows": 18901,
+   "sha256": "0af8b16ebc4122fbae5bea5b67e2697ed82c4adeb9d9497e912d0662a6cdf38a",
+   "rows": 14583
+  },
+  "2025-04": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:10.095871+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-04.parquet",
+   "first_ts": "2025-04-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-05-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 19216,
+   "source_sha256": "7add728f687d08f33473dfeeba071661268480e966e07d9642b67b0197701774",
+   "source_rows": 19216,
+   "sha256": "92922fa633e5d01ac33c28dcdf91da7b9bb2dffed8365f0e46b534a561876316",
+   "rows": 14727
+  },
+  "2025-05": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:11.624997+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-05.parquet",
+   "first_ts": "2025-05-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-05-31T00:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18751,
+   "source_sha256": "9ea49e74bfcb537f250aaf137c421ef53764c1757fd7e25226281a5ea54c903f",
+   "source_rows": 18751,
+   "sha256": "135e6af3cd81e57e8f26444cf328193fe55b9545ba1ab696efa6f24c76be3e79",
+   "rows": 14685
+  },
+  "2025-06": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:13.597355+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-06.parquet",
+   "first_ts": "2025-06-02T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-07-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18092,
+   "source_sha256": "23720f8a959e4270c04293e2f09891e223275fc21feb2631b151a44a2ced3b15",
+   "source_rows": 18092,
+   "sha256": "adb431dcc2c6c65b079b8ec3ab27d5251c73d09c50dcc488327f872059899348",
+   "rows": 13971
+  },
+  "2025-07": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 22,
+    "factor_max": 1.00002,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:15.098794+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-07.parquet",
+   "first_ts": "2025-07-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-08-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 22,
+    "missing": 0,
+    "ok": 22,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 19809,
+   "source_sha256": "e1c86c4b761bb9d579ec22af0b72ba4de96813df68c6f3be8736e562d3907347",
+   "source_rows": 19809,
+   "sha256": "5c2dc40cb05f8da0f590353c66274d246828a8166bc616f915e324dcc9c75849",
+   "rows": 15399
+  },
+  "2025-08": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:16.846749+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-08.parquet",
+   "first_ts": "2025-08-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-08-30T00:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 19293,
+   "source_sha256": "a2b9154b768668c6be6f526b8eddb973ff87cea1dfc421e17e1ebcf46af40746",
+   "source_rows": 19293,
+   "sha256": "96447a9ad9b1253405c1fafea27c4dd0eba1e7ef574c58bce10409870b5bebbb",
+   "rows": 14852
+  },
+  "2025-09": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:18.404891+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-09.parquet",
+   "first_ts": "2025-09-02T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-10-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 19330,
+   "source_sha256": "cf1d387ecc2b80379c3a2a945581ec6605d13ada7c46db00c8b50550dba6dab9",
+   "source_rows": 19330,
+   "sha256": "28ce915dfad615b8eed7ead0671bc933b1783e9a8da6c22025600e496bce69c5",
+   "rows": 14873
+  },
+  "2025-10": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 23,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:20.615860+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-10.parquet",
+   "first_ts": "2025-10-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-11-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 23,
+    "missing": 0,
+    "ok": 23,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 21545,
+   "source_sha256": "d8d3d598c51d5c958d8ae08b95cb6fa68f922824f60b163b6b8ce706c2e12ee6",
+   "source_rows": 21545,
+   "sha256": "0898eb0e48b3bacfbb515e221cdcd51464ee14e90c25c15a2a0725c4305fd472",
+   "rows": 16518
+  },
+  "2025-11": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 19,
+    "factor_max": 1.0,
+    "factor_min": 0.9999,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:22.555114+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-11.parquet",
+   "first_ts": "2025-11-03T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2025-11-28T22:00:00+00:00",
+   "sessions": {
+    "expected": 19,
+    "missing": 0,
+    "ok": 19,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 17425,
+   "source_sha256": "0e0025928774ff85633b056dbd2ab6298e1eb52d76f8715995ffdb38108606b8",
+   "source_rows": 17425,
+   "sha256": "d930b02646a6837fa89e1caa0df72c2fd22b7c520a60d37374664b7ba1442127",
+   "rows": 13480
+  },
+  "2025-12": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 22,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:24.090896+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2025-12.parquet",
+   "first_ts": "2025-12-01T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2026-01-01T01:00:00+00:00",
+   "sessions": {
+    "expected": 22,
+    "missing": 0,
+    "ok": 22,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 19789,
+   "source_sha256": "ed07c3c486bf47e706f4d6a8f127b4d854b254d52a8b314735e1ad212d1d5a38",
+   "source_rows": 19789,
+   "sha256": "31805354b965aba8568a50acde41bc6c9290a45a60eb92ff230b779fd2ec9e61",
+   "rows": 15357
+  },
+  "2026-01": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.0,
+    "factor_min": 0.99999,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:26.372929+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2026-01.parquet",
+   "first_ts": "2026-01-02T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2026-01-31T01:00:00+00:00",
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18687,
+   "source_sha256": "a71bd061f8a5e73f824cf469d0d42576f95eb1d3e15b74717bc5dfb0f6a32983",
+   "source_rows": 18687,
+   "sha256": "149a857a2a1a4cdabb5b6c370e1b1ddd3db8da23d0af71799737d03335563dae",
+   "rows": 14184
+  },
+  "2026-02": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 19,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:28.875186+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2026-02.parquet",
+   "first_ts": "2026-02-02T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2026-02-28T01:00:00+00:00",
+   "sessions": {
+    "expected": 19,
+    "missing": 0,
+    "ok": 19,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 17259,
+   "source_sha256": "40467680248b80b153d89d68129b8f3aa81d123037655feed5f5de64f1c1fc79",
+   "source_rows": 17259,
+   "sha256": "a8d8444f0c7201dcf57e43418255951ae33702d4e6a46ccf898c0ad89995bb05",
+   "rows": 13316
+  },
+  "2026-03": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 22,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:31.407465+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2026-03.parquet",
+   "first_ts": "2026-03-02T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2026-04-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 22,
+    "missing": 0,
+    "ok": 22,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 20141,
+   "source_sha256": "7ce6f9c3a39ce644ae4b392d3626ee21a36727525b725929521abbdf6705acac",
+   "source_rows": 20141,
+   "sha256": "361859fba7db86bfcc8255736f5391a7ad7409bfe2f507c29661b4aa3a7628c2",
+   "rows": 15547
+  },
+  "2026-04": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:34.609777+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2026-04.parquet",
+   "first_ts": "2026-04-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2026-05-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18851,
+   "source_sha256": "cd1f7db06a1971b1e773c68fac24f8227cfa004e64bc866dfecd461ffa01a6bd",
+   "source_rows": 18851,
+   "sha256": "59b4ed8eaac78e03de483d320a57c391cc9f0b428058349dda179b77f5b8230d",
+   "rows": 14693
+  },
+  "2026-05": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:38.356369+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2026-05.parquet",
+   "first_ts": "2026-05-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2026-05-30T00:00:00+00:00",
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 17680,
+   "source_sha256": "02ba9cc7c131ae78626aa3089908ab8e4557b5d3ff514b6cc18552f573732777",
+   "source_rows": 17680,
+   "sha256": "e81bc28417b75b1707d5da7e7674d3c31ad91dc692fd54b07311e82162ead7fb",
+   "rows": 13844
+  },
+  "2026-06": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:40.387796+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2026-06.parquet",
+   "first_ts": "2026-06-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2026-07-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18765,
+   "source_sha256": "c36857d960dfe07a93f4385e9c8b99d6e24e034b6f863250394c84cc882c28fe",
+   "source_rows": 18765,
+   "sha256": "c2a45c5a9e431c053fac5ed29080a2fd722c73796531f9e6d0330db5612f023d",
+   "rows": 14475
+  },
+  "2026-07": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 22,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:42.597392+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2026-07.parquet",
+   "first_ts": "2026-07-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2026-08-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 22,
+    "missing": 0,
+    "ok": 22,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18714,
+   "source_sha256": "8e729481a207a04e4f8972c7d281ea4c918debe8bdc8ddd1c9dfd3830834f0ec",
+   "source_rows": 18714,
+   "sha256": "e7fd36114252b269ef3d57b4e8f543b9879a23fd6a579f3f95dd427e07c308c5",
+   "rows": 14762
+  },
+  "2026-08": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:45.621938+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2026-08.parquet",
+   "first_ts": "2026-08-03T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2026-09-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 17438,
+   "source_sha256": "84032ea4469b8319e71223700934016a2af8ccc894b22e4cf703ecb66072b665",
+   "source_rows": 17438,
+   "sha256": "bd2f507fe9137933cd7632dc66951638d862871b175b5a744819ce453022b534",
+   "rows": 13804
+  },
+  "2026-09": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 21,
+    "factor_max": 1.00004,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:50:48.312476+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2026-09.parquet",
+   "first_ts": "2026-09-01T08:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2026-10-01T00:00:00+00:00",
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 18136,
+   "source_sha256": "f918849e7709dd4b98fbac9de8d49cfd8ceb486a94aa51f2b34670fdc3dbc05b",
+   "source_rows": 18136,
+   "sha256": "4f7dc5828062af90cb7150ff647744db5572ffac461d8b8b52da8c2e4ecbc830",
+   "rows": 14394
+  },
+  "2026-10": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 22,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {},
+    "odd": 0,
+    "state": "as_traded"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-24T02:01:41.737288+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2026-10.parquet",
+   "first_ts": "2026-10-01T08:00:00+00:00",
+   "flags": {
+    "bars_judged": 19199,
+    "checked_at": "2026-11-24T02:01:25.340883+00:00",
+    "extended_high": 28,
+    "extended_low": 17,
+    "regular_high": 1,
+    "regular_low": 0,
+    "rule_version": "isolated-print-v1"
+   },
+   "inferred_rows": 0,
+   "last_ts": "2026-10-31T00:00:00+00:00",
+   "sessions": {
+    "expected": 22,
+    "missing": 0,
+    "ok": 22,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 19199,
+   "source_sha256": "e73e8f32a0380278cd7569664978bee55291844b38c6a4906d290f930c2f4c23",
+   "source_rows": 19199,
+   "sha256": "98b2e2eaf4632020d6998283ffadbf745cf75e77a39cc492badfe49a07e45476",
+   "rows": 15048
+  },
+  "2026-11": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 15,
+    "factor_max": 1.00002,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {
+     "2026-11-23": "daily_source_unknown"
+    },
+    "odd": 0,
+    "state": "partial"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-24T02:01:42.900558+00:00",
+   "file": "intraday-bars/v1/1min/IWM/2026-11.parquet",
+   "first_ts": "2026-11-02T09:00:00+00:00",
+   "flags": {
+    "bars_judged": 13826,
+    "checked_at": "2026-11-24T02:01:25.340883+00:00",
+    "extended_high": 27,
+    "extended_low": 38,
+    "regular_high": 0,
+    "regular_low": 0,
+    "rule_version": "isolated-print-v1"
+   },
+   "inferred_rows": 0,
+   "last_ts": "2026-11-24T01:00:00+00:00",
+   "sessions": {
+    "expected": 16,
+    "missing": 0,
+    "ok": 16,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "stored_rows": 13828,
+   "source_sha256": "d9e8fb865384e3ae5294e598c6140e6343cfa5d301c580d459ecdc39b35d466d",
+   "source_rows": 13828,
+   "sha256": "dd4612ffa199c8206f46562eee7cc589d4b15e123116b46e4198ac8dce3530a5",
+   "rows": 10898
+  }
+ }
+}

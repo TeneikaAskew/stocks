@@ -237,11 +237,11 @@ EW brief retirement Draft [#1837](https://github.com/TeneikaAskew/stocks/pull/18
 | Field | Value |
 |---|---|
 | Owner | TBD |
-| Status | Production but needs remediation |
+| Status | Production but needs remediation; the level study's 09:25 premarket map is rebuilt for any session from the production level code by `python -m scripts.analysis.level_study.maps`, reconciled with the record's census ([#2179](https://github.com/TeneikaAskew/stocks/pull/2179), spec [#2174](https://github.com/TeneikaAskew/stocks/pull/2174)) |
 | Priority | P0 |
 | Target phase | Phase 1 — see [13](13-ROADMAP.md) |
 | Target release | TBD |
-| Last reviewed | 2026-11-17 |
+| Last reviewed | 2026-12-02 |
 | Evidence status | VERIFIED — CODE (implementation); evaluation evidence per [07](07-MODEL-REGISTRY.md) |
 | UI surface | `/charts`, `/live` |
 | Backend | via `lib/` |
