@@ -257,6 +257,37 @@ def test_aggregate_writes_the_records_tables(tmp_path):
     assert summary["mean_r_by_period"]["ratchet"]["2026"]["mean_r"] == pytest.approx(1.05)
 
 
+def _strict_json(text: str):
+    """json.loads that refuses NaN and Infinity, as a standard JSON parser does."""
+    def refuse(name):
+        raise ValueError(f"summary.json holds the non-JSON constant {name}")
+    return json.loads(text, parse_constant=refuse)
+
+
+def test_summary_json_is_strict_json_with_null_for_an_empty_bucket(tmp_path):
+    """A distance bucket with no trades has no reach rate. summary.json says null there, never the
+    bare NaN json.dumps writes by default, which standard parsers reject (Codex P2 on #2180)."""
+    _synthetic_ledger().to_csv(tmp_path / "trades.csv", index=False)
+    assert aggregate.main(["--trades", str(tmp_path / "trades.csv"), "--out", str(tmp_path)]) == 0
+    summary = _strict_json((tmp_path / "summary.json").read_text())
+    fill = {row["bucket"]: row for row in summary["reach_by_fill_to_t1"]}
+    assert fill["under 0.30"]["n"] == 0 and fill["under 0.30"]["t1_reach"] is None
+    assert fill["0.30 to 0.60"]["n"] == 2 and isinstance(fill["0.30 to 0.60"]["t1_reach"], float)
+    trigger = {row["bucket"]: row for row in summary["reach_by_trigger_to_t1"]}
+    assert all(row["t1_reach"] is None or isinstance(row["t1_reach"], float) for row in trigger.values())
+
+    # A ledger with no traded row at all: every rate is unavailable, and the file still parses.
+    none_traded = _synthetic_ledger()
+    none_traded["traded"] = False
+    out = tmp_path / "none"
+    out.mkdir()
+    none_traded.to_csv(out / "trades.csv", index=False)
+    assert aggregate.main(["--trades", str(out / "trades.csv"), "--out", str(out)]) == 0
+    empty = _strict_json((out / "summary.json").read_text())
+    assert empty["entered_rows"] == 0 and empty["t1_reach_rate"] is None
+    assert all(row["t1_reach"] is None for row in empty["reach_by_fill_to_t1"])
+
+
 def test_aggregate_reads_the_written_ledger_and_nothing_else(tmp_path):
     """aggregate's two distance tables come from each row's own trigger, fill, T1 and atr: run over a
     ledger the trades command wrote, copied alone into an empty directory with no maps input."""

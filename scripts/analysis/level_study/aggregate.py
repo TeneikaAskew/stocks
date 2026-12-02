@@ -163,10 +163,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             slug: {label: {"n": int(row.n), "mean_r": _json_float(row.mean_r), "se": _json_float(row.se)}
                    for label, row in mean_r[mean_r["exit_rule"] == slug].set_index("period").iterrows()}
             for slug in slugs},
-        "reach_by_trigger_to_t1": by_trigger.to_dict(orient="records"),
-        "reach_by_fill_to_t1": by_fill.to_dict(orient="records"),
+        "reach_by_trigger_to_t1": _bucket_records(by_trigger),
+        "reach_by_fill_to_t1": _bucket_records(by_fill),
     }
-    (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    # allow_nan=False: an unavailable rate is null in the file. A NaN that
+    # reaches here is a bug in this module, so it raises (CLAUDE.md 3.7).
+    (args.out / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
     print(f"{len(rows)} traded rows of {len(ledger)}; T1 reach "
           f"{overall['t1_reach']:.3%}" if len(rows) else f"0 traded rows of {len(ledger)}")
     print(mean_r.to_string(index=False))
@@ -176,6 +178,13 @@ def main(argv: Optional[list[str]] = None) -> int:
 def _json_float(value) -> Optional[float]:
     value = float(value)
     return None if math.isnan(value) else value
+
+
+def _bucket_records(table: pd.DataFrame) -> list[dict]:
+    """A distance table as JSON records: a bucket with no trades has no reach
+    rate, which is null in the file, not the bare NaN the CSV column holds."""
+    return [{"bucket": str(row.bucket), "n": int(row.n), "t1_reach": _json_float(row.t1_reach),
+             "denominator": int(row.denominator)} for row in table.itertuples(index=False)]
 
 
 if __name__ == "__main__":
