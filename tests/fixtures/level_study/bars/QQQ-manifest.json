@@ -1,0 +1,48 @@
+{
+ "ticker": "QQQ",
+ "version": 1,
+ "fixture_note": "Month 2026-11 of the pinned QQQ one-minute export (intraday-bars/v1/1min), re-encoded for the test fixture as the IWM months are: bars at or after 16:00 ET and the data_source column dropped, zstd compression. source_sha256 and source_rows are the export file's; sha256 and rows are this file's. The basis block is the export's. 2026-11 holds the sessions of the stored brief rows that carry a level_basis (2026-11-11 to 2026-11-18); with --cutoff recorded only their premarket bars are read, and the daily history comes from daily/QQQ-daily.csv.",
+ "months": {
+  "2026-11": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 15,
+    "factor_max": 1.00006,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {
+     "2026-11-23": "daily_source_unknown"
+    },
+    "odd": 0,
+    "state": "partial"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-24T02:01:40.556602+00:00",
+   "file": "intraday-bars/v1/1min/QQQ/2026-11.parquet",
+   "first_ts": "2026-11-02T09:00:00+00:00",
+   "flags": {
+    "bars_judged": 15358,
+    "checked_at": "2026-11-24T02:01:25.340883+00:00",
+    "extended_high": 123,
+    "extended_low": 222,
+    "regular_high": 3,
+    "regular_low": 0,
+    "rule_version": "isolated-print-v1"
+   },
+   "inferred_rows": 0,
+   "last_ts": "2026-11-24T00:59:00+00:00",
+   "rows": 11520,
+   "sessions": {
+    "expected": 16,
+    "missing": 0,
+    "ok": 16,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "sha256": "0fa64cb9782bfb6db2a945645ae5890d99e3efa5ce3577962821b9fde0e2862b",
+   "stored_rows": 15360,
+   "source_sha256": "88d38d40c0b953065446ec403e5dc142bd6951cb31f1b80564e32541de3c062d",
+   "source_rows": 15360
+  }
+ }
+}

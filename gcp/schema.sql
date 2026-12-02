@@ -2346,6 +2346,25 @@ ALTER TABLE premarket_analysis_history
     ADD COLUMN IF NOT EXISTS tf_continuity_frames JSONB;
 
 
+-- ============================================================================
+-- FEAT-SIGNAL-001 (misprint-aware consumers r3, 2026-11-30): the playbook
+-- resolver walks each session on lib.bar_prints.touch_extremes (rule
+-- touch-extremes-v1) instead of the stored high and low, and every outcome
+-- row it writes records the rule it honoured (misprint_rule) and the flagged
+-- bar-sides inside the session it ignored (misprints_ignored, REQ-DATA-003).
+-- Nullable with no default: a row resolved before outcome_resolver_version
+-- 2026-11-30.v5 reads NULL, which means not judged, never clean. Both tables,
+-- because the history rows are the canonical rows plus audit metadata.
+-- ============================================================================
+ALTER TABLE premarket_analysis
+    ADD COLUMN IF NOT EXISTS misprint_rule        VARCHAR(32),
+    ADD COLUMN IF NOT EXISTS misprints_ignored    INTEGER;
+
+ALTER TABLE premarket_analysis_history
+    ADD COLUMN IF NOT EXISTS misprint_rule        VARCHAR(32),
+    ADD COLUMN IF NOT EXISTS misprints_ignored    INTEGER;
+
+
 CREATE TABLE IF NOT EXISTS insight_reports_history (
     id                BIGSERIAL    PRIMARY KEY,
     -- Optional FK to existing insight_runs row. SET NULL on delete so
