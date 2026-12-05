@@ -95,14 +95,20 @@ pandas-market-calendars>=4.3.1
 # the base requirements (not just requirements-gcp.txt) because pytest
 # collects every tests/ file regardless of which deploy environment
 # you're running in.
-pydantic>=2.12.0
+# Exact pin: the committed OpenAPI snapshot (platform/api/openapi.json) is
+# generated from these versions, and a `>=` floor let CI resolve a newer
+# pydantic that emits `"format": "binary"` on UploadFile fields, turning the
+# snapshot test red on an unchanged commit (issue #2202). Bump it together
+# with a regenerated snapshot, never alone.
+pydantic==2.13.5
 
 # Discord-interactions service (gcp/discord_interactions.py) and the
 # insights/admin API router (platform/api/routers/insights.py) both
 # import fastapi at module level, so tests/gcp/test_discord_interactions.py
 # and tests/lib/test_routers_insights_admin.py fail collection without it.
 # pynacl is the Ed25519 verifier for Discord webhook signatures.
-fastapi>=0.115.0
+# fastapi is pinned exactly for the same reason as pydantic above (#2202).
+fastapi==0.165.1
 pynacl>=1.5.0
 # httpx is fastapi.testclient's HTTP transport — required at import
 # time even though it's "optional" per FastAPI's own deps. Without it
