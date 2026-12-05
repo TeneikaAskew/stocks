@@ -62,6 +62,7 @@ Usage:
 """
 from __future__ import annotations
 
+from lib.bar_prints import TOUCH_RULE_VERSION, touch_extremes
 from lib.eastern_time import ET, is_session, session_close
 import logging
 import math
@@ -101,10 +102,19 @@ _ET = ET
 # (FEAT-STRAT-001 drop-entry-cutoff spec, Design 3), so on a half day a print
 # after the early close is never a plan entry and the close legs book at the
 # last bar before the close; the existing columns are unchanged.
-# 2026-11-17.v5 also writes the day's trade to plan_excursions, keyed by the
+# 2026-11-30.v5 walks the session's touch_high and touch_low under
+# lib.bar_prints.touch_extremes (rule touch-extremes-v1, FEAT-SIGNAL-001
+# misprint-aware consumers r3, Design 3) instead of the stored high and low,
+# so a print isolated from its own minute never fills, reaches a target or
+# hits a stop, and ends every walk at the exchange's close (a half day's
+# after-close bars were still read by resolve_leg under v4). Every row
+# records misprint_rule and misprints_ignored. The existing columns of a
+# session with no flagged bar are unchanged from v4.
+# 2026-12-05.v6 also writes the day's trade to plan_excursions, keyed by the
 # entry rule version and with the basis's ATR (FEAT-STRAT-001 target hit
-# rates r2, Design 4); every premarket_analysis column is unchanged.
-RESOLVER_VERSION = '2026-11-17.v5'
+# rates r2, Design 4), on the same touch values; every premarket_analysis
+# column is unchanged from 2026-11-30.v5.
+RESOLVER_VERSION = '2026-12-05.v6'
 
 # plan_r_status values, in the order the first that applies wins.
 PLAN_TARGETS_UNAVAILABLE = 'targets_unavailable'
@@ -277,6 +287,24 @@ def _structured_inputs(level_map) -> dict:
     }
 
 
+def _touch_frame(bars: pd.DataFrame) -> pd.DataFrame:
+    """``bars`` carrying ``touch_high`` and ``touch_low`` (rule
+    touch-extremes-v1). As given when the caller already judged the session
+    (``resolve_one`` does it once per row); otherwise judged here from the
+    frame's ``time`` column. A bar the rule leaves unjudged (the last bars of
+    an incomplete stored session) holds NaN touch values, which no comparison
+    in the walks below satisfies: such a bar fills nothing and is never a
+    touch, and it is never read on its stored high or low.
+    """
+    if 'touch_high' in bars.columns and 'touch_low' in bars.columns:
+        return bars
+    judged = touch_extremes(bars.rename(columns={'time': 'ts'}))
+    out = bars.copy()
+    out['touch_high'] = judged['touch_high'].to_numpy(dtype=float)
+    out['touch_low'] = judged['touch_low'].to_numpy(dtype=float)
+    return out
+
+
 def resolve_leg(
     direction: str,         # 'call' or 'put'
     trigger_price: Optional[float],
@@ -288,14 +316,18 @@ def resolve_leg(
     """Resolve one leg's outcome by walking RTH bars chronologically.
 
     bars: DataFrame with columns 'time', 'open', 'high', 'low', 'close',
-    sorted ascending by time. RTH only (caller filters).
+    sorted ascending by time: one session's regular-session bars (caller
+    filters). Every touch is read from the bars' touch_high / touch_low
+    under lib.bar_prints.touch_extremes (rule touch-extremes-v1), computed
+    here when the caller has not (see :func:`_touch_frame`); the stored
+    high and low are never compared with a level.
 
     Returns a LegOutcome with hit timestamps and pnl. Fields stay None
     when the leg was never triggered or the input prices are missing.
 
     The touch timestamps, MAE/MFE and the reversal flag describe where price
-    went from the trigger and are computed exactly as before. The traded
-    outcome (entry_status, fill_price, exit_reason, eod_pnl_pct and
+    went from the trigger and are computed as before, on touch values. The
+    traded outcome (entry_status, fill_price, exit_reason, eod_pnl_pct and
     eod_pnl_dollar) follows rule cross-fill-t1-v1, see :func:`_traded_exit`.
     """
     out = LegOutcome()
@@ -303,6 +335,7 @@ def resolve_leg(
         return out
     if bars.empty:
         return out
+    bars = _touch_frame(bars)
 
     is_call = (direction == 'call')
     sign = 1 if is_call else -1
@@ -312,11 +345,11 @@ def resolve_leg(
     trigger_idx = None
     for i, bar in bars.iterrows():
         if is_call:
-            if bar['high'] >= trigger_price:
+            if bar['touch_high'] >= trigger_price:
                 trigger_idx = i
                 break
         else:
-            if bar['low'] <= trigger_price:
+            if bar['touch_low'] <= trigger_price:
                 trigger_idx = i
                 break
     if trigger_idx is None:
@@ -343,32 +376,32 @@ def resolve_leg(
         mae_price = trigger_price
 
     for _, bar in after.iterrows():
-        # MFE / MAE update (always)
+        # MFE / MAE update (always), on what the bar touched
         if is_call:
-            if bar['high'] > mfe_price:
-                mfe_price = bar['high']
-            if bar['low'] < mae_price:
-                mae_price = bar['low']
+            if bar['touch_high'] > mfe_price:
+                mfe_price = bar['touch_high']
+            if bar['touch_low'] < mae_price:
+                mae_price = bar['touch_low']
         else:
-            if bar['low'] < mfe_price:
-                mfe_price = bar['low']
-            if bar['high'] > mae_price:
-                mae_price = bar['high']
+            if bar['touch_low'] < mfe_price:
+                mfe_price = bar['touch_low']
+            if bar['touch_high'] > mae_price:
+                mae_price = bar['touch_high']
 
         # Targets — earliest hit timestamp wins (don't overwrite)
         for ti, tp in enumerate(targets):
             if target_hit_ts[ti] is not None:
                 continue
-            if is_call and bar['high'] >= tp:
+            if is_call and bar['touch_high'] >= tp:
                 target_hit_ts[ti] = bar['time']
-            elif not is_call and bar['low'] <= tp:
+            elif not is_call and bar['touch_low'] <= tp:
                 target_hit_ts[ti] = bar['time']
 
         # Stop — earliest hit timestamp
         if stop_hit_ts is None and stop_price is not None and stop_price > 0:
-            if is_call and bar['low'] <= stop_price:
+            if is_call and bar['touch_low'] <= stop_price:
                 stop_hit_ts = bar['time']
-            elif not is_call and bar['high'] >= stop_price:
+            elif not is_call and bar['touch_high'] >= stop_price:
                 stop_hit_ts = bar['time']
 
     # Populate target hit timestamps
@@ -410,7 +443,10 @@ def _traded_exit(
     targets: list[float],
     bars: pd.DataFrame,
 ) -> tuple[str, Optional[float], Optional[float], Optional[str]]:
-    """Rule cross-fill-t1-v1 for one leg on the session's RTH bars.
+    """Rule cross-fill-t1-v1 for one leg on the session's RTH bars, walked
+    on the bars' touch_high / touch_low (rule touch-extremes-v1, see
+    :func:`_touch_frame`); a flagged print never fills, reaches T1 or hits
+    the stop.
 
     Returns ``(entry_status, fill, exit_price, exit_reason)``:
 
@@ -429,14 +465,15 @@ def _traded_exit(
       only from the bar after the fill, even when that bar opened beyond it;
       otherwise the last RTH close.
     """
+    bars = _touch_frame(bars)
     o = bars['open'].to_numpy(dtype=float)
-    h = bars['high'].to_numpy(dtype=float)
-    lo = bars['low'].to_numpy(dtype=float)
+    th = bars['touch_high'].to_numpy(dtype=float)
+    tl = bars['touch_low'].to_numpy(dtype=float)
     c = bars['close'].to_numpy(dtype=float)
 
     if (o[0] >= trigger_price) if is_call else (o[0] <= trigger_price):
         return 'gap_through', None, None, None
-    reached = (h >= trigger_price) if is_call else (lo <= trigger_price)
+    reached = (th >= trigger_price) if is_call else (tl <= trigger_price)
     if not reached.any():
         return 'not_triggered', None, None, None
     i = int(reached.argmax())
@@ -451,13 +488,13 @@ def _traded_exit(
     t1 = beyond[0] if beyond else None
 
     for j in range(i, len(o)):
-        stop_touched = (lo[j] <= stop_price) if is_call else (h[j] >= stop_price)
+        stop_touched = (tl[j] <= stop_price) if is_call else (th[j] >= stop_price)
         if stop_touched:
             if j == i:
                 return 'filled', fill, float(stop_price), 'stop'
             gap_exit = min(stop_price, o[j]) if is_call else max(stop_price, o[j])
             return 'filled', fill, float(gap_exit), 'stop'
-        if j > i and t1 is not None and ((h[j] >= t1) if is_call else (lo[j] <= t1)):
+        if j > i and t1 is not None and ((th[j] >= t1) if is_call else (tl[j] <= t1)):
             return 'filled', fill, float(t1), 't1'
     return 'filled', fill, float(c[-1]), 'close'
 
@@ -483,13 +520,15 @@ def _bar_minutes_et(ts) -> int:
 @dataclass
 class _Entry:
     """resolve_plan's entry walk on one side: the status, the fill bar
-    index and price (entered only), and the bar arrays it read."""
+    index and price (entered only), and the bar arrays it read, touch_high
+    and touch_low (rule touch-extremes-v1) in place of the stored high and
+    low."""
     status: str
     i: Optional[int]
     fill: Optional[float]
     o: object
-    h: object
-    lo: object
+    touch_high: object
+    touch_low: object
     c: object
     times: list
     reached: object
@@ -503,12 +542,13 @@ def _entry(is_call: bool, plan: 'PlanInputs', bars: pd.DataFrame) -> _Entry:
     trigger, or at that bar's open when it opened beyond the trigger. The
     caller has checked the trigger, the bars and the cutoff."""
     trigger = plan.trigger_price
+    bars = _touch_frame(bars)
     o = bars['open'].to_numpy(dtype=float)
-    h = bars['high'].to_numpy(dtype=float)
-    lo = bars['low'].to_numpy(dtype=float)
+    th = bars['touch_high'].to_numpy(dtype=float)
+    tl = bars['touch_low'].to_numpy(dtype=float)
     c = bars['close'].to_numpy(dtype=float)
     times = list(bars['time'])
-    reached = (h >= trigger) if is_call else (lo <= trigger)
+    reached = (th >= trigger) if is_call else (tl <= trigger)
 
     fill = i = None
     if (o[0] >= trigger) if is_call else (o[0] <= trigger):
@@ -524,7 +564,7 @@ def _entry(is_call: bool, plan: 'PlanInputs', bars: pd.DataFrame) -> _Entry:
             status = 'entered'
             opened_beyond = (o[i] > trigger) if is_call else (o[i] < trigger)
             fill = float(o[i]) if opened_beyond else float(trigger)
-    return _Entry(status, i, fill, o, h, lo, c, times, reached)
+    return _Entry(status, i, fill, o, th, tl, c, times, reached)
 
 
 def resolve_plan(direction: str, plan: PlanInputs, bars: pd.DataFrame) -> PlanOutcome:
@@ -551,6 +591,10 @@ def resolve_plan(direction: str, plan: PlanInputs, bars: pd.DataFrame) -> PlanOu
     as LegOutcome.t1_hit_ts (from the first bar reaching the trigger), not
     exits. A side whose plan was not published (``targets_unavailable``)
     keeps its entry status and fill but no exits, R or hit timestamps.
+
+    Every touch reads the bars' touch_high / touch_low (rule
+    touch-extremes-v1, see :func:`_touch_frame`), never the stored high or
+    low.
     """
     out = PlanOutcome()
     is_call = (direction == 'call')
@@ -569,7 +613,7 @@ def resolve_plan(direction: str, plan: PlanInputs, bars: pd.DataFrame) -> PlanOu
         return out
 
     e = _entry(is_call, plan, bars)
-    o, h, lo, c, times, reached = e.o, e.h, e.lo, e.c, e.times, e.reached
+    o, th, tl, c, times, reached = e.o, e.touch_high, e.touch_low, e.c, e.times, e.reached
     fill, i = e.fill, e.i
     out.entry_status = e.status
     if e.status == 'entered':
@@ -586,7 +630,7 @@ def resolve_plan(direction: str, plan: PlanInputs, bars: pd.DataFrame) -> PlanOu
         first = int(reached.argmax())
         hits = []
         for t in targets[:3]:
-            touched = (h[first:] >= t) if is_call else (lo[first:] <= t)
+            touched = (th[first:] >= t) if is_call else (tl[first:] <= t)
             hits.append(times[first + int(touched.argmax())] if touched.any() else None)
         out.t1_hit_ts, out.t2_hit_ts, out.t3_hit_ts = (hits + [None, None, None])[:3]
 
@@ -608,13 +652,13 @@ def resolve_plan(direction: str, plan: PlanInputs, bars: pd.DataFrame) -> PlanOu
     exits: list = [None] * legs        # (price, label)
     stop = plan.stop_price if stop_ok else None
     for j in range(i, len(o)):
-        if stop is not None and ((lo[j] <= stop) if is_call else (h[j] >= stop)):
+        if stop is not None and ((tl[j] <= stop) if is_call else (th[j] >= stop)):
             px = stop if j == i else (min(stop, o[j]) if is_call else max(stop, o[j]))
             exits = [e if e is not None else (float(px), 'stop') for e in exits]
             break
         if j > i:
             for k, t in enumerate(leg_target):
-                if exits[k] is None and t is not None and ((h[j] >= t) if is_call else (lo[j] <= t)):
+                if exits[k] is None and t is not None and ((th[j] >= t) if is_call else (tl[j] <= t)):
                     exits[k] = (t, f't{k + 1}')
         if all(e is not None for e in exits):
             break
@@ -666,8 +710,8 @@ def plan_excursion(direction: str, plan: PlanInputs, bars: pd.DataFrame,
     enters the side and the stop is valid against the fill.
 
     The stop bar is the first bar from the fill bar on that touches the
-    stop. excursion_r is the furthest the high (calls) or low (puts) went
-    past the TRIGGER on the bars after the fill bar and before the stop bar
+    stop. excursion_r is the furthest the touch_high (calls) or touch_low
+    (puts) of rule touch-extremes-v1 went past the TRIGGER on the bars after the fill bar and before the stop bar
     (to the last bar when none touches the stop), over |trigger - stop|;
     None when there is no such bar. excursion_held5_r is the same for the
     furthest price that HELD_CLOSES consecutive closes all stayed at or
@@ -689,12 +733,15 @@ def plan_excursion(direction: str, plan: PlanInputs, bars: pd.DataFrame,
         return None
     stop = float(plan.stop_price)
     i = e.i
-    touched = (e.lo[i:] <= stop) if is_call else (e.h[i:] >= stop)
+    touched = (e.touch_low[i:] <= stop) if is_call else (e.touch_high[i:] >= stop)
     stop_i = i + int(touched.argmax()) if touched.any() else None
     end = stop_i if stop_i is not None else len(e.o)
     risk = abs(trigger - stop)
     sign = 1.0 if is_call else -1.0
-    seg_h = (e.h if is_call else e.lo)[i + 1:end]
+    seg_h = (e.touch_high if is_call else e.touch_low)[i + 1:end]
+    # A bar the touch rule leaves unjudged (NaN) is never a touch, so it
+    # reaches nothing, as in resolve_plan's walk.
+    seg_h = seg_h[~pd.isna(seg_h)]
     seg_c = e.c[i + 1:end]
     dist = held_dist = None
     if len(seg_h):
@@ -888,6 +935,36 @@ def resolve_one(
         return None, 'no_bars'
     bars['time'] = pd.to_datetime(bars['time'], utc=True)
 
+    # The regular session and nothing after its close (13:00 ET on a half
+    # day; a non-session raises, holidays already returned no_bars), judged
+    # once under touch-extremes-v1 (FEAT-SIGNAL-001 misprint-aware consumers
+    # r3, Design 3): every walk below reads touch_high / touch_low, and the
+    # row records the rule and the flagged bar-sides it ignored.
+    close_utc = pd.Timestamp(session_close(analysis_date))
+    bars = bars[bars['time'] < close_utc].reset_index(drop=True)
+    if bars.empty:
+        logger.warning("no regular-session bars for %s on %s — skipping", ticker, analysis_date)
+        return None, 'no_bars'
+    judged = touch_extremes(bars.rename(columns={'time': 'ts'}))
+    bars['touch_high'] = judged['touch_high'].to_numpy(dtype=float)
+    bars['touch_low'] = judged['touch_low'].to_numpy(dtype=float)
+    misprints_ignored = int(judged['high_flagged'].sum() + judged['low_flagged'].sum())
+    unjudged = ~judged['judged'].to_numpy()
+    if unjudged.any():
+        # A bar the stored session gives fewer followers than the rule needs
+        # before the close (a session that stops short of its last minutes,
+        # or a gap just before the close-minute bar) is never judged: it is
+        # walked as NaN, never a touch, and never on its stored high or low
+        # (CLAUDE.md 3.7). Named here, in Eastern minutes, so the gap is
+        # visible beside the row.
+        minutes = ', '.join(pd.DatetimeIndex(bars.loc[unjudged, 'time'])
+                            .tz_convert(_ET).strftime('%H:%M'))
+        logger.warning("%s %s: %d regular-session bar(s) unjudged under %s, with fewer stored "
+                       "followers than the rule needs before the %s ET close: %s; they take "
+                       "no fill, target or stop", ticker.upper(), analysis_date,
+                       int(unjudged.sum()), TOUCH_RULE_VERSION,
+                       close_utc.tz_convert(_ET).strftime('%H:%M'), minutes)
+
     def _f(v):
         return float(v) if v is not None and pd.notna(v) else None
 
@@ -925,24 +1002,19 @@ def resolve_one(
                 [ticker], analysis_date)[ticker.upper()]
         return _policy['p']
 
-    # The plan's walk ends at the exchange's close (drop-entry-cutoff spec,
-    # Design 3): 13:00 ET on a half day, so a print after the early close is
-    # never a first cross or a close leg. The resolve_leg columns above keep
-    # reading every bar to 15:59 as before. A non-session raises; holidays
-    # already returned no_bars.
-    close_utc = pd.Timestamp(session_close(analysis_date))
-    plan_bars = bars[bars['time'] < close_utc].reset_index(drop=True)
+    # The plan's walk, like resolve_leg's above, ends at the exchange's close
+    # (drop-entry-cutoff spec, Design 3; every walk since 2026-11-30.v5).
     calls_in = plan_inputs('calls', row, basis, _policy_fn)
     puts_in = plan_inputs('puts', row, basis, _policy_fn)
-    calls_plan = resolve_plan('call', calls_in, plan_bars)
-    puts_plan = resolve_plan('put', puts_in, plan_bars)
+    calls_plan = resolve_plan('call', calls_in, bars)
+    puts_plan = resolve_plan('put', puts_in, bars)
     # The day's trade for the target hit rates (r2 spec, Design 4): the same
     # bars and the same published plans, the first side to fill, keyed by the
     # basis's entry rule version.
     from lib.strat_levels import entry_rule_version
     atr = basis_atr(basis)
-    trade = trade_of_day(plan_excursion('call', calls_in, plan_bars, atr),
-                         plan_excursion('put', puts_in, plan_bars, atr))
+    trade = trade_of_day(plan_excursion('call', calls_in, bars, atr),
+                         plan_excursion('put', puts_in, bars, atr))
     excursion_sql = excursion_statement(
         ticker, analysis_date, entry_rule_version((basis or {}).get('rule_version')), trade,
         {'calls': calls_in, 'puts': puts_in}, 'resolver')
@@ -982,6 +1054,12 @@ def resolve_one(
         'puts_exit_reason':     puts_out.exit_reason,
         **_plan_updates('calls', calls_plan),
         **_plan_updates('puts', puts_plan),
+        # Rule touch-extremes-v1 (misprint-aware consumers r3, REQ-DATA-003):
+        # the rule every walk above honoured and the flagged bar-sides inside
+        # the session it ignored. A row resolved before v5 reads NULL: not
+        # judged, never clean.
+        'misprint_rule':        TOUCH_RULE_VERSION,
+        'misprints_ignored':    misprints_ignored,
         'outcome_resolved_at':  datetime.utcnow(),
         'outcome_resolver_version': RESOLVER_VERSION,
     }
@@ -1022,6 +1100,8 @@ def resolve_one(
         "puts_fill_price = :puts_fill_price",
         "puts_exit_reason = :puts_exit_reason",
         *(f"{col} = :{col}" for side in ('calls', 'puts') for col in _plan_columns(side)),
+        "misprint_rule = :misprint_rule",
+        "misprints_ignored = :misprints_ignored",
         "outcome_resolved_at = :outcome_resolved_at",
         "outcome_resolver_version = :outcome_resolver_version",
     ]

@@ -1,0 +1,424 @@
+{
+ "source": "gcp/schema.sql, the level_param_policy seed INSERT (every row effective 2015-01-02), copied 2026-11-30; the target_reach_rate row added 2026-12-05 with the target hit rates r2 build (#2062)",
+ "rows": [
+  {
+   "param_key": "atr_basis",
+   "method_id": "policy",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": null,
+   "extra": {
+    "column": "atr_14"
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "calibration_universe",
+   "method_id": "policy",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": null,
+   "extra": {
+    "sources": [
+     "market_config_tickers",
+     "insight_default_tickers",
+     "watchlist",
+     "on_demand"
+    ]
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "trigger_window_long_atr",
+   "method_id": "daily_excursion_quantile",
+   "statistic_q": 0.99,
+   "lookback_sessions": 750,
+   "min_sample": 250,
+   "extra": {
+    "side": "long"
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "trigger_window_short_atr",
+   "method_id": "daily_excursion_quantile",
+   "statistic_q": 0.99,
+   "lookback_sessions": 750,
+   "min_sample": 250,
+   "extra": {
+    "side": "short"
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "pm_spike_atr",
+   "method_id": "premarket_wick_excess_quantile",
+   "statistic_q": 0.999,
+   "lookback_sessions": 60,
+   "min_sample": 40,
+   "extra": {
+    "min_bars_per_session": 60
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "pm_stale_print_atr",
+   "method_id": "premarket_bar_spread_quantile",
+   "statistic_q": 0.95,
+   "lookback_sessions": 60,
+   "min_sample": 40,
+   "extra": {
+    "min_bars_per_session": 60
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "level_cluster_atr",
+   "method_id": "rth_interval_change_quantile",
+   "statistic_q": 0.5,
+   "lookback_sessions": 60,
+   "min_sample": 40,
+   "extra": {
+    "interval_minutes": 15
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "entry_buffer_aggressive_lo_atr",
+   "method_id": "at_trigger",
+   "statistic_q": null,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "aggressive",
+    "edge": "lo",
+    "follow_through_minutes": 15
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "entry_buffer_aggressive_hi_atr",
+   "method_id": "follow_through_quantile",
+   "statistic_q": 0.75,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "aggressive",
+    "edge": "hi",
+    "follow_through_minutes": 15
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "entry_buffer_neutral_lo_atr",
+   "method_id": "at_trigger",
+   "statistic_q": null,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "neutral",
+    "edge": "lo",
+    "follow_through_minutes": 15
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "entry_buffer_neutral_hi_atr",
+   "method_id": "follow_through_quantile",
+   "statistic_q": 0.5,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "neutral",
+    "edge": "hi",
+    "follow_through_minutes": 15
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "entry_buffer_conservative_lo_atr",
+   "method_id": "follow_through_quantile",
+   "statistic_q": 0.2,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "conservative",
+    "edge": "lo",
+    "follow_through_minutes": 15
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "entry_buffer_conservative_hi_atr",
+   "method_id": "follow_through_quantile",
+   "statistic_q": 0.65,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "conservative",
+    "edge": "hi",
+    "follow_through_minutes": 15
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "stop_aggressive_atr",
+   "method_id": "filled_held_mae_quantile",
+   "statistic_q": 0.9,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "aggressive"
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "stop_neutral_atr",
+   "method_id": "filled_held_mae_quantile",
+   "statistic_q": 0.75,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "neutral"
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "stop_conservative_atr",
+   "method_id": "filled_held_mae_quantile",
+   "statistic_q": 0.6,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "conservative"
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "min_stop_atr",
+   "method_id": "filled_held_mae_quantile",
+   "statistic_q": 0.5,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "neutral"
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "target_aggressive_1_r",
+   "method_id": "filled_reach_share",
+   "statistic_q": 0.4,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "aggressive",
+    "k": 1
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "target_aggressive_2_r",
+   "method_id": "filled_reach_share",
+   "statistic_q": 0.25,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "aggressive",
+    "k": 2
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "target_aggressive_3_r",
+   "method_id": "filled_reach_share",
+   "statistic_q": 0.15,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "aggressive",
+    "k": 3
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "target_neutral_1_r",
+   "method_id": "filled_reach_share",
+   "statistic_q": 0.6,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "neutral",
+    "k": 1
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "target_neutral_2_r",
+   "method_id": "filled_reach_share",
+   "statistic_q": 0.45,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "neutral",
+    "k": 2
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "target_neutral_3_r",
+   "method_id": "filled_reach_share",
+   "statistic_q": 0.3,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "neutral",
+    "k": 3
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "target_conservative_1_r",
+   "method_id": "filled_reach_share",
+   "statistic_q": 0.65,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "conservative",
+    "k": 1
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "target_conservative_2_r",
+   "method_id": "filled_reach_share",
+   "statistic_q": 0.5,
+   "lookback_sessions": 750,
+   "min_sample": 150,
+   "extra": {
+    "persona": "conservative",
+    "k": 2
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "target_min_spacing_atr",
+   "method_id": "policy_seed",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": null,
+   "extra": {
+    "seed": 0.25
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "gap_fill_flag_atr",
+   "method_id": "policy_seed",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": null,
+   "extra": {
+    "seed": 0.5
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "exit_legs",
+   "method_id": "policy",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": null,
+   "extra": {
+    "legs": 3
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "entry_cutoff_et",
+   "method_id": "policy",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": null,
+   "extra": {
+    "time_et": "16:00"
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "atr_rung_anchors",
+   "method_id": "policy",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": null,
+   "extra": {
+    "anchors": [
+     "PDH",
+     "PDL",
+     "PMK_H",
+     "PMK_L"
+    ]
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "atr_rung_step_atr",
+   "method_id": "policy_seed",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": null,
+   "extra": {
+    "seed": 0.5
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "atr_rung_max_atr",
+   "method_id": "policy_seed",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": null,
+   "extra": {
+    "seed": 2.0
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "atr_rung_stretch_atr",
+   "method_id": "policy_seed",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": null,
+   "extra": {
+    "seed": 1.5
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "plan_target_level_types",
+   "method_id": "policy",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": null,
+   "extra": {
+    "level_types": [
+     "gap_high",
+     "gap_low"
+    ]
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "target_reach_rate",
+   "method_id": "plan_excursion_share",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": 30,
+   "extra": {
+    "since": "2022-01-03",
+    "measure": "touch_atr"
+   },
+   "effective_from": "2015-01-02"
+  }
+ ]
+}

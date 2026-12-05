@@ -149,40 +149,40 @@ Three lanes: **ingest** (Scheduler → jobs → Cloud SQL/GCS), **serve** (the t
 <!-- inventory:tables:start -->
 | Relation | Kind | Defined |
 |---|---|---|
-| `admin_refresh_leases` | table | [`gcp/schema.sql:5457`](../../../gcp/schema.sql#L5457) |
+| `admin_refresh_leases` | table | [`gcp/schema.sql:5476`](../../../gcp/schema.sql#L5476) |
 | `archive_yahoo_earnings_options_snapshots` | table | [`gcp/schema.sql:566`](../../../gcp/schema.sql#L566) |
 | `archive_yahoo_etf_options_snapshots` | table | [`gcp/schema.sql:563`](../../../gcp/schema.sql#L563) |
 | `archive_yahoo_market_data_daily` | table | [`gcp/schema.sql:557`](../../../gcp/schema.sql#L557) |
 | `archive_yahoo_market_data_intraday` | table | [`gcp/schema.sql:560`](../../../gcp/schema.sql#L560) |
-| `backtest_reports` | table | [`gcp/schema.sql:4266`](../../../gcp/schema.sql#L4266) |
-| `backtest_sweeps` | table | [`gcp/schema.sql:4237`](../../../gcp/schema.sql#L4237) |
-| `backtest_trades` | table | [`gcp/schema.sql:4195`](../../../gcp/schema.sql#L4195) |
-| `backtest_walk_forward_folds` | table | [`gcp/schema.sql:4292`](../../../gcp/schema.sql#L4292) |
-| `bar_recompute_ledger` | table | [`gcp/schema.sql:5615`](../../../gcp/schema.sql#L5615) |
+| `backtest_reports` | table | [`gcp/schema.sql:4285`](../../../gcp/schema.sql#L4285) |
+| `backtest_sweeps` | table | [`gcp/schema.sql:4256`](../../../gcp/schema.sql#L4256) |
+| `backtest_trades` | table | [`gcp/schema.sql:4214`](../../../gcp/schema.sql#L4214) |
+| `backtest_walk_forward_folds` | table | [`gcp/schema.sql:4311`](../../../gcp/schema.sql#L4311) |
+| `bar_recompute_ledger` | table | [`gcp/schema.sql:5634`](../../../gcp/schema.sql#L5634) |
 | `daily_rates` | table | [`gcp/schema.sql:536`](../../../gcp/schema.sql#L536) |
 | `earnings_calendar` | table | [`gcp/schema.sql:576`](../../../gcp/schema.sql#L576) |
-| `earnings_calibration` | table | [`gcp/schema.sql:4385`](../../../gcp/schema.sql#L4385) |
+| `earnings_calibration` | table | [`gcp/schema.sql:4404`](../../../gcp/schema.sql#L4404) |
 | `earnings_history` | table | [`gcp/schema.sql:737`](../../../gcp/schema.sql#L737) |
 | `earnings_options_snapshots` | table | [`gcp/schema.sql:475`](../../../gcp/schema.sql#L475) |
-| `earnings_options_strategy_insights` | table | [`gcp/schema.sql:4613`](../../../gcp/schema.sql#L4613) |
-| `earnings_options_strategy_winners` | table | [`gcp/schema.sql:4641`](../../../gcp/schema.sql#L4641) |
+| `earnings_options_strategy_insights` | table | [`gcp/schema.sql:4632`](../../../gcp/schema.sql#L4632) |
+| `earnings_options_strategy_winners` | table | [`gcp/schema.sql:4660`](../../../gcp/schema.sql#L4660) |
 | `earnings_reactions` | table | [`gcp/schema.sql:783`](../../../gcp/schema.sql#L783) |
-| `earnings_upcoming_with_history` | table | [`gcp/schema.sql:5169`](../../../gcp/schema.sql#L5169) |
+| `earnings_upcoming_with_history` | table | [`gcp/schema.sql:5188`](../../../gcp/schema.sql#L5188) |
 | `economic_events` | table | [`gcp/schema.sql:1455`](../../../gcp/schema.sql#L1455) |
 | `etf_options_daily_greeks` | table | [`gcp/schema.sql:382`](../../../gcp/schema.sql#L382) |
 | `etf_options_snapshots` | table | [`gcp/schema.sql:175`](../../../gcp/schema.sql#L175) |
-| `exit_config_overrides` | table | [`gcp/schema.sql:3614`](../../../gcp/schema.sql#L3614) |
-| `historical_signals` | table | [`gcp/schema.sql:2457`](../../../gcp/schema.sql#L2457) |
-| `indicator_correlation` | table | [`gcp/schema.sql:4454`](../../../gcp/schema.sql#L4454) |
+| `exit_config_overrides` | table | [`gcp/schema.sql:3633`](../../../gcp/schema.sql#L3633) |
+| `historical_signals` | table | [`gcp/schema.sql:2476`](../../../gcp/schema.sql#L2476) |
+| `indicator_correlation` | table | [`gcp/schema.sql:4473`](../../../gcp/schema.sql#L4473) |
 | `insider_transactions` | table | [`gcp/schema.sql:992`](../../../gcp/schema.sql#L992) |
 | `insight_reports` | table | [`gcp/schema.sql:1554`](../../../gcp/schema.sql#L1554) |
-| `insight_reports_history` | table | [`gcp/schema.sql:2388`](../../../gcp/schema.sql#L2388) |
+| `insight_reports_history` | table | [`gcp/schema.sql:2407`](../../../gcp/schema.sql#L2407) |
 | `insight_runs` | table | [`gcp/schema.sql:1590`](../../../gcp/schema.sql#L1590) |
-| `intraday_bar_flag_coverage` | table | [`gcp/schema.sql:5668`](../../../gcp/schema.sql#L5668) |
-| `intraday_bar_flags` | table | [`gcp/schema.sql:5645`](../../../gcp/schema.sql#L5645) |
+| `intraday_bar_flag_coverage` | table | [`gcp/schema.sql:5687`](../../../gcp/schema.sql#L5687) |
+| `intraday_bar_flags` | table | [`gcp/schema.sql:5664`](../../../gcp/schema.sql#L5664) |
 | `intraday_flow_15m` | table | [`gcp/schema.sql:422`](../../../gcp/schema.sql#L422) |
 | `intraday_gex_15m` | table | [`gcp/schema.sql:443`](../../../gcp/schema.sql#L443) |
-| `job_runs` | table | [`gcp/schema.sql:5306`](../../../gcp/schema.sql#L5306) |
+| `job_runs` | table | [`gcp/schema.sql:5325`](../../../gcp/schema.sql#L5325) |
 | `journal_entries` | table | [`gcp/schema.sql:1213`](../../../gcp/schema.sql#L1213) |
 | `level_param_policy` | table | [`gcp/schema.sql:2211`](../../../gcp/schema.sql#L2211) |
 | `market_data_daily` | table | [`gcp/schema.sql:37`](../../../gcp/schema.sql#L37) |
@@ -197,37 +197,37 @@ Three lanes: **ingest** (Scheduler → jobs → Cloud SQL/GCS), **serve** (the t
 | `options_daily_features` | table | [`gcp/schema.sql:285`](../../../gcp/schema.sql#L285) |
 | `plan_excursions` | table | [`gcp/schema.sql:2340`](../../../gcp/schema.sql#L2340) |
 | `playbook_cards` | table | [`gcp/schema.sql:1381`](../../../gcp/schema.sql#L1381) |
-| `playbook_cards_staging` | table | [`gcp/schema.sql:5280`](../../../gcp/schema.sql#L5280) |
+| `playbook_cards_staging` | table | [`gcp/schema.sql:5299`](../../../gcp/schema.sql#L5299) |
 | `premarket_analysis` | table | [`gcp/schema.sql:1327`](../../../gcp/schema.sql#L1327) |
 | `premarket_analysis_history` | table | [`gcp/schema.sql:2053`](../../../gcp/schema.sql#L2053) |
 | `ranker_runs` | table | [`gcp/schema.sql:1067`](../../../gcp/schema.sql#L1067) |
 | `realtime_gex_15m` | table | [`gcp/schema.sql:462`](../../../gcp/schema.sql#L462) |
-| `regime_combo_results` | table | [`gcp/schema.sql:4531`](../../../gcp/schema.sql#L4531) |
-| `schema_apply_history` | table | [`gcp/schema.sql:5471`](../../../gcp/schema.sql#L5471) |
+| `regime_combo_results` | table | [`gcp/schema.sql:4550`](../../../gcp/schema.sql#L4550) |
+| `schema_apply_history` | table | [`gcp/schema.sql:5490`](../../../gcp/schema.sql#L5490) |
 | `sec_filings` | table | [`gcp/schema.sql:959`](../../../gcp/schema.sql#L959) |
 | `signal_alerts` | table | [`gcp/schema.sql:1085`](../../../gcp/schema.sql#L1085) |
-| `signal_metrics` | table | [`gcp/schema.sql:3844`](../../../gcp/schema.sql#L3844) |
-| `strat_combo_results` | table | [`gcp/schema.sql:4563`](../../../gcp/schema.sql#L4563) |
+| `signal_metrics` | table | [`gcp/schema.sql:3863`](../../../gcp/schema.sql#L3863) |
+| `strat_combo_results` | table | [`gcp/schema.sql:4582`](../../../gcp/schema.sql#L4582) |
 | `strat_levels` | table | [`gcp/schema.sql:1672`](../../../gcp/schema.sql#L1672) |
-| `ticker_calibration` | table | [`gcp/schema.sql:3527`](../../../gcp/schema.sql#L3527) |
-| `ticker_info` | table | [`gcp/schema.sql:2522`](../../../gcp/schema.sql#L2522) |
+| `ticker_calibration` | table | [`gcp/schema.sql:3546`](../../../gcp/schema.sql#L3546) |
+| `ticker_info` | table | [`gcp/schema.sql:2541`](../../../gcp/schema.sql#L2541) |
 | `ticker_level_params` | table | [`gcp/schema.sql:2224`](../../../gcp/schema.sql#L2224) |
 | `top_movers_daily` | table | [`gcp/schema.sql:1018`](../../../gcp/schema.sql#L1018) |
 | `top_movers_intraday` | table | [`gcp/schema.sql:1042`](../../../gcp/schema.sql#L1042) |
 | `trades` | table | [`gcp/schema.sql:1170`](../../../gcp/schema.sql#L1170) |
-| `user_preferences` | table | [`gcp/schema.sql:5394`](../../../gcp/schema.sql#L5394) |
-| `user_profile` | table | [`gcp/schema.sql:5425`](../../../gcp/schema.sql#L5425) |
-| `user_roles` | table | [`gcp/schema.sql:5343`](../../../gcp/schema.sql#L5343) |
-| `user_style_results` | table | [`gcp/schema.sql:5262`](../../../gcp/schema.sql#L5262) |
-| `user_watchlists` | table | [`gcp/schema.sql:2694`](../../../gcp/schema.sql#L2694) |
-| `waitlist_signups` | table | [`gcp/schema.sql:5249`](../../../gcp/schema.sql#L5249) |
-| `walk_forward_results` | table | [`gcp/schema.sql:4338`](../../../gcp/schema.sql#L4338) |
-| `watched_tickers` | table | [`gcp/schema.sql:2685`](../../../gcp/schema.sql#L2685) |
-| `watchlist_history` | table | [`gcp/schema.sql:2814`](../../../gcp/schema.sql#L2814) |
-| `watchlist_history_origin` | table | [`gcp/schema.sql:3420`](../../../gcp/schema.sql#L3420) |
-| `watchlists` | table | [`gcp/schema.sql:2578`](../../../gcp/schema.sql#L2578) |
-| `earnings_event_outcomes` | materialized view | [`gcp/schema.sql:4779`](../../../gcp/schema.sql#L4779) |
-| `earnings_ticker_lean` | materialized view | [`gcp/schema.sql:4974`](../../../gcp/schema.sql#L4974) |
+| `user_preferences` | table | [`gcp/schema.sql:5413`](../../../gcp/schema.sql#L5413) |
+| `user_profile` | table | [`gcp/schema.sql:5444`](../../../gcp/schema.sql#L5444) |
+| `user_roles` | table | [`gcp/schema.sql:5362`](../../../gcp/schema.sql#L5362) |
+| `user_style_results` | table | [`gcp/schema.sql:5281`](../../../gcp/schema.sql#L5281) |
+| `user_watchlists` | table | [`gcp/schema.sql:2713`](../../../gcp/schema.sql#L2713) |
+| `waitlist_signups` | table | [`gcp/schema.sql:5268`](../../../gcp/schema.sql#L5268) |
+| `walk_forward_results` | table | [`gcp/schema.sql:4357`](../../../gcp/schema.sql#L4357) |
+| `watched_tickers` | table | [`gcp/schema.sql:2704`](../../../gcp/schema.sql#L2704) |
+| `watchlist_history` | table | [`gcp/schema.sql:2833`](../../../gcp/schema.sql#L2833) |
+| `watchlist_history_origin` | table | [`gcp/schema.sql:3439`](../../../gcp/schema.sql#L3439) |
+| `watchlists` | table | [`gcp/schema.sql:2597`](../../../gcp/schema.sql#L2597) |
+| `earnings_event_outcomes` | materialized view | [`gcp/schema.sql:4798`](../../../gcp/schema.sql#L4798) |
+| `earnings_ticker_lean` | materialized view | [`gcp/schema.sql:4993`](../../../gcp/schema.sql#L4993) |
 | `v_etf_options_node` | view | [`gcp/schema.sql:319`](../../../gcp/schema.sql#L319) |
 <!-- inventory:tables:end -->
 
@@ -1087,6 +1087,7 @@ Every production module under `gcp/`, `lib/` and `platform/api/` — walked recu
 | [`lib/options_exec_backtest/runner.py`](../../../lib/options_exec_backtest/runner.py) | Walk-forward orchestrator for the options exec backtest. | — |
 | [`lib/options_greeks.py`](../../../lib/options_greeks.py) | Black-Scholes-Merton implied volatility solve and Greeks computation for | — |
 | [`lib/options_intraday.py`](../../../lib/options_intraday.py) | Intraday option repricing from EOD snapshots + 1-min underlying bars. | — |
+| [`lib/playbook_rules.py`](../../../lib/playbook_rules.py) | The level study's entry, filter, stop and exit rules as versioned variants | — |
 | [`lib/signals.py`](../../../lib/signals.py) | Signal generation — 3-of-5 condition scoring for CALL and PUT entries, | — |
 | [`lib/single_flight.py`](../../../lib/single_flight.py) | Coalesce concurrent work on the same key without parking worker threads. | — |
 | [`lib/strat.py`](../../../lib/strat.py) | The Strat candle classification system. | — |

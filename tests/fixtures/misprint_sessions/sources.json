@@ -1,0 +1,50 @@
+{
+  "exported": "2026-11-30",
+  "origin": "the level study record (docs/research/2026-11-29-intraday-brief-level-study/) pinned monthly parquet copies of market_data_intraday (ticker, interval 1min), read-only; each file holds one Eastern session's regular-session bars (09:30 <= ts ET < 16:00), ts as UTC, no bar changed",
+  "columns": [
+    "ts",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume"
+  ],
+  "files": {
+    "SPY_2026-11-04.csv": {
+      "source_parquet": "SPY-2026-11.parquet",
+      "session": "2026-11-04",
+      "rows": 390,
+      "data_source": [
+        "alphavantage"
+      ],
+      "sha256": "5d9e30c2a0b282d5709bdfcfb2bb1525e4d18a4a514bd885d657f7ef85e35784"
+    },
+    "SPY_2026-10-16.csv": {
+      "source_parquet": "SPY-2026-10.parquet",
+      "session": "2026-10-16",
+      "rows": 390,
+      "data_source": [
+        "alphavantage"
+      ],
+      "sha256": "36b5321038bfc2ad1a264c587f712032904dfb95b514e5e1c486348154d441d2"
+    },
+    "SPY_2026-11-05.csv": {
+      "source_parquet": "SPY-2026-11.parquet",
+      "session": "2026-11-05",
+      "rows": 390,
+      "data_source": [
+        "alphavantage"
+      ],
+      "sha256": "c5e737b65b1f9862ded5807939eb7031834dc76a4d85b68211d4332b27d4f79e"
+    },
+    "IWM_2026-10-16.csv": {
+      "source_parquet": "IWM-2026-10.parquet",
+      "session": "2026-10-16",
+      "rows": 390,
+      "data_source": [
+        "alphavantage"
+      ],
+      "sha256": "2753b591859cf92b4c83102d924e4f21173fb523ef6a10cae4b383fffc78c0b8"
+    }
+  }
+}

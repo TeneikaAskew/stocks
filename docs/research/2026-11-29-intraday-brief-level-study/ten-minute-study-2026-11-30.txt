@@ -1,0 +1,33 @@
+trades 4128 resolved by 10 min: 329 (T1 241, stop 88)
+open at 10 min 3799 hit rate 0.329
+
+CORRELATION WITH EVENTUAL T1 HIT (same open trades, at entry vs 10 min later)
+                    IS entry   IS +10  OOS entry  OOS +10
+dist_left              -0.35    -0.40      -0.32    -0.40
+move_since_entry        +nan    +0.21       +nan    +0.25
+last5                  +0.07    +0.16      +0.10    +0.17
+ema9_20                +0.09    +0.22      +0.05    +0.26
+rsi14                  +0.09    +0.23      +0.06    +0.26
+relvol5                +0.05    +0.09      +0.03    +0.06
+vwap_dist              +0.05    +0.19      +0.03    +0.19
+
+WALK-FORWARD AUC, train 2017-22, test 2023-26, trades still open at 10 min
+at entry: geometry                                   n_test 1551 AUC 0.708 Brier 0.195
+at entry: geometry + indicators                      n_test 1551 AUC 0.709 Brier 0.196
+at 10 min: updated geometry (dist left, move, last 5) n_test 1551 AUC 0.780 Brier 0.173
+at 10 min: updated geometry + indicators             n_test 1551 AUC 0.782 Brier 0.173
+at 10 min: indicators only                           n_test 1551 AUC 0.669 Brier 0.205
+AUC gain from indicators at 10 min: +0.002, 95% bootstrap [-0.004, +0.007]
+
+WARNING EXIT RULE (exit at the +10 open when EMA9-EMA20 and RSI both oppose), against hold to T1/stop/close (exit_L1)
+2017-21      n 1781 warned  288 (16%)  hold -0.001  with warning exit -0.000  diff +0.001 (se 0.007)  | warned trades: hold -0.429 exit -0.424, T1 reach 20% vs unwarned 36%
+2022-25      n 1656 warned  187 (11%)  hold +0.066  with warning exit +0.067  diff +0.001 (se 0.006)  | warned trades: hold -0.490 exit -0.484, T1 reach 13% vs unwarned 34%
+2026         n  362 warned   36 (10%)  hold +0.034  with warning exit +0.053  diff +0.019 (se 0.011)  | warned trades: hold -0.662 exit -0.470, T1 reach 11% vs unwarned 38%
+IS 2017-22   n 2248 warned  342 (15%)  hold +0.009  with warning exit +0.011  diff +0.001 (se 0.006)  | warned trades: hold -0.446 exit -0.439, T1 reach 20% vs unwarned 35%
+OOS 2023-26  n 1551 warned  169 (11%)  hold +0.064  with warning exit +0.068  diff +0.005 (se 0.006)  | warned trades: hold -0.511 exit -0.469, T1 reach 12% vs unwarned 35%
+all          n 3799 warned  511 (13%)  hold +0.032  with warning exit +0.034  diff +0.003 (se 0.005)  | warned trades: hold -0.468 exit -0.449, T1 reach 17% vs unwarned 35%
+
+by ticker, all years: diff with warning exit
+  IWM n 1313 warned 194 hold -0.004 warn +0.008 diff +0.013
+  QQQ n 1349 warned 172 hold +0.040 warn +0.041 diff +0.001
+  SPY n 1137 warned 145 hold +0.063 warn +0.056 diff -0.007
