@@ -1,5 +1,5 @@
 {
- "source": "gcp/schema.sql, the level_param_policy seed INSERT (every row effective 2015-01-02), copied 2026-11-30",
+ "source": "gcp/schema.sql, the level_param_policy seed INSERT (every row effective 2015-01-02), copied 2026-11-30; the target_reach_rate row added 2026-12-05 with the target hit rates r2 build (#2062)",
  "rows": [
   {
    "param_key": "atr_basis",
@@ -405,6 +405,18 @@
      "gap_high",
      "gap_low"
     ]
+   },
+   "effective_from": "2015-01-02"
+  },
+  {
+   "param_key": "target_reach_rate",
+   "method_id": "plan_excursion_share",
+   "statistic_q": null,
+   "lookback_sessions": null,
+   "min_sample": 30,
+   "extra": {
+    "since": "2022-01-03",
+    "measure": "touch_atr"
    },
    "effective_from": "2015-01-02"
   }

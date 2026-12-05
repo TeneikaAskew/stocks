@@ -237,7 +237,7 @@ EW brief retirement Draft [#1837](https://github.com/TeneikaAskew/stocks/pull/18
 | Field | Value |
 |---|---|
 | Owner | TBD |
-| Status | Production but needs remediation; the level study's 09:25 premarket map is rebuilt for any session from the production level code by `python -m scripts.analysis.level_study.maps`, reconciled with the record's census ([#2179](https://github.com/TeneikaAskew/stocks/pull/2179), spec [#2174](https://github.com/TeneikaAskew/stocks/pull/2174)) |
+| Status | Production but needs remediation; the level study's 09:25 premarket map is rebuilt for any session from the production level code by `python -m scripts.analysis.level_study.maps`, reconciled with the record's census ([#2179](https://github.com/TeneikaAskew/stocks/pull/2179), spec [#2174](https://github.com/TeneikaAskew/stocks/pull/2174)); reach history for the target lines (`plan_excursions`, written by the resolver and a one-off history job, read by `lib/target_reach.py`) under review in [#2062](https://github.com/TeneikaAskew/stocks/pull/2062), not deployed |
 | Priority | P0 |
 | Target phase | Phase 1 — see [13](13-ROADMAP.md) |
 | Target release | TBD |

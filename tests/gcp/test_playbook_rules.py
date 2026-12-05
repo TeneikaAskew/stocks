@@ -1235,6 +1235,10 @@ def test_touch_source(tmp_path):
 
 # ─── 6. Import-only ───────────────────────────────────────────────────────
 
+# The squash commit of #2180 (the level study rules) on main.
+RULES_PR_COMMIT = "92aebe352cdc3ad613154bc5a1f8d2b9dc80cc87"
+
+
 def test_rules_module_is_import_only():
     """No production module reads the rules; the resolver's tests are main's."""
     production = sorted((REPO / "gcp").glob("*.py")) + [
@@ -1244,11 +1248,15 @@ def test_rules_module_is_import_only():
     assert "gcp" not in (REPO / "lib" / "playbook_rules.py").read_text().split("import")[0]
     for name in ("premarket_playbook_resolver", "signal_monitor", "signal_monitor_eod_resolver"):
         assert "playbook_rules" not in (REPO / "gcp" / f"{name}.py").read_text()
+    # The PR's own diff (spec done_when items 6 and 10): the commit #2180 landed
+    # as on main, so a later change to these files under its own spec is not
+    # read as this PR's.
     diff = subprocess.run(
-        ["git", "diff", "--quiet", "origin/main", "--", "tests/gcp/test_premarket_playbook_resolver.py",
+        ["git", "diff", "--quiet", f"{RULES_PR_COMMIT}^", RULES_PR_COMMIT, "--",
+         "tests/gcp/test_premarket_playbook_resolver.py",
          "gcp/premarket_playbook_resolver.py", "gcp/signal_monitor.py", "gcp/signal_monitor_eod_resolver.py",
          "scripts/replay_signal_monitor.py", "lib/strat_levels.py"],
         cwd=REPO, capture_output=True, text=True)
     if diff.returncode not in (0, 1):
-        pytest.skip(f"origin/main is not readable in this clone: {diff.stderr.strip()}")
+        pytest.skip(f"the rules PR's commit is not readable in this clone: {diff.stderr.strip()}")
     assert diff.returncode == 0, "a file the spec keeps unchanged is in the diff"

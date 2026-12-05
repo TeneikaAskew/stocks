@@ -107,7 +107,7 @@ Three lanes: **ingest** (Scheduler → jobs → Cloud SQL/GCS), **serve** (the t
 
 | Service | Role | Live 2026-09-07 |
 |---|---|---|
-| Cloud SQL (PostgreSQL 15) | single source of truth for all structured data | 95 relations live, of which **26 runtime relations** are created by research and analytics jobs and are not declared in `gcp/schema.sql`; that file declares 79 (76 tables, 2 materialized views, 1 view), a set that overlaps the live one without equalling it (§5) |
+| Cloud SQL (PostgreSQL 15) | single source of truth for all structured data | 95 relations live, of which **26 runtime relations** are created by research and analytics jobs and are not declared in `gcp/schema.sql`; that file declares 80 (77 tables, 2 materialized views, 1 view), a set that overlaps the live one without equalling it (§5) |
 | Cloud Run Jobs | every fetcher, analyzer, backfill, audit and research run | 66 jobs; 68 declared in [`gcp/deploy.sh`](../../../gcp/deploy.sh) |
 | Cloud Run Services | 3 long-lived HTTP services | `solyra-api-staging`, `discord-interactions` (min-instances 1 only inside the weekday warm window, 0 otherwise — §7.4), `failure-notifier` |
 | Cloud Scheduler | cron triggers, all `America/New_York` | 67 entries, none paused (read live 2026-11-23; `evaluate-ew-strikes-daily` deleted 2026-11-12, `signal-quality-report-hourly` 2026-09-07) |
@@ -139,7 +139,7 @@ Three lanes: **ingest** (Scheduler → jobs → Cloud SQL/GCS), **serve** (the t
 
 ## 5. Schema catalog
 
-`gcp/schema.sql` declares **79 relations** (76 tables, 2 materialized views, 1 view); the live database holds **95**, of which **26 runtime relations** are live but **not declared in this file** (the `strat_features_*` family, `magnitude_*`, `gamma_levels_eod`, `daily_vex`, `gamma_events`, the `*_30m_predictions` tables, `market_data_indicators*`, `market_data_cross_asset`). That is a statement about `gcp/schema.sql`, not about where they come from: none is applied by `apply-schema-migrations`, and they are created three different ways.
+`gcp/schema.sql` declares **80 relations** (77 tables, 2 materialized views, 1 view); the live database holds **95**, of which **26 runtime relations** are live but **not declared in this file** (the `strat_features_*` family, `magnitude_*`, `gamma_levels_eod`, `daily_vex`, `gamma_events`, the `*_30m_predictions` tables, `market_data_indicators*`, `market_data_cross_asset`). That is a statement about `gcp/schema.sql`, not about where they come from: none is applied by `apply-schema-migrations`, and they are created three different ways.
 
 1. **DDL embedded in the job that owns the table**, applied just-in-time on each run — `gamma_levels_eod` ([`gcp/research/p2_build_gamma_levels.py:81`](../../../gcp/research/p2_build_gamma_levels.py#L81)), `gamma_events` ([`gcp/research/p2_outcomes_grid.py:72`](../../../gcp/research/p2_outcomes_grid.py#L72)), `magnitude_walk_forward_results` and `magnitude_per_bar_predictions` ([`gcp/research/magnitude_engine/mag_walk_forward.py:88`](../../../gcp/research/magnitude_engine/mag_walk_forward.py#L88)), and `strat_features_4h` ([`gcp/research/strat_engine/strat_data_builder.py:96`](../../../gcp/research/strat_engine/strat_data_builder.py#L96), executed at [`:906`](../../../gcp/research/strat_engine/strat_data_builder.py#L906), whose comment notes the other timeframes are not its to apply), and all six `strat_features_levels_*` tables, whose DDL is **generated at runtime** from the enrichment columns discovered for that timeframe ([`gcp/research/strat_engine/strat_enrich_levels.py:130`](../../../gcp/research/strat_engine/strat_enrich_levels.py#L130)) and executed as it is built ([`:138`](../../../gcp/research/strat_engine/strat_enrich_levels.py#L138)) — so their column list exists in no file at all.
 2. **A dedicated DDL file under `gcp/queries/`, applied by hand** — [`gcp/queries/p7_schema.sql:7`](../../../gcp/queries/p7_schema.sql#L7) for the five `strat_features_{1m,5m,15m,30m,60m}` tables, and only those, [`gcp/queries/magnitude_engine_schema.sql:3`](../../../gcp/queries/magnitude_engine_schema.sql#L3) for `market_data_indicators*` and `market_data_cross_asset`, [`gcp/queries/p7_vex_cache.sql:9`](../../../gcp/queries/p7_vex_cache.sql#L9) for `daily_vex`. No job runs these. The first two still instruct an operator to dispatch `db-query.yml`, a workflow deleted on 2026-05-30 and replaced by `./scripts/db_query_cr.sh`, so those instructions are stale.
@@ -149,40 +149,40 @@ Three lanes: **ingest** (Scheduler → jobs → Cloud SQL/GCS), **serve** (the t
 <!-- inventory:tables:start -->
 | Relation | Kind | Defined |
 |---|---|---|
-| `admin_refresh_leases` | table | [`gcp/schema.sql:5437`](../../../gcp/schema.sql#L5437) |
+| `admin_refresh_leases` | table | [`gcp/schema.sql:5476`](../../../gcp/schema.sql#L5476) |
 | `archive_yahoo_earnings_options_snapshots` | table | [`gcp/schema.sql:566`](../../../gcp/schema.sql#L566) |
 | `archive_yahoo_etf_options_snapshots` | table | [`gcp/schema.sql:563`](../../../gcp/schema.sql#L563) |
 | `archive_yahoo_market_data_daily` | table | [`gcp/schema.sql:557`](../../../gcp/schema.sql#L557) |
 | `archive_yahoo_market_data_intraday` | table | [`gcp/schema.sql:560`](../../../gcp/schema.sql#L560) |
-| `backtest_reports` | table | [`gcp/schema.sql:4246`](../../../gcp/schema.sql#L4246) |
-| `backtest_sweeps` | table | [`gcp/schema.sql:4217`](../../../gcp/schema.sql#L4217) |
-| `backtest_trades` | table | [`gcp/schema.sql:4175`](../../../gcp/schema.sql#L4175) |
-| `backtest_walk_forward_folds` | table | [`gcp/schema.sql:4272`](../../../gcp/schema.sql#L4272) |
-| `bar_recompute_ledger` | table | [`gcp/schema.sql:5595`](../../../gcp/schema.sql#L5595) |
+| `backtest_reports` | table | [`gcp/schema.sql:4285`](../../../gcp/schema.sql#L4285) |
+| `backtest_sweeps` | table | [`gcp/schema.sql:4256`](../../../gcp/schema.sql#L4256) |
+| `backtest_trades` | table | [`gcp/schema.sql:4214`](../../../gcp/schema.sql#L4214) |
+| `backtest_walk_forward_folds` | table | [`gcp/schema.sql:4311`](../../../gcp/schema.sql#L4311) |
+| `bar_recompute_ledger` | table | [`gcp/schema.sql:5634`](../../../gcp/schema.sql#L5634) |
 | `daily_rates` | table | [`gcp/schema.sql:536`](../../../gcp/schema.sql#L536) |
 | `earnings_calendar` | table | [`gcp/schema.sql:576`](../../../gcp/schema.sql#L576) |
-| `earnings_calibration` | table | [`gcp/schema.sql:4365`](../../../gcp/schema.sql#L4365) |
+| `earnings_calibration` | table | [`gcp/schema.sql:4404`](../../../gcp/schema.sql#L4404) |
 | `earnings_history` | table | [`gcp/schema.sql:737`](../../../gcp/schema.sql#L737) |
 | `earnings_options_snapshots` | table | [`gcp/schema.sql:475`](../../../gcp/schema.sql#L475) |
-| `earnings_options_strategy_insights` | table | [`gcp/schema.sql:4593`](../../../gcp/schema.sql#L4593) |
-| `earnings_options_strategy_winners` | table | [`gcp/schema.sql:4621`](../../../gcp/schema.sql#L4621) |
+| `earnings_options_strategy_insights` | table | [`gcp/schema.sql:4632`](../../../gcp/schema.sql#L4632) |
+| `earnings_options_strategy_winners` | table | [`gcp/schema.sql:4660`](../../../gcp/schema.sql#L4660) |
 | `earnings_reactions` | table | [`gcp/schema.sql:783`](../../../gcp/schema.sql#L783) |
-| `earnings_upcoming_with_history` | table | [`gcp/schema.sql:5149`](../../../gcp/schema.sql#L5149) |
+| `earnings_upcoming_with_history` | table | [`gcp/schema.sql:5188`](../../../gcp/schema.sql#L5188) |
 | `economic_events` | table | [`gcp/schema.sql:1455`](../../../gcp/schema.sql#L1455) |
 | `etf_options_daily_greeks` | table | [`gcp/schema.sql:382`](../../../gcp/schema.sql#L382) |
 | `etf_options_snapshots` | table | [`gcp/schema.sql:175`](../../../gcp/schema.sql#L175) |
-| `exit_config_overrides` | table | [`gcp/schema.sql:3594`](../../../gcp/schema.sql#L3594) |
-| `historical_signals` | table | [`gcp/schema.sql:2437`](../../../gcp/schema.sql#L2437) |
-| `indicator_correlation` | table | [`gcp/schema.sql:4434`](../../../gcp/schema.sql#L4434) |
+| `exit_config_overrides` | table | [`gcp/schema.sql:3633`](../../../gcp/schema.sql#L3633) |
+| `historical_signals` | table | [`gcp/schema.sql:2476`](../../../gcp/schema.sql#L2476) |
+| `indicator_correlation` | table | [`gcp/schema.sql:4473`](../../../gcp/schema.sql#L4473) |
 | `insider_transactions` | table | [`gcp/schema.sql:992`](../../../gcp/schema.sql#L992) |
 | `insight_reports` | table | [`gcp/schema.sql:1554`](../../../gcp/schema.sql#L1554) |
-| `insight_reports_history` | table | [`gcp/schema.sql:2368`](../../../gcp/schema.sql#L2368) |
+| `insight_reports_history` | table | [`gcp/schema.sql:2407`](../../../gcp/schema.sql#L2407) |
 | `insight_runs` | table | [`gcp/schema.sql:1590`](../../../gcp/schema.sql#L1590) |
-| `intraday_bar_flag_coverage` | table | [`gcp/schema.sql:5648`](../../../gcp/schema.sql#L5648) |
-| `intraday_bar_flags` | table | [`gcp/schema.sql:5625`](../../../gcp/schema.sql#L5625) |
+| `intraday_bar_flag_coverage` | table | [`gcp/schema.sql:5687`](../../../gcp/schema.sql#L5687) |
+| `intraday_bar_flags` | table | [`gcp/schema.sql:5664`](../../../gcp/schema.sql#L5664) |
 | `intraday_flow_15m` | table | [`gcp/schema.sql:422`](../../../gcp/schema.sql#L422) |
 | `intraday_gex_15m` | table | [`gcp/schema.sql:443`](../../../gcp/schema.sql#L443) |
-| `job_runs` | table | [`gcp/schema.sql:5286`](../../../gcp/schema.sql#L5286) |
+| `job_runs` | table | [`gcp/schema.sql:5325`](../../../gcp/schema.sql#L5325) |
 | `journal_entries` | table | [`gcp/schema.sql:1213`](../../../gcp/schema.sql#L1213) |
 | `level_param_policy` | table | [`gcp/schema.sql:2211`](../../../gcp/schema.sql#L2211) |
 | `market_data_daily` | table | [`gcp/schema.sql:37`](../../../gcp/schema.sql#L37) |
@@ -195,38 +195,39 @@ Three lanes: **ingest** (Scheduler → jobs → Cloud SQL/GCS), **serve** (the t
 | `model_routing` | table | [`gcp/schema.sql:1522`](../../../gcp/schema.sql#L1522) |
 | `news_sentiment` | table | [`gcp/schema.sql:1632`](../../../gcp/schema.sql#L1632) |
 | `options_daily_features` | table | [`gcp/schema.sql:285`](../../../gcp/schema.sql#L285) |
+| `plan_excursions` | table | [`gcp/schema.sql:2340`](../../../gcp/schema.sql#L2340) |
 | `playbook_cards` | table | [`gcp/schema.sql:1381`](../../../gcp/schema.sql#L1381) |
-| `playbook_cards_staging` | table | [`gcp/schema.sql:5260`](../../../gcp/schema.sql#L5260) |
+| `playbook_cards_staging` | table | [`gcp/schema.sql:5299`](../../../gcp/schema.sql#L5299) |
 | `premarket_analysis` | table | [`gcp/schema.sql:1327`](../../../gcp/schema.sql#L1327) |
 | `premarket_analysis_history` | table | [`gcp/schema.sql:2053`](../../../gcp/schema.sql#L2053) |
 | `ranker_runs` | table | [`gcp/schema.sql:1067`](../../../gcp/schema.sql#L1067) |
 | `realtime_gex_15m` | table | [`gcp/schema.sql:462`](../../../gcp/schema.sql#L462) |
-| `regime_combo_results` | table | [`gcp/schema.sql:4511`](../../../gcp/schema.sql#L4511) |
-| `schema_apply_history` | table | [`gcp/schema.sql:5451`](../../../gcp/schema.sql#L5451) |
+| `regime_combo_results` | table | [`gcp/schema.sql:4550`](../../../gcp/schema.sql#L4550) |
+| `schema_apply_history` | table | [`gcp/schema.sql:5490`](../../../gcp/schema.sql#L5490) |
 | `sec_filings` | table | [`gcp/schema.sql:959`](../../../gcp/schema.sql#L959) |
 | `signal_alerts` | table | [`gcp/schema.sql:1085`](../../../gcp/schema.sql#L1085) |
-| `signal_metrics` | table | [`gcp/schema.sql:3824`](../../../gcp/schema.sql#L3824) |
-| `strat_combo_results` | table | [`gcp/schema.sql:4543`](../../../gcp/schema.sql#L4543) |
+| `signal_metrics` | table | [`gcp/schema.sql:3863`](../../../gcp/schema.sql#L3863) |
+| `strat_combo_results` | table | [`gcp/schema.sql:4582`](../../../gcp/schema.sql#L4582) |
 | `strat_levels` | table | [`gcp/schema.sql:1672`](../../../gcp/schema.sql#L1672) |
-| `ticker_calibration` | table | [`gcp/schema.sql:3507`](../../../gcp/schema.sql#L3507) |
-| `ticker_info` | table | [`gcp/schema.sql:2502`](../../../gcp/schema.sql#L2502) |
+| `ticker_calibration` | table | [`gcp/schema.sql:3546`](../../../gcp/schema.sql#L3546) |
+| `ticker_info` | table | [`gcp/schema.sql:2541`](../../../gcp/schema.sql#L2541) |
 | `ticker_level_params` | table | [`gcp/schema.sql:2224`](../../../gcp/schema.sql#L2224) |
 | `top_movers_daily` | table | [`gcp/schema.sql:1018`](../../../gcp/schema.sql#L1018) |
 | `top_movers_intraday` | table | [`gcp/schema.sql:1042`](../../../gcp/schema.sql#L1042) |
 | `trades` | table | [`gcp/schema.sql:1170`](../../../gcp/schema.sql#L1170) |
-| `user_preferences` | table | [`gcp/schema.sql:5374`](../../../gcp/schema.sql#L5374) |
-| `user_profile` | table | [`gcp/schema.sql:5405`](../../../gcp/schema.sql#L5405) |
-| `user_roles` | table | [`gcp/schema.sql:5323`](../../../gcp/schema.sql#L5323) |
-| `user_style_results` | table | [`gcp/schema.sql:5242`](../../../gcp/schema.sql#L5242) |
-| `user_watchlists` | table | [`gcp/schema.sql:2674`](../../../gcp/schema.sql#L2674) |
-| `waitlist_signups` | table | [`gcp/schema.sql:5229`](../../../gcp/schema.sql#L5229) |
-| `walk_forward_results` | table | [`gcp/schema.sql:4318`](../../../gcp/schema.sql#L4318) |
-| `watched_tickers` | table | [`gcp/schema.sql:2665`](../../../gcp/schema.sql#L2665) |
-| `watchlist_history` | table | [`gcp/schema.sql:2794`](../../../gcp/schema.sql#L2794) |
-| `watchlist_history_origin` | table | [`gcp/schema.sql:3400`](../../../gcp/schema.sql#L3400) |
-| `watchlists` | table | [`gcp/schema.sql:2558`](../../../gcp/schema.sql#L2558) |
-| `earnings_event_outcomes` | materialized view | [`gcp/schema.sql:4759`](../../../gcp/schema.sql#L4759) |
-| `earnings_ticker_lean` | materialized view | [`gcp/schema.sql:4954`](../../../gcp/schema.sql#L4954) |
+| `user_preferences` | table | [`gcp/schema.sql:5413`](../../../gcp/schema.sql#L5413) |
+| `user_profile` | table | [`gcp/schema.sql:5444`](../../../gcp/schema.sql#L5444) |
+| `user_roles` | table | [`gcp/schema.sql:5362`](../../../gcp/schema.sql#L5362) |
+| `user_style_results` | table | [`gcp/schema.sql:5281`](../../../gcp/schema.sql#L5281) |
+| `user_watchlists` | table | [`gcp/schema.sql:2713`](../../../gcp/schema.sql#L2713) |
+| `waitlist_signups` | table | [`gcp/schema.sql:5268`](../../../gcp/schema.sql#L5268) |
+| `walk_forward_results` | table | [`gcp/schema.sql:4357`](../../../gcp/schema.sql#L4357) |
+| `watched_tickers` | table | [`gcp/schema.sql:2704`](../../../gcp/schema.sql#L2704) |
+| `watchlist_history` | table | [`gcp/schema.sql:2833`](../../../gcp/schema.sql#L2833) |
+| `watchlist_history_origin` | table | [`gcp/schema.sql:3439`](../../../gcp/schema.sql#L3439) |
+| `watchlists` | table | [`gcp/schema.sql:2597`](../../../gcp/schema.sql#L2597) |
+| `earnings_event_outcomes` | materialized view | [`gcp/schema.sql:4798`](../../../gcp/schema.sql#L4798) |
+| `earnings_ticker_lean` | materialized view | [`gcp/schema.sql:4993`](../../../gcp/schema.sql#L4993) |
 | `v_etf_options_node` | view | [`gcp/schema.sql:319`](../../../gcp/schema.sql#L319) |
 <!-- inventory:tables:end -->
 
@@ -346,7 +347,7 @@ There are **no foreign keys between domain tables** other than `insight_runs.rep
 | `walk_forward_results` | 0 | 264 kB | `gcp/schema.sql` |
 | `watchlists` | 0 | 64 kB | `gcp/schema.sql` |
 
-Declared in `gcp/schema.sql` but absent live: `bar_recompute_ledger`, `intraday_bar_flag_coverage`, `intraday_bar_flags`, `level_param_policy`, `schema_apply_history`, `ticker_level_params`, `user_watchlists`, `watched_tickers`, `watchlist_history`, `watchlist_history_origin`
+Declared in `gcp/schema.sql` but absent live: `bar_recompute_ledger`, `intraday_bar_flag_coverage`, `intraday_bar_flags`, `level_param_policy`, `plan_excursions`, `schema_apply_history`, `ticker_level_params`, `user_watchlists`, `watched_tickers`, `watchlist_history`, `watchlist_history_origin`
 <!-- inventory:dbtables:end -->
 
 ## 6. Cloud Run Jobs
@@ -920,6 +921,7 @@ Every production module under `gcp/`, `lib/` and `platform/api/` — walked recu
 | [`gcp/audit_magnitude_drift.py`](../../../gcp/audit_magnitude_drift.py) | Cloud Run Job: magnitude-engine prediction-distribution drift detector. | `audit-magnitude-drift` |
 | [`gcp/auth_email_templates.py`](../../../gcp/auth_email_templates.py) | Branded Identity Platform (Firebase Auth) email templates. | — |
 | [`gcp/auto_refresh_top_n.py`](../../../gcp/auto_refresh_top_n.py) | Cloud Run Job: pre-warm the AI insight cache for the top-N ranker tickers. | `auto-refresh-top-n` |
+| [`gcp/backfill_plan_excursions.py`](../../../gcp/backfill_plan_excursions.py) | The plan excursions history job (FEAT-STRAT-001 target hit rates r2 spec, | — |
 | [`gcp/backfill_ticker.py`](../../../gcp/backfill_ticker.py) | Backfill historical data for a single ticker — Cloud Run Job. | `backfill-ticker` |
 | [`gcp/backtest_job.py`](../../../gcp/backtest_job.py) | Strategy backtest — Cloud Run Job wrapper. | `backtest` |
 | [`gcp/bar_recompute.py`](../../../gcp/bar_recompute.py) | What the two bar recompute tools share (FEAT-DATA-001). | — |
@@ -1103,6 +1105,7 @@ Every production module under `gcp/`, `lib/` and `platform/api/` — walked recu
 | [`lib/strategies/momentum.py`](../../../lib/strategies/momentum.py) | Phase 0.8 — Momentum strategy (CALL = buy strength). | — |
 | [`lib/strategies/timeframe.py`](../../../lib/strategies/timeframe.py) | Phase 1 — assign a timeframe tag to every signal at fire time. | — |
 | [`lib/style_miner.py`](../../../lib/style_miner.py) | Style miner — derives a user's trading-style condition profile from their | — |
+| [`lib/target_reach.py`](../../../lib/target_reach.py) | FEAT-STRAT-001 target hit rates: how often a ticker's past trades reached | — |
 | [`lib/ticker_info.py`](../../../lib/ticker_info.py) | Ticker metadata, peers, and news from Alpha Vantage + FinViz. | — |
 | [`lib/trading_analysis.py`](../../../lib/trading_analysis.py) | Historical Stock Price Analysis with Technical Indicators and Trading Signals. | — |
 | [`lib/walk_forward.py`](../../../lib/walk_forward.py) | Walk-forward validation and parameter sensitivity analysis. | — |
