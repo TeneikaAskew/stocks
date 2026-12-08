@@ -10,8 +10,10 @@ tests/fixtures/level_study/trades-2017-2026.csv for those keys).
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import math
+import os
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -147,6 +149,183 @@ class TestEntryConfirmedClose:
         first = rules.first_touch_bar(_side(bars), "CALL", call["trigger"])
         assert first == 16  # 09:46 ET
         assert pd.Timestamp(bars["ts"].iloc[first]).tz_convert("America/New_York").strftime("%H:%M") == "09:46"
+
+
+# ─── 1b. Entry: confirmed-close-any-open-v1 ────────────────────────────────
+
+def _entry_fields(e: rules.Entry) -> dict:
+    """An entry's fields without the rule's own name, which each rule records as its version."""
+    fields = dataclasses.asdict(e)
+    fields.pop("rule")
+    return {k: (None if isinstance(v, float) and math.isnan(v) else v) for k, v in fields.items()}
+
+
+class TestEntryConfirmedCloseAnyOpen:
+    """Spec: the level study variants spec (Design 2): confirmed-close-v1 with the opening-gap
+    check off."""
+
+    def test_rule_version_and_registration(self):
+        assert rules.ENTRY_CONFIRMED_CLOSE_ANY_OPEN == "confirmed-close-any-open-v1"
+        assert rules.ENTRY_RULES["confirmed-close-any-open-v1"] is rules.entry_confirmed_close_any_open
+        assert rules.ENTRY_RULES["confirmed-close-v1"] is rules.entry_confirmed_close
+        assert set(rules.ENTRY_RULES) == {"confirmed-close-v1", "confirmed-close-any-open-v1"}
+
+    def test_equals_v1_field_for_field_when_the_first_bar_opens_inside_the_trigger(self):
+        entered = _flat(5, 100.0) + [(100.0, 100.0, 99.0, 99.4)] * 5 + [(99.3, 99.3, 99.0, 99.1)] * 5
+        late = _flat(125, 100.0) + _flat(10, 101.0)
+        last_group = _flat(5, 100.0) + _flat(5, 101.0)
+        cases = [(entered, "PUT", 99.5, "entered"), (_flat(10, 100.0), "CALL", 100.5, "no_cross"),
+                 (last_group, "CALL", 100.5, "no_cross"), (late, "CALL", 100.5, "late_cross"),
+                 (_flat(5, 100.0) + _flat(6, 101.0), "CALL", 100.5, "entered")]
+        for rows, side, trigger, status in cases:
+            bars = _side(_frame(rows))
+            v1 = rules.entry_confirmed_close(bars, side, trigger=trigger)
+            any_open = rules.entry_confirmed_close_any_open(bars, side, trigger=trigger)
+            assert v1.status == status
+            assert _entry_fields(any_open) == _entry_fields(v1), (side, trigger)
+            assert any_open.rule == "confirmed-close-any-open-v1" and v1.rule == "confirmed-close-v1"
+
+    def test_a_session_that_opens_at_or_beyond_the_trigger_enters_on_the_first_confirming_group(self):
+        # The first bar opens at the trigger (101.0 for a CALL at 101.0): v1 never enters.
+        # Bars 1-5 close at the trigger (not strictly beyond); bars 6-10 close above it.
+        rows = [(101.0, 101.1, 100.9, 101.0)] * 5 + [(101.2, 101.3, 101.1, 101.2)] * 5 + [(101.4, 101.5, 101.3, 101.4)] * 3
+        bars = _side(_frame(rows))
+        assert rules.entry_confirmed_close(bars, "CALL", trigger=101.0).status == "opened_through"
+        e = rules.entry_confirmed_close_any_open(bars, "CALL", trigger=101.0)
+        assert e.status == "entered" and e.confirm_bar == 9 and e.fill_bar == 10 and e.entry_min == 10
+        assert e.fill == pytest.approx(101.4) and e.group_extreme == pytest.approx(101.1)
+        # Beyond the trigger from the open: the first complete group confirms.
+        e = rules.entry_confirmed_close_any_open(bars, "CALL", trigger=100.5)
+        assert e.status == "entered" and e.confirm_bar == 4 and e.fill_bar == 5 and e.fill == pytest.approx(101.2)
+        # A PUT mirrors it.
+        rows = [(99.0, 99.1, 98.9, 99.0)] * 5 + [(98.8, 98.9, 98.7, 98.8)] * 5 + _flat(2, 98.6)
+        e = rules.entry_confirmed_close_any_open(_side(_frame(rows)), "PUT", trigger=99.0)
+        assert e.status == "entered" and e.fill_bar == 10 and e.fill == pytest.approx(98.6)
+        assert e.group_extreme == pytest.approx(98.9)
+
+    def test_no_cross_and_late_cross_as_v1_defines_them(self):
+        # Opens beyond the trigger and comes back inside it for good: no group closes beyond.
+        rows = [(101.0, 101.0, 100.0, 100.2)] + _flat(14, 100.2)
+        assert rules.entry_confirmed_close_any_open(_side(_frame(rows)), "CALL", trigger=100.5).status == "no_cross"
+        # The only confirming group is the session's last complete one: nothing to fill at.
+        rows = [(101.0, 101.0, 100.0, 100.2)] + _flat(4, 100.2) + _flat(5, 101.0)
+        assert rules.entry_confirmed_close_any_open(_side(_frame(rows)), "CALL", trigger=100.5).status == "no_cross"
+        # The first confirming group fills after minute 120: late_cross.
+        rows = [(101.0, 101.0, 100.0, 100.2)] + _flat(124, 100.2) + _flat(10, 101.0)
+        e = rules.entry_confirmed_close_any_open(_side(_frame(rows)), "CALL", trigger=100.5)
+        assert e.status == "late_cross" and e.fill_bar is None and math.isnan(e.fill)
+
+    def test_opens_through_is_the_check_v1_makes(self):
+        bars = _side(_frame(_flat(12, 101.0)))
+        assert rules.opens_through(bars, "CALL", 101.0) is True and rules.opens_through(bars, "PUT", 101.0) is True
+        assert rules.opens_through(bars, "CALL", 101.01) is False and rules.opens_through(bars, "PUT", 100.99) is False
+        with pytest.raises(ValueError):
+            rules.opens_through(bars, "CALL", math.nan)
+
+    def test_equals_the_reconciliation_deviation_on_the_fixture_sessions(self):
+        """On the committed reconcile sessions that open at or beyond a trigger, the rule and the
+        reconciliation test's own deviation (the first bar's open moved inside the trigger, then
+        confirmed-close-v1) give the same entry."""
+        checked = _compare_with_the_deviation(FIXTURES / "reconcile" / "maps", FIXTURES / "reconcile" / "bars",
+                                              record_rows_only=False)
+        assert {("IWM", "2017-06-01", "CALL"), ("SPY", "2020-03-09", "PUT"), ("IWM", "2019-06-04", "CALL")} <= checked
+
+    @pytest.mark.skipif(not (os.environ.get("LEVEL_STUDY_MAPS") and os.environ.get("LEVEL_STUDY_BARS")),
+                        reason="the pinned 2017-2026 maps and bars are not committed: set LEVEL_STUDY_MAPS and "
+                               "LEVEL_STUDY_BARS to compare the rule with the deviation over the record")
+    def test_equals_the_reconciliation_deviation_on_the_records_opened_through_rows(self):
+        """Over the 536 rows of the committed ledger whose session opened at or beyond the trigger
+        (every row whose cause set contains opened_through), the deviation and the rule agree."""
+        checked = _compare_with_the_deviation(Path(os.environ["LEVEL_STUDY_MAPS"]), Path(os.environ["LEVEL_STUDY_BARS"]),
+                                              record_rows_only=True)
+        assert len(checked) == 536
+
+
+def _compare_with_the_deviation(maps_path: Path, bars_dir: Path, record_rows_only: bool) -> set:
+    """Every (symbol, day, side) under *maps_path* whose session's first bar opens at or beyond
+    the side's trigger (with *record_rows_only*, those among the record's rows), each checked:
+    confirmed-close-any-open-v1 equals confirmed-close-v1 over the reconciliation's
+    _without_opening_gap bars, field for field."""
+    from scripts.analysis.level_study import trades
+    from tests.scripts.test_level_study_trades import _without_opening_gap
+
+    record = pd.read_csv(FIXTURES / "trades-2017-2026.csv", comment="#")
+    record_keys = set(zip(record.symbol, record.day, record.side))
+    checked = set()
+    for symbol, days in trades.read_maps(maps_path).items():
+        wanted = sorted(day for day in days if not record_rows_only
+                        or any((symbol, day, side) in record_keys for side in ("CALL", "PUT")))
+        if not wanted:
+            continue
+        months = sorted({day[:7] for day in wanted})
+        sessions = trades.sessions_by_day(trades.read_symbol_bars(bars_dir, symbol, months=months), wanted)
+        for day in wanted:
+            if day not in sessions:
+                continue
+            bars = rules.SideBars.from_frame(trades.touch_columns(sessions[day], "raw")[0])
+            for side in ("CALL", "PUT"):
+                trigger = days[day]["sides"][side]["trigger"]
+                if trigger is None or (record_rows_only and (symbol, day, side) not in record_keys):
+                    continue
+                if not rules.opens_through(bars, side, float(trigger)):
+                    continue
+                deviation = rules.entry_confirmed_close(_without_opening_gap(bars, side, float(trigger)), side,
+                                                        trigger=float(trigger))
+                rule = rules.entry_confirmed_close_any_open(bars, side, trigger=float(trigger))
+                assert _entry_fields(rule) == _entry_fields(deviation), (symbol, day, side)
+                assert rules.entry_confirmed_close(bars, side, trigger=float(trigger)).status == "opened_through"
+                checked.add((symbol, day, side))
+    return checked
+
+
+# ─── 1c. Ladders: brief-v1 and guides-on-blank-v1 ──────────────────────────
+
+class TestLadders:
+    def test_rule_versions_and_registration(self):
+        assert rules.LADDER_BRIEF == "brief-v1" and rules.LADDER_GUIDES_ON_BLANK == "guides-on-blank-v1"
+        assert set(rules.LADDER_RULES) == {"brief-v1", "guides-on-blank-v1"}
+
+    def test_brief_takes_the_maps_targets_and_never_the_guides(self):
+        lad = rules.ladder_brief("CALL", trigger=100.0, targets=[101.0, 102.0], guides=[100.5, 103.0])
+        assert lad.rule == "brief-v1" and lad.status == "ok" and lad.source == "brief"
+        assert lad.targets == (101.0, 102.0)
+        blank = rules.ladder_brief("CALL", trigger=100.0, targets=[], guides=[100.5, 103.0])
+        assert blank.status == "no_targets" and blank.source is None and blank.targets == ()
+        assert rules.ladder_brief("PUT", trigger=100.0, targets=[], guides=None).status == "no_targets"
+
+    def test_guides_on_blank_keeps_a_sides_map_targets(self):
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[101.0, 102.0], guides=[100.5, 103.0])
+        assert lad.rule == "guides-on-blank-v1" and lad.status == "ok" and lad.source == "brief"
+        assert lad.targets == (101.0, 102.0)
+        # A side with map targets does not need the guides: unavailable guides do not skip it.
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[101.0], guides=None)
+        assert lad.status == "ok" and lad.source == "brief" and lad.targets == (101.0,)
+
+    def test_guides_on_blank_takes_the_guides_strictly_beyond_the_trigger_nearest_first_at_most_three(self):
+        guides = [104.0, 99.0, 100.0, 101.5, 103.0, 100.2, 102.0]
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[], guides=guides)
+        assert lad.status == "ok" and lad.source == "guides"
+        assert lad.targets == (100.2, 101.5, 102.0)   # 100.0 is at the trigger: not beyond it
+        lad = rules.ladder_guides_on_blank("PUT", trigger=100.0, targets=[], guides=[97.0, 100.0, 99.5, 101.0, 98.0, 96.0])
+        assert lad.source == "guides" and lad.targets == (99.5, 98.0, 97.0)
+        assert rules.PARAMS["ladder_max_rungs"] == 3
+        lad = rules.ladder_guides_on_blank("PUT", trigger=100.0, targets=[], guides=[99.0])
+        assert lad.targets == (99.0,)
+
+    def test_guides_on_blank_skips_only_when_no_guide_lies_beyond_the_trigger(self):
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[], guides=[99.0, 100.0])
+        assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[], guides=[])
+        assert lad.status == "no_targets"
+        # Guides the map does not give are not "no guide beyond the trigger" (CLAUDE.md 3.7).
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[], guides=None)
+        assert lad.status == "guides_unavailable" and lad.source is None and lad.targets == ()
+
+    def test_a_ladder_refuses_a_price_that_is_not_finite(self):
+        with pytest.raises(ValueError):
+            rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[], guides=[101.0, math.nan])
+        with pytest.raises(ValueError):
+            rules.ladder_brief("CALL", trigger=math.nan, targets=[101.0], guides=None)
 
 
 # ─── 2. Filter: day-type-v1 ────────────────────────────────────────────────

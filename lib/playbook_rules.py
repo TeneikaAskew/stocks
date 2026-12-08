@@ -1,8 +1,9 @@
-"""The level study's entry, filter, stop and exit rules as versioned variants
-(FEAT-STRAT-001).
+"""The level study's entry, filter, stop, ladder and exit rules as versioned
+variants (FEAT-STRAT-001).
 
 Spec: docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-rules.md
-(Design 1). Each rule is a pure function over one side's regular-session bars
+(Design 1); the any-open entry and the ladders are the variants spec's
+(Design 2 and 3). Each rule is a pure function over one side's regular-session bars
 and the side's map values, named by a string version it records on its
 result. Nothing here reads a database, a clock or a file; nothing in
 production imports this module (the study command under
@@ -32,12 +33,15 @@ import pandas as pd
 from lib.eastern_time import ET
 
 ENTRY_CONFIRMED_CLOSE = "confirmed-close-v1"
+ENTRY_CONFIRMED_CLOSE_ANY_OPEN = "confirmed-close-any-open-v1"
 FILTER_DAY_TYPE = "day-type-v1"
 STOP_STRUCTURAL = "structural-v1"
 STOP_FIVE_MINUTE_FLOORED = "five-minute-floored-v1"
 EXIT_T1_OR_LOSS = "t1-or-loss-v1"
 EXIT_RATCHET = "ratchet-v1"
 EXIT_HOLD = "hold-v1"
+LADDER_BRIEF = "brief-v1"
+LADDER_GUIDES_ON_BLANK = "guides-on-blank-v1"
 
 # Every parameter a rule reads. A changed value is a new rule version.
 PARAMS = {
@@ -46,6 +50,7 @@ PARAMS = {
     "late_minute": 60,           # day-type: a fill after this minute (10:30 ET) ...
     "flat_range_atr": 0.5,       # ... with the range so far under this many ATR is late_and_flat
     "min_risk_atr": 0.10,        # five-minute stop: at least this far from the fill
+    "ladder_max_rungs": 3,       # guides-on-blank: at most this many guides on a blank side
 }
 
 SESSION_OPEN_MINUTE = 9 * 60 + 30
@@ -128,7 +133,7 @@ def first_touch_bar(bars: SideBars, side: str, price: float) -> Optional[int]:
 @dataclass(frozen=True)
 class Entry:
     rule: str
-    status: str                 # entered | opened_through | no_cross | late_cross
+    status: str                 # entered | opened_through (confirmed-close-v1 only) | no_cross | late_cross
     fill_bar: Optional[int]     # index of the fill bar when entered
     fill: float                 # the fill bar's open; NaN when not entered
     entry_min: Optional[int]    # the fill bar's minute after 09:30 ET
@@ -136,26 +141,24 @@ class Entry:
     group_extreme: float        # the confirming group's extreme on the losing side; NaN when not entered
 
 
-def entry_confirmed_close(bars: SideBars, side: str, trigger: float) -> Entry:
-    """Rule confirmed-close-v1.
+def opens_through(bars: SideBars, side: str, trigger: float) -> bool:
+    """Whether the session's first bar opens at or beyond the trigger in the
+    side's direction: the resolver's opening-gap exclusion, which
+    confirmed-close-v1 applies and confirmed-close-any-open-v1 does not."""
+    if trigger is None or not math.isfinite(trigger):
+        raise ValueError("trigger must be a finite price")
+    return bool(direction_sign(side) * (bars.open[0] - trigger) >= 0)
 
-    ``opened_through`` when the first bar opens at or beyond the trigger (the
-    resolver's opening-gap exclusion). Otherwise the five-minute groups are
-    bars 1-5, 6-10, ... from the open; the first complete group whose closing
-    bar's close is strictly beyond the trigger confirms and the fill is the
-    next bar's open. ``no_cross`` when no group confirms before the session's
-    last group (a confirming group with no bar after it cannot fill);
-    ``late_cross`` when the fill bar is after PARAMS['entry_cutoff_minute'].
-    The confirming group's extreme on the losing side is kept for the
-    five-minute stop.
-    """
+
+def _confirmed_close(bars: SideBars, side: str, trigger: float, *, rule: str, opening_gap: bool) -> Entry:
+    """The group scan the confirmed-close entries share; *opening_gap* is the
+    first-bar check, the one thing the two rules differ in."""
     if trigger is None or not math.isfinite(trigger):
         raise ValueError("trigger must be a finite price")
     sign = direction_sign(side)
-    rule = ENTRY_CONFIRMED_CLOSE
     nothing = dict(rule=rule, fill_bar=None, fill=math.nan, entry_min=None, confirm_bar=None,
                    group_extreme=math.nan)
-    if sign * (bars.open[0] - trigger) >= 0:
+    if opening_gap and opens_through(bars, side, trigger):
         return Entry(status="opened_through", **nothing)
     size = PARAMS["group_bars"]
     n = len(bars)
@@ -174,6 +177,32 @@ def entry_confirmed_close(bars: SideBars, side: str, trigger: float) -> Entry:
         return Entry(rule=rule, status="entered", fill_bar=fill_bar, fill=float(bars.open[fill_bar]),
                      entry_min=minute, confirm_bar=close_bar, group_extreme=extreme)
     return Entry(status="no_cross", **nothing)
+
+
+def entry_confirmed_close(bars: SideBars, side: str, trigger: float) -> Entry:
+    """Rule confirmed-close-v1.
+
+    ``opened_through`` when the first bar opens at or beyond the trigger (the
+    resolver's opening-gap exclusion). Otherwise the five-minute groups are
+    bars 1-5, 6-10, ... from the open; the first complete group whose closing
+    bar's close is strictly beyond the trigger confirms and the fill is the
+    next bar's open. ``no_cross`` when no group confirms before the session's
+    last group (a confirming group with no bar after it cannot fill);
+    ``late_cross`` when the fill bar is after PARAMS['entry_cutoff_minute'].
+    The confirming group's extreme on the losing side is kept for the
+    five-minute stop.
+    """
+    return _confirmed_close(bars, side, trigger, rule=ENTRY_CONFIRMED_CLOSE, opening_gap=True)
+
+
+def entry_confirmed_close_any_open(bars: SideBars, side: str, trigger: float) -> Entry:
+    """Rule confirmed-close-any-open-v1: confirmed-close-v1 with the
+    opening-gap check off. The same group scan, fill, cutoff and stop input;
+    a session whose first bar opens at or beyond the trigger is scanned like
+    any other, so it is never ``opened_through``. On a session that opens
+    inside the trigger the two rules return the same entry.
+    """
+    return _confirmed_close(bars, side, trigger, rule=ENTRY_CONFIRMED_CLOSE_ANY_OPEN, opening_gap=False)
 
 
 # ─── Filter ───────────────────────────────────────────────────────────────
@@ -256,6 +285,62 @@ def stop_five_minute_floored(side: str, fill: float, group_extreme: float, atr: 
     floor = fill - sign * PARAMS["min_risk_atr"] * atr
     stop = min(group_extreme, floor) if sign == 1 else max(group_extreme, floor)
     return _stop_result(STOP_FIVE_MINUTE_FLOORED, side, fill, stop, atr)
+
+
+# ─── Ladders ──────────────────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class Ladder:
+    rule: str
+    status: str                 # ok | no_targets | guides_unavailable
+    source: Optional[str]       # brief | guides; None when the side has no ladder
+    targets: tuple              # the prices the exits walk, in ladder order
+
+
+def _finite_prices(prices: Sequence[float], what: str) -> tuple:
+    out = tuple(float(p) for p in prices)
+    if any(not math.isfinite(p) for p in out):
+        raise ValueError(f"every {what} must be a finite price")
+    return out
+
+
+def ladder_brief(side: str, *, trigger: float, targets: Sequence[float],
+                 guides: Optional[Sequence[float]]) -> Ladder:
+    """Rule brief-v1: the side's map targets, in the map's order. A side the
+    map gives no target is ``no_targets``. The guides are never read."""
+    direction_sign(side)
+    if trigger is None or not math.isfinite(trigger):
+        raise ValueError("trigger must be a finite price")
+    ladder = _finite_prices(targets, "target")
+    if not ladder:
+        return Ladder(LADDER_BRIEF, "no_targets", None, ())
+    return Ladder(LADDER_BRIEF, "ok", "brief", ladder)
+
+
+def ladder_guides_on_blank(side: str, *, trigger: float, targets: Sequence[float],
+                           guides: Optional[Sequence[float]]) -> Ladder:
+    """Rule guides-on-blank-v1: a side with map targets keeps them (source
+    ``brief``). A side with none takes the map's ATR guides strictly beyond
+    its trigger in the trade's direction, nearest first, at most
+    PARAMS['ladder_max_rungs'] (source ``guides``); ``no_targets`` when no
+    guide lies beyond the trigger. *guides* is None when the map does not
+    give the side's guides: such a blank side cannot be judged and is
+    ``guides_unavailable`` (CLAUDE.md 3.7: not "no guide beyond the trigger").
+    """
+    sign = direction_sign(side)
+    if trigger is None or not math.isfinite(trigger):
+        raise ValueError("trigger must be a finite price")
+    rule = LADDER_GUIDES_ON_BLANK
+    ladder = _finite_prices(targets, "target")
+    if ladder:
+        return Ladder(rule, "ok", "brief", ladder)
+    if guides is None:
+        return Ladder(rule, "guides_unavailable", None, ())
+    beyond = sorted({g for g in _finite_prices(guides, "guide") if sign * (g - trigger) > 0},
+                    key=lambda g: sign * (g - trigger))
+    if not beyond:
+        return Ladder(rule, "no_targets", None, ())
+    return Ladder(rule, "ok", "guides", tuple(beyond[:PARAMS["ladder_max_rungs"]]))
 
 
 # ─── Exits ────────────────────────────────────────────────────────────────
@@ -360,6 +445,8 @@ EXIT_RULES: dict[str, ExitRule] = {
     EXIT_RATCHET: exit_ratchet,
     EXIT_HOLD: exit_hold,
 }
-ENTRY_RULES = {ENTRY_CONFIRMED_CLOSE: entry_confirmed_close}
+ENTRY_RULES = {ENTRY_CONFIRMED_CLOSE: entry_confirmed_close,
+               ENTRY_CONFIRMED_CLOSE_ANY_OPEN: entry_confirmed_close_any_open}
 FILTER_RULES = {FILTER_DAY_TYPE: filter_day_type}
 STOP_RULES = {STOP_STRUCTURAL: stop_structural, STOP_FIVE_MINUTE_FLOORED: stop_five_minute_floored}
+LADDER_RULES = {LADDER_BRIEF: ladder_brief, LADDER_GUIDES_ON_BLANK: ladder_guides_on_blank}
