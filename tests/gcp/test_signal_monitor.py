@@ -424,26 +424,33 @@ def test_design_8_brief_row_keeps_the_monitors_gate_and_reanchor():
     monitor.signal_cfg.put_reanchor_mode = "enforce"
     monitor.level_maps["QQQ"] = lm
     monitor.session_levels["QQQ"] = sl
-    base = datetime.now(ZoneInfo("US/Eastern")).replace(hour=10, minute=0, second=0,
-                                                        microsecond=0, tzinfo=None)
+    # Live-mode bars (naive Eastern stamps) on a session day, with the wall
+    # clock pinned past them: the misprint-aware contract judges a bar on two
+    # completed followers, so the 10:01 bar that reaches 254.00 is followed by
+    # two completed quiet bars (spec 2026-11-30 r3, done_when item 6).
+    from tests.lib.misprint_fixtures import fixed_clock
+    base = datetime(2026, 11, 4, 10, 0)
+    clock = fixed_clock(datetime(2026, 11, 4, 10, 30, tzinfo=ZoneInfo("US/Eastern")))
     bars = pd.DataFrame([{"Time": base + timedelta(minutes=i), "Open": (hi + lo) / 2,
                           "High": hi, "Low": lo, "Close": (hi + lo) / 2, "Volume": 1000}
-                         for i, (hi, lo) in enumerate([(252.0, 251.5), (254.0, 252.2)])])
+                         for i, (hi, lo) in enumerate([(252.0, 251.5), (254.0, 252.2),
+                                                       (253.9, 253.4), (253.8, 253.3)])])
     with patch.object(monitor, "_resolve_brief_bias", return_value=brief), \
-         patch.object(monitor, "_persist_put_reanchor"):
+         patch.object(monitor, "_persist_put_reanchor"), \
+         patch("gcp.signal_monitor.datetime", clock):
         monitor.update_window("QQQ", bars)
-    assert monitor._resolve_level_state("QQQ", "CALL")[0] == "post_t1"
-    assert monitor.leg_trackers["QQQ"]["call"].t1 == 253.00
+        assert monitor._resolve_level_state("QQQ", "CALL")[0] == "post_t1"
+        assert monitor.leg_trackers["QQQ"]["call"].t1 == 253.00
 
-    put_side = sl.with_reference(251.75).short
-    assert monitor.leg_trackers["QQQ"]["put"].trigger == put_side.trigger["price"]
-    assert monitor.leg_trackers["QQQ"]["put"].t1 == 247.50
+        put_side = sl.with_reference(251.75).short
+        assert monitor.leg_trackers["QQQ"]["put"].trigger == put_side.trigger["price"]
+        assert monitor.leg_trackers["QQQ"]["put"].t1 == 247.50
 
-    bar = pd.Series({"Close": 254.0, "Last": 254.0, "RSI14": 40.0, "RVOL": 1.5, "VWAP": 253.0,
-                     "EMA9": 253.5, "EMA20": 253.0, "ATR14": 1.0, "StochRSI_K": 25.0,
-                     "Consecutive_Down": 3})
-    with patch.object(monitor, "_persist_signal_alert") as persist:
-        monitor.fire_alert("QQQ", {"direction": "CALL", "base_score": 4.0,
-                                   "conditions_met": ["rsi_in_range"]},
-                           4.0, "medium", 0.5, 0, bar)
-    assert not persist.called
+        bar = pd.Series({"Close": 254.0, "Last": 254.0, "RSI14": 40.0, "RVOL": 1.5, "VWAP": 253.0,
+                         "EMA9": 253.5, "EMA20": 253.0, "ATR14": 1.0, "StochRSI_K": 25.0,
+                         "Consecutive_Down": 3})
+        with patch.object(monitor, "_persist_signal_alert") as persist:
+            monitor.fire_alert("QQQ", {"direction": "CALL", "base_score": 4.0,
+                                       "conditions_met": ["rsi_in_range"]},
+                               4.0, "medium", 0.5, 0, bar)
+        assert not persist.called

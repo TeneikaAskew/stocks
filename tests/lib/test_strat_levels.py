@@ -2009,3 +2009,132 @@ def test_from_basis_refuses_a_version_it_does_not_know(version):
         sl.with_reference(250.0)
     assert e.value.reason == rule_version_status(version)
     assert e.value.recorded is version
+
+
+# ─── FEAT-SIGNAL-001 misprint-aware consumers r3 (done_when item 5) ──────────
+# docs/superpowers/specs/2026-11-30-feat-signal-001-misprint-aware-consumers-r3.md
+# Design 2: the tracker folds a bar's touch_high / touch_low, never its stored
+# high or low, and records the minute price touched the level (touched_ts)
+# and the clock at which the helper judged it (judged_ts).
+
+from lib.strat_levels import LegStateTracker  # noqa: E402
+
+_T_BAR = pd.Timestamp("2026-11-04 15:00", tz="UTC")
+_T_CLOCK = pd.Timestamp("2026-11-04 15:03", tz="UTC")
+
+
+class TestLegStateTrackerMisprints:
+    def test_stored_high_crossing_the_call_trigger_while_touch_high_does_not_leaves_fresh(self):
+        t = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
+        t.update(100.6, 99.9, touch_high=99.95, touch_low=99.9,
+                 touched_ts=_T_BAR, judged_ts=_T_CLOCK)
+        assert t.state == 'fresh'
+        assert not t.triggered
+        assert t.touched_ts is None and t.judged_ts is None and t.touches == []
+
+    def test_triggered_put_stored_high_crossing_the_stop_while_touch_high_does_not_stays_live(self):
+        t = LegStateTracker(direction='put', trigger=98.5, t1=98.0, stop=100.2)
+        t.update(98.6, 98.4, touch_high=98.6, touch_low=98.4,
+                 touched_ts=_T_BAR, judged_ts=_T_CLOCK)
+        assert t.state == 'triggered'
+        later = _T_BAR + pd.Timedelta(minutes=1)
+        t.update(100.4, 98.9, touch_high=99.0, touch_low=98.9,
+                 touched_ts=later, judged_ts=_T_CLOCK + pd.Timedelta(minutes=1))
+        assert t.state == 'triggered'
+        assert not t.stop_hit
+        # The same bar, unflagged: its touch_high is the stored high.
+        t.update(100.4, 98.9, touch_high=100.4, touch_low=98.9,
+                 touched_ts=later, judged_ts=_T_CLOCK + pd.Timedelta(minutes=1))
+        assert t.state == 'invalidated'
+
+    def test_triggered_call_stored_low_crossing_the_stop_while_touch_low_does_not_stays_live(self):
+        t = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
+        t.update(100.1, 99.9, touch_high=100.1, touch_low=99.9,
+                 touched_ts=_T_BAR, judged_ts=_T_CLOCK)
+        assert t.state == 'triggered'
+        later = _T_BAR + pd.Timedelta(minutes=1)
+        t.update(100.2, 98.5, touch_high=100.2, touch_low=99.5,
+                 touched_ts=later, judged_ts=_T_CLOCK + pd.Timedelta(minutes=1))
+        assert t.state == 'triggered'
+        t.update(100.2, 98.5, touch_high=100.2, touch_low=98.5,
+                 touched_ts=later, judged_ts=_T_CLOCK + pd.Timedelta(minutes=1))
+        assert t.state == 'invalidated'
+
+    def test_touched_ts_and_judged_ts_are_recorded_for_every_state_move(self):
+        t = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
+        t.update(100.1, 99.9, touch_high=100.1, touch_low=99.9,
+                 touched_ts=_T_BAR, judged_ts=_T_CLOCK)
+        assert (t.touched_ts, t.judged_ts) == (_T_BAR, _T_CLOCK)
+        assert t.touches == [{'event': 'triggered', 'touched_ts': _T_BAR, 'judged_ts': _T_CLOCK}]
+        quiet = _T_BAR + pd.Timedelta(minutes=1)
+        t.update(100.2, 99.8, touch_high=100.2, touch_low=99.8,
+                 touched_ts=quiet, judged_ts=_T_CLOCK + pd.Timedelta(minutes=1))
+        assert (t.touched_ts, t.judged_ts) == (_T_BAR, _T_CLOCK)   # nothing moved
+        t1_bar = _T_BAR + pd.Timedelta(minutes=2)
+        t1_clock = _T_CLOCK + pd.Timedelta(minutes=2)
+        t.update(100.7, 98.9, touch_high=100.7, touch_low=98.9,
+                 touched_ts=t1_bar, judged_ts=t1_clock)
+        assert t.state == 'invalidated'
+        assert [x['event'] for x in t.touches] == ['triggered', 'post_t1', 'invalidated']
+        assert all(x['touched_ts'] == t1_bar and x['judged_ts'] == t1_clock for x in t.touches[1:])
+        assert (t.touched_ts, t.judged_ts) == (t1_bar, t1_clock)
+
+    def test_a_target_touched_after_the_stop_keeps_the_stops_touch_on_the_state(self):
+        # Codex P2 on #2178: the state stays 'invalidated' once the stop is hit,
+        # so the leg's touched_ts / judged_ts must stay the stop's. A T1 touch
+        # on a later bar is still recorded in `touches`, in order.
+        t = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
+        t.update(100.1, 99.9, touch_high=100.1, touch_low=99.9,
+                 touched_ts=_T_BAR, judged_ts=_T_CLOCK)
+        stop_bar = _T_BAR + pd.Timedelta(minutes=1)
+        stop_clock = _T_CLOCK + pd.Timedelta(minutes=1)
+        t.update(100.0, 98.9, touch_high=100.0, touch_low=98.9,
+                 touched_ts=stop_bar, judged_ts=stop_clock)
+        assert t.state == 'invalidated'
+        assert (t.touched_ts, t.judged_ts) == (stop_bar, stop_clock)
+        t1_bar = _T_BAR + pd.Timedelta(minutes=5)
+        t1_clock = _T_CLOCK + pd.Timedelta(minutes=5)
+        t.update(100.7, 100.2, touch_high=100.7, touch_low=100.2,
+                 touched_ts=t1_bar, judged_ts=t1_clock)
+        assert t.state == 'invalidated' and t.t1_hit
+        assert (t.touched_ts, t.judged_ts) == (stop_bar, stop_clock)
+        assert t.touches == [
+            {'event': 'triggered', 'touched_ts': _T_BAR, 'judged_ts': _T_CLOCK},
+            {'event': 'invalidated', 'touched_ts': stop_bar, 'judged_ts': stop_clock},
+            {'event': 'post_t1', 'touched_ts': t1_bar, 'judged_ts': t1_clock},
+        ]
+
+    def test_an_unjudged_bar_nan_touch_values_folds_nothing(self):
+        t = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
+        t.update(100.6, 99.9, touch_high=float('nan'), touch_low=float('nan'))
+        assert t.state == 'fresh' and t.touches == []
+
+    def test_a_judged_one_price_print_touches_nothing_on_its_flagged_side_and_is_still_a_bar(self):
+        # A flagged one-price print is judged with NaN on its flagged side only
+        # (touch_extremes, amended item 1). That side crosses nothing, and the
+        # bar still counts: as the session's opening bar here, so the next bar
+        # opening past the trigger is not read as the open gapping through.
+        t = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
+        t.update(99.0, 99.0, 99.0, _T_BAR, touch_high=99.0, touch_low=float('nan'),
+                 touched_ts=_T_BAR, judged_ts=_T_CLOCK)
+        assert t.state == 'fresh'
+        later = _T_BAR + pd.Timedelta(minutes=1)
+        t.update(100.8, 100.2, 100.2, later, touch_high=100.8, touch_low=100.2,
+                 touched_ts=later, judged_ts=_T_CLOCK + pd.Timedelta(minutes=1))
+        assert t.state == 'post_t1' and not t.opened_through
+        # An isolated one-price print below the stop: its low is the flagged
+        # side (NaN) and stops nothing; its unflagged high is the print itself.
+        t2 = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
+        t2.update(100.1, 99.9, touch_high=100.1, touch_low=99.9, touched_ts=_T_BAR, judged_ts=_T_CLOCK)
+        t2.update(98.5, 98.5, 98.5, later, touch_high=98.5, touch_low=float('nan'),
+                  touched_ts=later, judged_ts=_T_CLOCK + pd.Timedelta(minutes=1))
+        assert t2.state == 'triggered' and not t2.stop_hit
+
+    def test_positional_update_without_touch_values_is_unchanged(self):
+        # The tracker's existing cases pass stored prices positionally; with
+        # no touch value given, those are what it folds.
+        t = LegStateTracker(direction='call', trigger=100.0, t1=100.5, stop=99.0)
+        t.update(100.6, 99.9)
+        assert t.state == 'post_t1'
+        assert t.touched_ts is None and t.judged_ts is None
+        assert [x['event'] for x in t.touches] == ['triggered', 'post_t1']

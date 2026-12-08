@@ -33,7 +33,7 @@ _RTH_CLOSE = time(16, 0)
 _FULL_POSITION_FRACTION = 1.0
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from lib.eastern_time import ET, ET_NAME, market_today
+from lib.eastern_time import ET, ET_NAME, is_session, market_today, session_close
 
 # Cloud Run runs in UTC. All market-hours comparisons must be in ET so the
 # monitor doesn't think the market closes at noon ET (= 16:00 UTC, which
@@ -43,6 +43,7 @@ _ET = ET
 import pandas as pd
 import numpy as np
 
+from lib.bar_prints import judging_minute, touch_extremes
 from lib.indicators import add_signal_indicators
 from lib.signals import evaluate_signal
 from lib.strategies.exit_config_overrides import get_consecutive_periods
@@ -217,6 +218,14 @@ class SignalMonitor:
         # the afternoon. Consumed by the level-aware brief-alignment tag
         # in fire_alert. Shape: {'date': date, 'high': float, 'low': float}.
         self.session_extremes: dict = {t: {} for t in self.tickers}
+        # The day's regular-session bars per ticker, keyed by minute, that
+        # every polled snapshot and every replayed bar appends to or
+        # overwrites (FEAT-SIGNAL-001 misprint-aware consumers r3, Design
+        # 2). lib.bar_prints.touch_extremes runs over its COMPLETE bars and
+        # nothing else, so the leg trackers and the session extremes only
+        # ever see a bar judged on finished followers. See
+        # _ingest_session_bars / _judge_session_bars / finalize_session.
+        self.session_bars: dict = {t: {} for t in self.tickers}
         # Per-ticker playbook leg-state trackers (audit §15). Shape:
         # {ticker: {'date': date, 'call': LegStateTracker,
         #           'put': LegStateTracker}} — built lazily on the first
@@ -413,59 +422,208 @@ class SignalMonitor:
         return times
 
     def update_window(self, ticker: str, new_data: pd.DataFrame):
-        """Append new data to the rolling window, keep last N bars."""
+        """Append new data to the rolling window, keep last N bars.
+
+        The one ingestion path for bars: fetch_latest_bar's snapshots live,
+        one bar per call under replay. After the window, the session buffer
+        takes today's regular-session bars, the complete ones are judged
+        under lib.bar_prints.touch_extremes, and only the bars judged on
+        this call reach the session extremes and the leg trackers (spec
+        2026-11-30 misprint-aware consumers r3, Design 2).
+        """
         if new_data.empty:
             return
         existing = self.windows[ticker]
         combined = pd.concat([existing, new_data]).drop_duplicates(subset=['Time'], keep='last')
         self.windows[ticker] = combined.tail(self.monitor_cfg.rolling_window_bars).reset_index(drop=True)
-        self._update_session_extremes(ticker, new_data)
-        self._update_leg_trackers(ticker, new_data)
+        self._ingest_session_bars(ticker, new_data)
+        judged = self._judge_session_bars(ticker, self._now(_ET))
+        self._update_session_extremes(ticker, judged)
+        self._update_leg_trackers(ticker, new_data, judged)
 
-    def _update_session_extremes(self, ticker: str, new_data: pd.DataFrame) -> None:
-        """Fold new bars into the running RTH high/low for today's session.
+    def finalize_session(self, ticker: str, clock) -> int:
+        """The one end-of-session step live and replay share: fold whatever
+        the session buffer completes at ``clock`` (an aware instant) and
+        nothing else. At or past the day's lib.eastern_time.session_close
+        that is the close-minute bar, and with it the two bars before it,
+        which no earlier poll could judge. Returns the number of bars judged.
+        """
+        judged = self._judge_session_bars(ticker, clock)
+        self._update_session_extremes(ticker, judged)
+        self._fold_judged_into_leg_trackers(ticker, judged)
+        return int(len(judged))
 
-        Called from update_window — the one choke point both the live
-        loop and scripts/replay_signal_monitor.py feed bars through, so
-        replay parity is free.
+    _JUDGED_COLUMNS = ('Time', 'Open', 'High', 'Low', 'touch_high', 'touch_low',
+                       'high_flagged', 'low_flagged', 'judged_ts')
 
-        Bar `Time` tz convention differs by mode, mirroring `_now`:
-        live AV bars carry naive America/New_York stamps (fetch_latest_bar),
-        replay bars from market_data_intraday carry naive UTC
-        (replay_clock_ts is set per-bar before update_window). tz-aware
-        stamps are converted outright.
+    def _empty_judged(self) -> pd.DataFrame:
+        return pd.DataFrame({c: pd.Series(dtype='object') for c in self._JUDGED_COLUMNS})
+
+    def _ingest_session_bars(self, ticker: str, new_data: pd.DataFrame) -> None:
+        """Append or overwrite, by minute, today's regular-session bars in the
+        ticker's session buffer.
+
+        Bar `Time` tz convention differs by mode, mirroring `_now`: live AV
+        bars carry naive America/New_York stamps (fetch_latest_bar), replay
+        bars from market_data_intraday carry naive UTC (replay_clock_ts is
+        set per-bar before update_window); tz-aware stamps are converted
+        outright. The regular session ends at the exchange's close (13:00 ET
+        on a half day), read from lib.eastern_time, so a half day's
+        after-close bars never enter the buffer. The buffer resets at the
+        session date change.
         """
         if new_data is None or new_data.empty or 'Time' not in new_data.columns:
             return
         try:
             times_et = self._times_to_et(pd.to_datetime(new_data['Time']))
+            if getattr(times_et.dt, 'tz', None) is None:
+                times_et = times_et.dt.tz_localize(_ET)   # live: naive Eastern wall time
             today = self._now(_ET).date()
+            if not is_session(today):
+                # No regular session today: nothing to buffer. A live run never
+                # gets here with bars (the loop polls on weekdays and a holiday
+                # delivers no bars for today), so say so rather than guess a
+                # close for a closed day.
+                buf = self.session_bars.get(ticker) or {}
+                if not buf.get('no_session_logged'):
+                    logger.info("misprint fold: %s %s is not an NYSE session; no bars buffered",
+                                ticker, today)
+                    self.session_bars[ticker] = {'date': today, 'no_session_logged': True}
+                return
+            close_et = pd.Timestamp(session_close(today)).tz_convert(_ET)
             rth = ((times_et.dt.date == today)
                    & (times_et.dt.time >= _RTH_OPEN)
-                   & (times_et.dt.time < _RTH_CLOSE))
+                   & (times_et < close_et))
             if not bool(rth.any()):
                 return
             bars = new_data.loc[rth.values]
-            bar_high = float(bars['High'].max()) if 'High' in bars.columns \
-                else float(bars['Close'].max())
-            bar_low = float(bars['Low'].min()) if 'Low' in bars.columns \
-                else float(bars['Close'].min())
+            h_col = 'High' if 'High' in bars.columns else 'Close'
+            l_col = 'Low' if 'Low' in bars.columns else 'Close'
+            o_col = 'Open' if 'Open' in bars.columns else 'Close'
+            fresh = pd.DataFrame({
+                'ts': pd.DatetimeIndex(times_et[rth]).floor('min'),   # tz-aware Eastern minutes
+                'open': pd.to_numeric(bars[o_col].values, errors='coerce'),
+                'high': pd.to_numeric(bars[h_col].values, errors='coerce'),
+                'low': pd.to_numeric(bars[l_col].values, errors='coerce'),
+                'close': pd.to_numeric(bars['Close'].values, errors='coerce'),
+            })
         except Exception:
-            # Malformed bar batch (garbage Time, non-numeric OHLC).
-            # Extremes simply don't advance this poll — the level-aware
-            # tag degrades to plain alignment (never a false
-            # 'invalidated'), and the window/indicator path will surface
-            # the bad batch on its own. Log so it's not invisible.
-            logger.warning("session-extremes update skipped for %s: bad bar batch",
+            # Malformed bar batch (garbage Time, non-numeric OHLC). Nothing
+            # is buffered this poll, so nothing is judged from it: the
+            # level-aware tag degrades toward plain alignment / 'fresh',
+            # never a fabricated touch. Log so it's not invisible.
+            logger.warning("session-bar buffer update skipped for %s: bad bar batch",
                            ticker, exc_info=True)
             return
-        if bar_high != bar_high or bar_low != bar_low:  # all-NaN batch
+        buf = self.session_bars.get(ticker) or {}
+        if buf.get('date') != today or 'bars' not in buf:
+            buf = {'date': today, 'bars': fresh.iloc[0:0], 'judged_through': None,
+                   'short_logged': False}
+        merged = (pd.concat([buf['bars'], fresh])
+                  .drop_duplicates(subset=['ts'], keep='last')
+                  .sort_values('ts')
+                  .reset_index(drop=True))
+        buf['bars'] = merged
+        self.session_bars[ticker] = buf
+
+    def _judge_session_bars(self, ticker: str, clock) -> pd.DataFrame:
+        """Judge the buffer's complete bars under touch-extremes-v1 and return
+        the bars judged for the first time, in minute order: Time (the bar's
+        minute, Eastern), Open, High, Low (stored), touch_high, touch_low,
+        high_flagged, low_flagged and judged_ts (the minute at which the
+        judgement became final, lib.bar_prints.judging_minute).
+
+        A buffered bar is complete when a later bar is in the buffer or
+        ``clock`` is at or past the end of its minute; the close-minute bar
+        therefore completes only at the session's close, never on arrival.
+        A bar's decision is final once made (the helper's window ends at the
+        judging bar), so each bar is returned once and never re-judged.
+        """
+        buf = self.session_bars.get(ticker) or {}
+        bars = buf.get('bars')
+        if bars is None or bars.empty:
+            return self._empty_judged()
+        clock = pd.Timestamp(clock)
+        if clock.tzinfo is None:
+            raise ValueError("finalize_session / _judge_session_bars need an aware clock; "
+                             f"got {clock!r}")
+        clock = clock.tz_convert(_ET)
+        ts = pd.DatetimeIndex(bars['ts'])
+        complete_mask = np.asarray((ts < ts.max()) | (ts + pd.Timedelta(minutes=1) <= clock))
+        complete = bars.loc[complete_mask].reset_index(drop=True)
+        if len(complete) < 3:
+            if not buf.get('short_logged'):
+                logger.info("misprint fold: %s session buffer holds %d complete regular-session "
+                            "bar(s), under three; nothing folded yet", ticker, len(complete))
+                buf['short_logged'] = True
+            return self._empty_judged()
+        try:
+            judged = touch_extremes(complete)
+            judged_at = judging_minute(complete)
+        except ValueError:
+            # EXTERNAL: a stored or vendor bar the rule cannot measure (a NaN
+            # price). Nothing is judged this poll and the batch is named in
+            # the log; the buffer keeps the bars for the next poll's read.
+            logger.warning("misprint fold: %s bars could not be judged this poll",
+                           ticker, exc_info=True)
+            return self._empty_judged()
+        through = buf.get('judged_through')
+        new = judged['judged'].to_numpy()
+        if through is not None:
+            new = new & np.asarray(pd.DatetimeIndex(judged['ts']) > through)
+        if not new.any():
+            return self._empty_judged()
+        rows = complete.loc[new]
+        out = pd.DataFrame({
+            'Time': pd.DatetimeIndex(rows['ts']),
+            'Open': rows['open'].to_numpy(dtype=float),
+            'High': rows['high'].to_numpy(dtype=float),
+            'Low': rows['low'].to_numpy(dtype=float),
+            'touch_high': judged.loc[new, 'touch_high'].to_numpy(dtype=float),
+            'touch_low': judged.loc[new, 'touch_low'].to_numpy(dtype=float),
+            'high_flagged': judged.loc[new, 'high_flagged'].to_numpy(dtype=bool),
+            'low_flagged': judged.loc[new, 'low_flagged'].to_numpy(dtype=bool),
+            'judged_ts': pd.DatetimeIndex(judged_at[new]),
+        })
+        buf['judged_through'] = pd.Timestamp(out['Time'].iloc[-1])
+        self.session_bars[ticker] = buf
+        return out
+
+    def _update_session_extremes(self, ticker: str, judged: pd.DataFrame) -> None:
+        """Fold the newly judged bars' touch_high / touch_low into the running
+        RTH high/low for their session, recording the minute each extreme
+        was touched and the minute it was judged.
+
+        Called from update_window and finalize_session with the output of
+        _judge_session_bars only: a stored high or low never reaches the
+        extremes, so a print nobody traded cannot read as "the session
+        traded through the stop" (level-aware brief alignment).
+        """
+        if judged is None or judged.empty:
             return
+        day = pd.Timestamp(judged['Time'].iloc[0]).date()
         ext = self.session_extremes.get(ticker) or {}
-        if ext.get('date') != today:
-            ext = {'date': today, 'high': None, 'low': None}
-        ext['high'] = bar_high if ext['high'] is None else max(ext['high'], bar_high)
-        ext['low'] = bar_low if ext['low'] is None else min(ext['low'], bar_low)
+        if ext.get('date') != day:
+            ext = {'date': day, 'high': None, 'low': None,
+                   'high_touched_ts': None, 'high_judged_ts': None,
+                   'low_touched_ts': None, 'low_judged_ts': None}
+        # A side can be all NaN when every bar judged here is a flagged
+        # one-price print on that side (touch_extremes): it touches nothing,
+        # so it moves no extreme.
+        if judged['touch_high'].notna().any():
+            hi_at = judged['touch_high'].idxmax()
+            hi = float(judged.loc[hi_at, 'touch_high'])
+            if ext['high'] is None or hi > ext['high']:
+                ext['high'] = hi
+                ext['high_touched_ts'] = pd.Timestamp(judged.loc[hi_at, 'Time'])
+                ext['high_judged_ts'] = pd.Timestamp(judged.loc[hi_at, 'judged_ts'])
+        if judged['touch_low'].notna().any():
+            lo_at = judged['touch_low'].idxmin()
+            lo = float(judged.loc[lo_at, 'touch_low'])
+            if ext['low'] is None or lo < ext['low']:
+                ext['low'] = lo
+                ext['low_touched_ts'] = pd.Timestamp(judged.loc[lo_at, 'Time'])
+                ext['low_judged_ts'] = pd.Timestamp(judged.loc[lo_at, 'judged_ts'])
         self.session_extremes[ticker] = ext
 
     def _reanchor_put_leg(self, ticker, times_et, new_data, rth) -> Optional[dict]:
@@ -602,15 +760,20 @@ class SignalMonitor:
             # it must not take the monitor down mid-session.
             logger.exception("put_reanchor: %s persist failed", ticker)
 
-    def _update_leg_trackers(self, ticker: str, new_data: pd.DataFrame) -> None:
-        """Advance the per-leg playbook state machines with today's RTH bars.
+    def _update_leg_trackers(self, ticker: str, new_data: pd.DataFrame,
+                             judged: Optional[pd.DataFrame] = None) -> None:
+        """Build today's per-leg playbook state machines on the first RTH
+        poll, then advance them with the bars judged on this call.
 
-        Unlike ``_update_session_extremes`` (batch min/max is order-free),
-        leg state is ORDER-dependent — the resolver-parity contract in
+        Unlike the extremes (batch min/max is order-free), leg state is
+        ORDER-dependent — the resolver-parity contract in
         ``lib.strat_levels.LegStateTracker`` counts T1/stop touches only
         from the trigger bar onward — so bars are folded in one at a time,
         chronologically. Called from update_window, the shared choke point
         with the replay harness (Rule 3.6 parity, same as the extremes).
+        The trackers fold only the output of _judge_session_bars (``judged``):
+        a bar's touch_high / touch_low under touch-extremes-v1, never the
+        stored high or low of a raw snapshot (spec 2026-11-30 r3, Design 2).
 
         Gate mode 'off' skips everything, including the lazy brief lookup —
         and therefore also skips the put-side re-anchor, which rides on this
@@ -620,6 +783,12 @@ class SignalMonitor:
         """
         if self.signal_cfg.level_gate_mode == 'off':
             return
+        self._build_leg_trackers(ticker, new_data)
+        self._fold_judged_into_leg_trackers(ticker, judged)
+
+    def _build_leg_trackers(self, ticker: str, new_data: pd.DataFrame) -> None:
+        """Build today's leg trackers from the brief (and the put re-anchor)
+        on the first poll that carries an RTH bar; a no-op once built."""
         if new_data is None or new_data.empty or 'Time' not in new_data.columns:
             return
         try:
@@ -678,52 +847,50 @@ class SignalMonitor:
                     'reanchor': reanchor,
                 }
                 self.leg_trackers[ticker] = trackers
-            if trackers.get('unavailable'):
-                return
-            bars = new_data.loc[rth.values]
-            h_col = 'High' if 'High' in bars.columns else 'Close'
-            l_col = 'Low' if 'Low' in bars.columns else 'Close'
-            o_col = 'Open' if 'Open' in bars.columns else None
-            sub = pd.DataFrame({
-                '_et': times_et[rth].values,
-                '_h': pd.to_numeric(bars[h_col].values, errors='coerce'),
-                '_l': pd.to_numeric(bars[l_col].values, errors='coerce'),
-                '_o': (pd.to_numeric(bars[o_col].values, errors='coerce')
-                       if o_col else pd.Series([float('nan')] * len(bars))),
-            }).sort_values('_et')
-            # Live polls re-deliver an overlapping snapshot of the session
-            # (fetch_latest_bar returns the last ~100 bars each cycle).
-            # The tracker is ORDER-dependent, so re-folding bars older
-            # than the watermark would replay pre-trigger bars with
-            # `triggered` already set and let an earlier, correctly-
-            # ignored stop touch flip the leg 'invalidated' (Codex P1 on
-            # PR #799). Fold only bars AT or after the watermark: the
-            # at-watermark bar is re-folded on purpose — it may be the
-            # still-forming current minute whose H/L are still widening,
-            # and re-folding it is safe because it is never earlier than
-            # the trigger bar when `triggered` is set (trigger-bar-
-            # inclusive semantics, same as the resolver).
-            last_ts = trackers.get('last_ts')
-            if last_ts is not None:
-                sub = sub[sub['_et'] >= last_ts]
-            if sub.empty:
-                return
-            for et, hi, lo, op in zip(sub['_et'], sub['_h'], sub['_l'], sub['_o']):
-                # bar_key = the bar's ET minute, so a re-delivered snapshot
-                # of the still-forming minute is folded again WITHOUT being
-                # counted as a new bar (Codex review, PR #803).
-                key = pd.Timestamp(et).floor('min')
-                op_f = float(op) if op == op else None
-                trackers['call'].update(float(hi), float(lo), op_f, key)
-                trackers['put'].update(float(hi), float(lo), op_f, key)
-            trackers['last_ts'] = sub['_et'].iloc[-1]
         except Exception:
-            # Same posture as the extremes tracker: a malformed batch must
-            # never crash the monitor; the state simply doesn't advance
-            # this poll (tag degrades toward 'fresh', never a false
-            # 'invalidated' — LegStateTracker only escalates on real bars).
-            logger.warning("leg-state update skipped for %s: bad bar batch",
+            # Same posture as the buffer: a malformed batch must never crash
+            # the monitor; the trackers are simply not built this poll and
+            # the state does not advance (tag degrades toward 'fresh', never
+            # a false 'invalidated' — LegStateTracker only escalates on
+            # judged bars).
+            logger.warning("leg-state setup skipped for %s: bad bar batch",
                            ticker, exc_info=True)
+
+    def _fold_judged_into_leg_trackers(self, ticker: str, judged: Optional[pd.DataFrame]) -> None:
+        """Fold newly judged bars, in minute order, into today's leg trackers.
+
+        Each bar reaches LegStateTracker.update once, with its stored high and
+        low as the record and its touch_high / touch_low as what the leg
+        compares, plus touched_ts (the bar's minute) and judged_ts (the
+        minute the judgement became final). The watermark the buffer keeps
+        (`judged_through`) means a bar is never re-folded, so the trackers
+        need no watermark of their own; `last_ts` is kept as the last minute
+        folded, for the log.
+        """
+        if judged is None or judged.empty:
+            return
+        trackers = self.leg_trackers.get(ticker) or {}
+        if not trackers or trackers.get('unavailable') or 'call' not in trackers:
+            return
+        day = pd.Timestamp(judged['Time'].iloc[0]).date()
+        if trackers.get('date') != day:
+            logger.info("leg-state fold skipped for %s: trackers are for %s, bars for %s",
+                        ticker, trackers.get('date'), day)
+            return
+        sub = judged.sort_values('Time')
+        for row in sub.itertuples(index=False):
+            # bar_key = the bar's ET minute, so a bar is recognised as the
+            # session's opening bar by its minute, not by call order
+            # (Codex review, PR #803).
+            key = pd.Timestamp(row.Time).floor('min')
+            op = float(row.Open)
+            op_f = op if op == op else None
+            for leg in ('call', 'put'):
+                trackers[leg].update(
+                    float(row.High), float(row.Low), op_f, key,
+                    touch_high=float(row.touch_high), touch_low=float(row.touch_low),
+                    touched_ts=key, judged_ts=pd.Timestamp(row.judged_ts))
+        trackers['last_ts'] = pd.Timestamp(sub['Time'].iloc[-1])
 
     def calculate_indicators(self, ticker: str) -> pd.DataFrame:
         """Calculate indicators on the rolling window via the ONE shared
@@ -832,6 +999,7 @@ class SignalMonitor:
         self.active_positions[ticker] = []
         self.orb_levels[ticker] = {}
         self.session_extremes[ticker] = {}
+        self.session_bars[ticker] = {}
         self.leg_trackers[ticker] = {}
         self.volume_baselines[ticker] = {}
         self.level_maps[ticker] = None
