@@ -1,7 +1,9 @@
 """The level study's trades command (FEAT-STRAT-001).
 
 Spec: docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-rules.md
-(Design 2). Runs the versioned rules of ``lib.playbook_rules`` per side per
+(Design 2); the clean-bar touch source, the any-open entry, the ladders and
+the ``opened_through`` column are the variants spec's (Design 1, 2, 3 and 5).
+Runs the versioned rules of ``lib.playbook_rules`` per side per
 session over a maps ledger and stored 1-minute bars, and writes one CSV row
 per side per session plus a manifest. This command only assembles inputs
 and writes the ledger: every rule lives in ``lib.playbook_rules``
@@ -11,7 +13,8 @@ Usage::
 
     python -m scripts.analysis.level_study.trades --maps <dir|file> --bars-dir <dir> \\
         --entry confirmed-close-v1 --filter day-type-v1 --stop structural-v1 \\
-        --exits t1-or-loss-v1,ratchet-v1,hold-v1 --touch raw --out <dir>
+        --exits t1-or-loss-v1,ratchet-v1,hold-v1 --touch raw --out <dir> \\
+        [--ladder brief-v1]
 
 Inputs
 ------
@@ -32,9 +35,22 @@ session's bars are those from 09:30 ET to the exchange's close for that day
 (``lib.eastern_time.session_close``: 13:00 ET on a half day).
 
 ``--touch``: ``raw`` fills the rules' ``touch_high``/``touch_low`` from the
-stored high and low, and is the one value it accepts: the clean-bar source
-arrives with the experiment spec that needs it. The choice and the session's
-flagged bar-side count (0 under raw) are on every row.
+stored high and low. ``touch-extremes-v1`` fills them from
+``lib.bar_prints.touch_extremes`` over the session's regular-session bars
+(what production's resolver walks): a flagged side walks the bar's own
+nearest price inside its minute, never the print. A stored session is whole,
+so the helper judges every bar; a session with a bar it leaves unjudged, or
+with a flagged bar that has no touch value, is refused by name. Fills read
+the stored open and close under both. The choice and the session's flagged
+bar-side count (0 under raw) are on every row of a session with bars.
+
+``--ladder``: ``brief-v1`` (the default) walks the side's map targets and
+skips a side with none as no_targets. ``guides-on-blank-v1`` gives a side
+with no map target the map's ATR guides strictly beyond its trigger in the
+trade's direction, nearest first, at most three; T1 to T3 on such a row are
+those guides and ``ladder_source`` says ``guides``. The map's ``guides``
+hold ``up`` and ``down`` lists of prices (the census ledgers) or of rung
+records with a ``price`` (the maps command's ledger, with its statuses).
 
 Ledger (CLAUDE.md 3.7)
 ----------------------
@@ -42,8 +58,12 @@ A side that is not traded stays on the ledger with ``entry_status`` and
 ``skip_reason`` (the map's status when it is not ``ok``, no_trigger,
 opened_through, no_cross, late_cross, opposite_printed_first, late_and_flat,
 opposite_trigger_unavailable, no_stop, fill_beyond_stop, no_targets,
-no_bars). A value a side does not have is NaN, never 0. No costs, no
-slippage, no sizing: R only.
+guides_unavailable, no_bars). ``opened_through`` says whether the session's
+first bar opens at or beyond the side's trigger, under either entry rule
+(empty when the side has no trigger or the session no bars), and
+``ladder_source`` which ladder a side that reached it walked (``brief``,
+``guides``, or empty). A value a side does not have is NaN, never 0. No
+costs, no slippage, no sizing: R only.
 """
 from __future__ import annotations
 
@@ -62,11 +82,13 @@ import numpy as np
 import pandas as pd
 
 from lib import playbook_rules as rules
+from lib.bar_prints import TOUCH_RULE_VERSION, touch_extremes
 from lib.eastern_time import ET, session_close
 
 REPO = Path(__file__).resolve().parents[3]
 
-TOUCH_SOURCES = ("raw",)
+TOUCH_RAW = "raw"
+TOUCH_SOURCES = (TOUCH_RAW, TOUCH_RULE_VERSION)
 SIDES = ("CALL", "PUT")
 MAX_TARGETS = 3
 _BAR_COLUMNS = ("ts", "open", "high", "low", "close")
@@ -210,15 +232,37 @@ def sessions_by_day(bars: pd.DataFrame, days: Iterable[str]) -> dict[str, pd.Dat
 # ─── Touch source ─────────────────────────────────────────────────────────
 
 def touch_columns(bars: pd.DataFrame, source: str) -> tuple[pd.DataFrame, int]:
-    """The session's bars with ``touch_high`` and ``touch_low`` filled from
-    *source*, and the count of flagged bar-sides. ``raw``, the only source:
-    the stored high and low, nothing flagged."""
+    """One session's bars with ``touch_high`` and ``touch_low`` filled from
+    *source*, and the count of flagged bar-sides. ``raw``: the stored high and
+    low, nothing flagged. ``touch-extremes-v1``: ``lib.bar_prints.touch_extremes``
+    over the bars, which must be one session's regular-session bars; raises
+    ValueError when the helper leaves a bar unjudged (the session is not
+    whole) or gives a flagged side no touch value (a one-price bar)."""
     if source not in TOUCH_SOURCES:
         raise ValueError(f"touch source must be one of {TOUCH_SOURCES}, got {source!r}")
     out = bars.copy()
-    out["touch_high"] = bars["high"]
-    out["touch_low"] = bars["low"]
-    return out, 0
+    if source == TOUCH_RAW:
+        out["touch_high"] = bars["high"]
+        out["touch_low"] = bars["low"]
+        return out, 0
+    judged = touch_extremes(bars)
+    unjudged = ~judged["judged"].to_numpy(dtype=bool)
+    if unjudged.any():
+        raise ValueError(f"{int(unjudged.sum())} bar(s) unjudged under {source} ({_minutes_et(bars, unjudged)} ET): "
+                         "the stored session is not whole")
+    touch_high = judged["touch_high"].to_numpy(dtype=float)
+    touch_low = judged["touch_low"].to_numpy(dtype=float)
+    untouched = np.isnan(touch_high) | np.isnan(touch_low)
+    if untouched.any():
+        raise ValueError(f"{int(untouched.sum())} flagged bar(s) with no price inside the minute "
+                         f"({_minutes_et(bars, untouched)} ET) have no touch value under {source}")
+    out["touch_high"] = touch_high
+    out["touch_low"] = touch_low
+    return out, int(judged["high_flagged"].sum() + judged["low_flagged"].sum())
+
+
+def _minutes_et(bars: pd.DataFrame, mask: np.ndarray) -> str:
+    return ", ".join(pd.DatetimeIndex(bars.loc[mask, "ts"]).tz_convert(ET).strftime("%H:%M"))
 
 
 # ─── One side ─────────────────────────────────────────────────────────────
@@ -233,8 +277,35 @@ def _targets(record_side: dict) -> list[float]:
     return [float(t["price"]) for t in record_side["targets"][:MAX_TARGETS]]
 
 
+def _guides(record: dict, side: str) -> Optional[list[float]]:
+    """The map's ATR guides as prices, ``up`` and ``down`` together (the
+    ladder rule keeps those beyond the trigger). None when the map does not
+    give the side's guides: no ``guides`` on the record, a guides ``status``
+    that is not ok, or the status of the side's own direction (``up_status``
+    for a CALL, ``down_status`` for a PUT) not ok. A census record's guides
+    carry no status, as its map carries none: they are given. Each guide is a
+    price or a rung record with a ``price``; anything else raises."""
+    where = f"{record['symbol']} {record['day']}"
+    guides = record.get("guides")
+    if guides is None:
+        return None
+    if not isinstance(guides, dict) or "up" not in guides or "down" not in guides:
+        raise ValueError(f"{where}: the map's guides are not a record with 'up' and 'down'")
+    own = "up_status" if side == "CALL" else "down_status"
+    for key in ("status", own):
+        if key in guides and guides[key] != MAP_OK:
+            return None
+    prices = []
+    for guide in list(guides["up"]) + list(guides["down"]):
+        price = guide.get("price") if isinstance(guide, dict) else guide
+        if isinstance(price, bool) or not isinstance(price, (int, float)) or not math.isfinite(price):
+            raise ValueError(f"{where}: guide {guide!r} is not a price or a rung with a finite price")
+        prices.append(float(price))
+    return prices
+
+
 def _empty_row(symbol: str, day: str, side: str, record: dict, choices: dict, touch_source: str,
-               touch_flagged: Optional[int], n_bars: Optional[int]) -> dict:
+               touch_flagged: Optional[int], n_bars: Optional[int], ladder: str = rules.LADDER_BRIEF) -> dict:
     # A day whose map status is not ok may carry no atr and no sides: those values are NaN.
     record_side = (record.get("sides") or {}).get(side) or {"trigger": None, "stop": None, "targets": []}
     targets = _targets(record_side)
@@ -256,6 +327,8 @@ def _empty_row(symbol: str, day: str, side: str, record: dict, choices: dict, to
         slug = exit_slug(rule)
         row.update({f"{slug}_exit_bar": np.nan, f"{slug}_exit_price": np.nan, f"{slug}_exit_reason": "",
                     f"{slug}_r": np.nan, f"{slug}_max_rung": np.nan, f"{slug}_mfe_r": np.nan})
+    # The variants spec's columns, after main's so that main's keep their order.
+    row.update({"opened_through": np.nan, "ladder_rule": ladder, "ladder_source": ""})
     return row
 
 
@@ -264,17 +337,20 @@ def _price_or_nan(value) -> float:
 
 
 def run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touch_source: str,
-             touch_flagged: int) -> dict:
-    """One ledger row: the rules named in *choices* run in order (entry,
-    filter, stop, exits) over one side; the first reason not to trade is the
-    row's ``skip_reason`` and the rules after it do not run."""
-    row = _empty_row(record["symbol"], record["day"], side, record, choices, touch_source, touch_flagged, len(bars))
+             touch_flagged: int, ladder: str = rules.LADDER_BRIEF) -> dict:
+    """One ledger row: the rules named in *choices* and the *ladder* rule run
+    in order (entry, filter, stop, ladder, exits) over one side; the first
+    reason not to trade is the row's ``skip_reason`` and the rules after it
+    do not run."""
+    row = _empty_row(record["symbol"], record["day"], side, record, choices, touch_source, touch_flagged, len(bars),
+                     ladder)
     record_side = record["sides"][side]
     opposite = "PUT" if side == "CALL" else "CALL"
     trigger = record_side["trigger"]
     if trigger is None or not math.isfinite(trigger):
         row["skip_reason"] = "no_trigger"
         return row
+    row["opened_through"] = rules.opens_through(bars, side, float(trigger))
 
     entry = rules.ENTRY_RULES[choices["entry"]](bars, side, trigger=float(trigger))
     row["entry_status"] = entry.status
@@ -311,10 +387,14 @@ def run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touch
         row["skip_reason"] = stop.status
         return row
 
-    targets = _targets(record_side)
-    if not targets:
-        row["skip_reason"] = "no_targets"
+    # brief-v1 never reads the guides, so a default run does not parse them.
+    guides = _guides(record, side) if ladder != rules.LADDER_BRIEF else None
+    rungs = rules.LADDER_RULES[ladder](side, trigger=float(trigger), targets=_targets(record_side), guides=guides)
+    if rungs.status != "ok":
+        row["skip_reason"] = rungs.status
         return row
+    targets = list(rungs.targets)
+    row.update(ladder_source=rungs.source, **{f"T{i + 1}": price for i, price in enumerate(targets)})
 
     risk = rules.direction_sign(side) * (entry.fill - stop.stop)
     for rule in choices["exits"]:
@@ -350,7 +430,7 @@ def _git_commit() -> dict:
 
 
 def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_dir: Path,
-        argv: Optional[list[str]] = None, log=print) -> pd.DataFrame:
+        argv: Optional[list[str]] = None, log=print, ladder: str = rules.LADDER_BRIEF) -> pd.DataFrame:
     started = time.monotonic()
     maps = read_maps(maps_path)
     inputs: dict[str, str] = {}
@@ -372,20 +452,23 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
             status = map_status(record)
             if status != MAP_OK:
                 for side in SIDES:
-                    row = _empty_row(symbol, day, side, record, choices, touch_source, None, None)
+                    row = _empty_row(symbol, day, side, record, choices, touch_source, None, None, ladder)
                     row["skip_reason"] = status
                     rows.append(row)
                 continue
             if day not in sessions:
                 for side in SIDES:
-                    row = _empty_row(symbol, day, side, record, choices, touch_source, None, None)
+                    row = _empty_row(symbol, day, side, record, choices, touch_source, None, None, ladder)
                     row["skip_reason"] = "no_bars"
                     rows.append(row)
                 continue
-            touched, flagged = touch_columns(sessions[day], touch_source)
+            try:
+                touched, flagged = touch_columns(sessions[day], touch_source)
+            except ValueError as exc:  # the touch source refuses the session: name it
+                raise ValueError(f"{symbol} {day}: {exc}") from exc
             side_bars = rules.SideBars.from_frame(touched)
             for side in SIDES:
-                rows.append(run_side(side_bars, side, record, choices, touch_source, flagged))
+                rows.append(run_side(side_bars, side, record, choices, touch_source, flagged, ladder))
     ledger = pd.DataFrame(rows)
     out_dir.mkdir(parents=True, exist_ok=True)
     ledger.to_csv(out_dir / "trades.csv", index=False)
@@ -393,7 +476,7 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
     manifest = {
         "command": argv, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         **_git_commit(),
-        "rules": choices, "params": rules.PARAMS, "touch": touch_source,
+        "rules": choices, "ladder": ladder, "params": rules.PARAMS, "touch": touch_source,
         "inputs": inputs, "rows": int(len(ledger)), "traded_rows": int(ledger["traded"].sum()) if len(ledger) else 0,
         "wall_clock_s": round(elapsed, 3),
     }
@@ -479,6 +562,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--stop", required=True, choices=sorted(rules.STOP_RULES))
     p.add_argument("--exits", required=True, help="comma-separated exit rules, in ledger column order")
     p.add_argument("--touch", required=True, choices=TOUCH_SOURCES)
+    p.add_argument("--ladder", default=rules.LADDER_BRIEF, choices=sorted(rules.LADDER_RULES),
+                   help="the ladder the exits walk (default: the map's targets)")
     p.add_argument("--out", required=True, type=Path, help="output directory for trades.csv and manifest.json")
     return p
 
@@ -492,7 +577,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if len(set(exits)) != len(exits):
         _parser().error("--exits names a rule twice")
     choices = {"entry": args.entry, "filter": args.filter, "stop": args.stop, "exits": exits}
-    run(args.maps, args.bars_dir, choices, args.touch, args.out, argv=list(argv) if argv is not None else sys.argv[1:])
+    run(args.maps, args.bars_dir, choices, args.touch, args.out, argv=list(argv) if argv is not None else sys.argv[1:],
+        ladder=args.ladder)
     return 0
 
 
