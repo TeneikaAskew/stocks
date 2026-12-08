@@ -1,5 +1,5 @@
-"""The level study's entry, filter, stop, ladder and exit rules as versioned
-variants (FEAT-STRAT-001).
+"""The level study's entry, filter, stop and exit rules as versioned variants
+(FEAT-STRAT-001), and the ladders the exits walk.
 
 Spec: docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-rules.md
 (Design 1); the any-open entry and the ladders are the variants spec's
