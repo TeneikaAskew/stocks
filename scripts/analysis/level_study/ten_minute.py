@@ -149,7 +149,7 @@ ROW_COLUMNS = [
 
 # ─── Bars ─────────────────────────────────────────────────────────────────
 
-def read_bars(bars_dir: Path, symbol: str, months: set[str]) -> tuple[pd.DataFrame, list[Path]]:
+def read_volume_bars(bars_dir: Path, symbol: str, months: set[str]) -> tuple[pd.DataFrame, list[Path]]:
     """The stored bars of *symbol* for the YYYY-MM *months* the directory
     holds, with volume, ts ascending in UTC, and the files read."""
     files = [f for f in trades.bars_files(bars_dir, symbol) if f.stem[len(symbol) + 1:] in months]
@@ -610,7 +610,7 @@ def run(trades_path: Path, bars_dir: Path, touch: str, out_dir: Path, log=None) 
     input_files = [Path(trades_path)]
     rows: list[dict] = []
     for symbol, group in traded.groupby("symbol", sort=True):
-        bars, files = read_bars(bars_dir, symbol, _months_with_history(group["day"]))
+        bars, files = read_volume_bars(bars_dir, symbol, _months_with_history(group["day"]))
         input_files += files
         store = SymbolBars(bars)
         sessions: dict[str, Session] = {}
