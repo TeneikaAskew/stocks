@@ -1,0 +1,63 @@
+The level study, ten minutes after the fill (touch source: touch-extremes-v1)
+traded rows: 3609; read: 3609; fewer than 10 bars after the fill bar: 0
+resolved by ten minutes: 245 (T1 166, stop 79)
+still open: 3364
+Every figure below is over the still-open rows only.
+
+T1 reach of the still-open rows
+  2017-2022  n  1940  reach 0.326
+  2023-2026  n  1424  reach 0.320
+  all years  n  3364  reach 0.323
+
+Correlation of each reading with the eventual T1 hit: at entry, at ten minutes (n)
+  2017-2022
+    dist_left          -0.342 (1940)   -0.400 (1940)
+    move_since_entry      NaN (1940)   +0.220 (1940)
+    last5              +0.074 (1267)   +0.166 (1940)
+    ema9_20            +0.108 (1940)   +0.239 (1940)
+    rsi14              +0.107 (1940)   +0.243 (1940)
+    relvol5            +0.059 (1940)   +0.086 (1940)
+    vwap_dist          +0.072 (1940)   +0.204 (1940)
+  2023-2026
+    dist_left          -0.320 (1424)   -0.398 (1424)
+    move_since_entry      NaN (1424)   +0.244 (1424)
+    last5              +0.103 (976)   +0.174 (1424)
+    ema9_20            +0.056 (1424)   +0.262 (1424)
+    rsi14              +0.060 (1424)   +0.259 (1424)
+    relvol5            +0.032 (1424)   +0.061 (1424)
+    vwap_dist          +0.046 (1424)   +0.201 (1424)
+
+Walk-forward, standardised logistic regression, C 1.0: trained on 2017-2022 (1940 rows, 632 reached T1), scored on 2023-2026 (1424 rows, 455 reached T1); 0 still-open rows lack a feature
+  status: ok
+  geometry at entry                        AUC 0.710  Brier 0.1929
+  geometry and indicators at entry         AUC 0.711  Brier 0.1928
+  geometry at ten minutes                  AUC 0.780  Brier 0.1721
+  geometry and indicators at ten minutes   AUC 0.783  Brier 0.1710
+  indicators alone at ten minutes          AUC 0.668  Brier 0.2021
+  AUC gain from the indicators at ten minutes: +0.003 (95% bootstrap interval -0.002 to +0.008; 2000 of 2000 draws, seed 20261130)
+
+Warning rule: at the ten-minute bar, ema9_20 below 0.0 and rsi14 below 50.0; exit at the open of the ten-minute bar; hold is t1-or-loss-v1: T1, the stop or the close
+symbol period      open unavail      n warned   hold R  with exit     diff       se  reach warned  reach unwarned
+ALL    2017-2022   1940       0   1940    251   +0.009     +0.010   +0.002    0.006         0.171           0.349
+ALL    2023-2025   1072       0   1072    120   +0.067     +0.071   +0.004    0.007         0.100           0.342
+ALL    2026         352       0    352     33   +0.009     +0.025   +0.015    0.011         0.121           0.354
+ALL    all years   3364       0   3364    404   +0.027     +0.031   +0.004    0.005         0.146           0.347
+IWM    2017-2022    614       0    614     86   -0.025     -0.013   +0.013    0.010         0.128           0.347
+IWM    2023-2025    379       0    379     46   -0.018     -0.011   +0.007    0.011         0.043           0.342
+IWM    2026         114       0    114      4   -0.022     -0.007   +0.015    0.008         0.000           0.345
+IWM    all years   1107       0   1107    136   -0.022     -0.011   +0.011    0.007         0.096           0.345
+QQQ    2017-2022    746       0    746     97   +0.018     +0.018   -0.000    0.010         0.175           0.331
+QQQ    2023-2025    372       0    372     39   +0.100     +0.105   +0.005    0.014         0.103           0.336
+QQQ    2026         119       0    119     16   +0.021     +0.051   +0.030    0.020         0.062           0.350
+QQQ    all years   1237       0   1237    152   +0.043     +0.047   +0.004    0.008         0.145           0.335
+SPY    2017-2022    580       0    580     68   +0.032     +0.025   -0.007    0.013         0.221           0.373
+SPY    2023-2025    321       0    321     35   +0.129     +0.129   +0.000    0.014         0.171           0.350
+SPY    2026         119       0    119     13   +0.028     +0.028   +0.000    0.023         0.231           0.368
+SPY    all years   1020       0   1020    116   +0.062     +0.058   -0.004    0.009         0.207           0.365
+
+Decision (no exit rule ships whatever this says): met
+  the status line may quote the warned and unwarned reach rates only if warned is below unwarned in 2017-2022, 2023-2025 and 2026, with at least 30 warned trades in each of the two later periods
+  2017-2022  warned   251 reach 0.171  unwarned  1689 reach 0.349  met
+  2023-2025  warned   120 reach 0.100  unwarned   952 reach 0.342  met
+  2026       warned    33 reach 0.121  unwarned   319 reach 0.354  met
+  the Phase 3 status line may quote the warned and unwarned T1 reach rates

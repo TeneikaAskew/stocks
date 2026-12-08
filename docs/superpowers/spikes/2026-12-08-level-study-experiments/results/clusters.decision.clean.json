@@ -1,0 +1,336 @@
+{
+ "rule": "Design 3: morning touches (before 11:00 ET) of clusters that contain the prior-month midpoint",
+ "thresholds": {
+  "z_min": 2.0,
+  "min_entries": 100,
+  "control_z_below": 2.0
+ },
+ "min_entries_read_from": "PM50 cluster, before 11:00, 2023-2026, the touch fill",
+ "numbers": {
+  "touch": {
+   "pm50_2017_2022": {
+    "entries": 208,
+    "mean_r": 0.208256825636091,
+    "se": 0.08602786180098056,
+    "z": 2.420806716292433
+   },
+   "pm50_2023_2026": {
+    "entries": 169,
+    "mean_r": 0.2974221032854587,
+    "se": 0.09737523525261355,
+    "z": 3.0543916275414174
+   },
+   "control_2023_2026": {
+    "entries": 3890,
+    "mean_r": 0.010670976495226876,
+    "se": 0.0189944253227381,
+    "z": 0.5617951748428378
+   }
+  },
+  "next-open": {
+   "pm50_2017_2022": {
+    "entries": 208,
+    "mean_r": 0.147541914776677,
+    "se": 0.0832870886127753,
+    "z": 1.7714860398427439
+   },
+   "pm50_2023_2026": {
+    "entries": 166,
+    "mean_r": 0.323986829182397,
+    "se": 0.10225561128804639,
+    "z": 3.1684014706024337
+   },
+   "control_2023_2026": {
+    "entries": 3858,
+    "mean_r": 0.008863981576045855,
+    "se": 0.02031044068647584,
+    "z": 0.4364248768835496
+   }
+  }
+ },
+ "conditions": [
+  {
+   "condition": 1,
+   "text": "mean R is above zero in 2017 to 2022 under both fills",
+   "result": "met"
+  },
+  {
+   "condition": 2,
+   "text": "mean R is above zero in 2023 to 2026 under both fills, with z at or above 2.0 under the touch fill and at least 100 entries",
+   "result": "met"
+  },
+  {
+   "condition": 3,
+   "text": "the control (morning touches of other clusters) has a lower mean R than the prior-month clusters in 2023 to 2026 under both fills, and its own z there is below 2.0",
+   "result": "met"
+  }
+ ],
+ "result": "met",
+ "what_follows": "a log-only tracker is proposed in its own spec; nothing trades on it",
+ "reported_without_threshold": {
+  "touch": [
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2026",
+    "entries": 75,
+    "mean_r": 0.188222989826313,
+    "se": 0.14943899154138163,
+    "z": 1.2595306478242096,
+    "resolved": 72,
+    "points_over_no_memory_resolved": 8.49281952589141,
+    "points_over_no_memory_all": 6.489271531503582
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2017",
+    "entries": 43,
+    "mean_r": -0.11641911527766545,
+    "se": 0.1757689187684443,
+    "z": -0.6623418753063759,
+    "resolved": 43,
+    "points_over_no_memory_resolved": -0.4577374189782546,
+    "points_over_no_memory_all": -0.4577374189782546
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2018",
+    "entries": 27,
+    "mean_r": 0.21316586118072836,
+    "se": 0.22787496225249096,
+    "z": 0.9354509994149135,
+    "resolved": 26,
+    "points_over_no_memory_resolved": 6.9074179716649695,
+    "points_over_no_memory_all": 5.8799827381464995
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2019",
+    "entries": 26,
+    "mean_r": 0.6419784254748966,
+    "se": 0.30060816484160713,
+    "z": 2.135598764634887,
+    "resolved": 25,
+    "points_over_no_memory_resolved": 22.559802805351627,
+    "points_over_no_memory_all": 20.024901178800487
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2020",
+    "entries": 31,
+    "mean_r": 0.26139229924801516,
+    "se": 0.2267759748316595,
+    "z": 1.1526454662671037,
+    "resolved": 30,
+    "points_over_no_memory_resolved": 10.466706974827655,
+    "points_over_no_memory_all": 8.583684919375617
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2021",
+    "entries": 35,
+    "mean_r": 0.2497634135267729,
+    "se": 0.18520700857862477,
+    "z": 1.3485635097914905,
+    "resolved": 35,
+    "points_over_no_memory_resolved": 13.886059776150095,
+    "points_over_no_memory_all": 13.886059776150095
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2022",
+    "entries": 46,
+    "mean_r": 0.1963400788020444,
+    "se": 0.1831518683895192,
+    "z": 1.0720069662870002,
+    "resolved": 46,
+    "points_over_no_memory_resolved": 5.741649531241383,
+    "points_over_no_memory_all": 5.741649531241383
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2023",
+    "entries": 24,
+    "mean_r": 0.41381301400746584,
+    "se": 0.2097652983345208,
+    "z": 1.9727429526858267,
+    "resolved": 23,
+    "points_over_no_memory_resolved": 21.029497273043223,
+    "points_over_no_memory_all": 18.9507670174985
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2024",
+    "entries": 40,
+    "mean_r": 0.3086386615524421,
+    "se": 0.20124474823369237,
+    "z": 1.5336482778374925,
+    "resolved": 39,
+    "points_over_no_memory_resolved": 14.253472499534553,
+    "points_over_no_memory_all": 12.873326163236692
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2025",
+    "entries": 30,
+    "mean_r": 0.4623517473330725,
+    "se": 0.2531638214056633,
+    "z": 1.826294708169268,
+    "resolved": 30,
+    "points_over_no_memory_resolved": 16.4506012091562,
+    "points_over_no_memory_all": 16.4506012091562
+   }
+  ],
+  "next-open": [
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2026",
+    "entries": 74,
+    "mean_r": 0.2342476910354776,
+    "se": 0.16018907889873646,
+    "z": 1.4623199823975348,
+    "resolved": 71,
+    "points_over_no_memory_resolved": 8.873379954530131,
+    "points_over_no_memory_all": 7.146866142850106
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2017",
+    "entries": 43,
+    "mean_r": -0.13532552253853095,
+    "se": 0.18098494881054938,
+    "z": -0.7477169976172239,
+    "resolved": 43,
+    "points_over_no_memory_resolved": -3.726384095063967,
+    "points_over_no_memory_all": -3.726384095063967
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2018",
+    "entries": 27,
+    "mean_r": 0.20303419123810884,
+    "se": 0.23403890610348613,
+    "z": 0.8675232448246541,
+    "resolved": 26,
+    "points_over_no_memory_resolved": 7.1041897920058545,
+    "points_over_no_memory_all": 6.055437532593732
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2019",
+    "entries": 26,
+    "mean_r": 0.5548376663786077,
+    "se": 0.285069149409238,
+    "z": 1.9463265931386242,
+    "resolved": 25,
+    "points_over_no_memory_resolved": 20.53415071280516,
+    "points_over_no_memory_all": 17.944936926723344
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2020",
+    "entries": 31,
+    "mean_r": 0.18747964891277055,
+    "se": 0.21454725447132944,
+    "z": 0.8738384901486772,
+    "resolved": 30,
+    "points_over_no_memory_resolved": 9.263702892156884,
+    "points_over_no_memory_all": 7.374476167203553
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2021",
+    "entries": 35,
+    "mean_r": 0.2274603102230273,
+    "se": 0.1861905797040144,
+    "z": 1.2216531608882633,
+    "resolved": 35,
+    "points_over_no_memory_resolved": 11.950146367423287,
+    "points_over_no_memory_all": 11.950146367423287
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2022",
+    "entries": 46,
+    "mean_r": 0.0614572452028493,
+    "se": 0.16407485181524722,
+    "z": 0.374568341966579,
+    "resolved": 46,
+    "points_over_no_memory_resolved": 2.8585985364947,
+    "points_over_no_memory_all": 2.8585985364947
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2023",
+    "entries": 24,
+    "mean_r": 0.572043679098347,
+    "se": 0.27993797565603146,
+    "z": 2.043465799014118,
+    "resolved": 23,
+    "points_over_no_memory_resolved": 20.686668296739047,
+    "points_over_no_memory_all": 18.616210075861233
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2024",
+    "entries": 38,
+    "mean_r": 0.3396413135326075,
+    "se": 0.20312423440094277,
+    "z": 1.6720866150426763,
+    "resolved": 37,
+    "points_over_no_memory_resolved": 14.825513162649944,
+    "points_over_no_memory_all": 13.516404002563503
+   },
+   {
+    "kind": "PM50 cluster",
+    "window": "before 11:00",
+    "symbol": "ALL",
+    "period": "2025",
+    "entries": 30,
+    "mean_r": 0.3270688765017715,
+    "se": 0.22597585990801722,
+    "z": 1.4473620174956028,
+    "resolved": 30,
+    "points_over_no_memory_resolved": 15.950454604974917,
+    "points_over_no_memory_all": 15.950454604974917
+   }
+  ]
+ }
+}

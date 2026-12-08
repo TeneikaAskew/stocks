@@ -1,0 +1,598 @@
+{
+  "periods": {
+    "choose": "2017-2022",
+    "score": [
+      "2023-2025",
+      "2026"
+    ]
+  },
+  "r": {
+    "exit_rule": "ratchet-v1",
+    "stop_rule": "structural-v1",
+    "touch_source": "touch-extremes-v1"
+  },
+  "ledgers": {
+    "baseline": {
+      "rows": 14976,
+      "traded_rows": 3609,
+      "entry_rule": [
+        "confirmed-close-v1"
+      ],
+      "ladder_rule": [
+        "brief-v1"
+      ],
+      "stop_rule": [
+        "structural-v1"
+      ],
+      "touch_source": [
+        "touch-extremes-v1"
+      ],
+      "trades": "<scratch>/exp-1208/v-clean/trades.csv"
+    },
+    "variant": {
+      "rows": 14976,
+      "traded_rows": 4149,
+      "entry_rule": [
+        "confirmed-close-any-open-v1"
+      ],
+      "ladder_rule": [
+        "brief-v1"
+      ],
+      "stop_rule": [
+        "structural-v1"
+      ],
+      "touch_source": [
+        "touch-extremes-v1"
+      ],
+      "trades": "<scratch>/exp-1208/v-anyopen/trades.csv"
+    }
+  },
+  "rules": {
+    "card_rates": {
+      "rule": "Rule 1, card rates (program E-D)",
+      "ledger": "baseline",
+      "outcome": "met",
+      "reason": "the buckets keep their order in all three periods and each bucket's rate is within 10 points (2023-2025) and 15 points (2026) of its 2017-2022 rate",
+      "if_met": "the card shows the pooled rate of all years with its count, labelled as conditional on entering",
+      "if_not_met": "the card shows no rate",
+      "rates": {
+        "2017-2022": {
+          "under 0.30": {
+            "n": 278,
+            "reached": 177,
+            "t1_reach": 0.6366906474820144
+          },
+          "0.30 to 0.60": {
+            "n": 1098,
+            "reached": 454,
+            "t1_reach": 0.4134790528233151
+          },
+          "over 0.60": {
+            "n": 701,
+            "reached": 90,
+            "t1_reach": 0.12838801711840228
+          }
+        },
+        "2023-2025": {
+          "under 0.30": {
+            "n": 141,
+            "reached": 83,
+            "t1_reach": 0.5886524822695035
+          },
+          "0.30 to 0.60": {
+            "n": 603,
+            "reached": 252,
+            "t1_reach": 0.417910447761194
+          },
+          "over 0.60": {
+            "n": 411,
+            "reached": 60,
+            "t1_reach": 0.145985401459854
+          }
+        },
+        "2026": {
+          "under 0.30": {
+            "n": 50,
+            "reached": 30,
+            "t1_reach": 0.6
+          },
+          "0.30 to 0.60": {
+            "n": 182,
+            "reached": 82,
+            "t1_reach": 0.45054945054945056
+          },
+          "over 0.60": {
+            "n": 145,
+            "reached": 25,
+            "t1_reach": 0.1724137931034483
+          }
+        },
+        "all years": {
+          "under 0.30": {
+            "n": 469,
+            "reached": 290,
+            "t1_reach": 0.6183368869936035
+          },
+          "0.30 to 0.60": {
+            "n": 1883,
+            "reached": 788,
+            "t1_reach": 0.4184811471056824
+          },
+          "over 0.60": {
+            "n": 1257,
+            "reached": 175,
+            "t1_reach": 0.13922036595067622
+          }
+        }
+      },
+      "checks": [
+        {
+          "check": "trades in bucket",
+          "period": "2017-2022",
+          "bucket": "under 0.30",
+          "value": 278,
+          "comparison": ">=",
+          "threshold": 100,
+          "passed": true
+        },
+        {
+          "check": "trades in bucket",
+          "period": "2017-2022",
+          "bucket": "0.30 to 0.60",
+          "value": 1098,
+          "comparison": ">=",
+          "threshold": 100,
+          "passed": true
+        },
+        {
+          "check": "trades in bucket",
+          "period": "2017-2022",
+          "bucket": "over 0.60",
+          "value": 701,
+          "comparison": ">=",
+          "threshold": 100,
+          "passed": true
+        },
+        {
+          "check": "trades in bucket",
+          "period": "2023-2025",
+          "bucket": "under 0.30",
+          "value": 141,
+          "comparison": ">=",
+          "threshold": 100,
+          "passed": true
+        },
+        {
+          "check": "trades in bucket",
+          "period": "2023-2025",
+          "bucket": "0.30 to 0.60",
+          "value": 603,
+          "comparison": ">=",
+          "threshold": 100,
+          "passed": true
+        },
+        {
+          "check": "trades in bucket",
+          "period": "2023-2025",
+          "bucket": "over 0.60",
+          "value": 411,
+          "comparison": ">=",
+          "threshold": 100,
+          "passed": true
+        },
+        {
+          "check": "trades in bucket",
+          "period": "2026",
+          "bucket": "under 0.30",
+          "value": 50,
+          "comparison": ">=",
+          "threshold": 1,
+          "passed": true
+        },
+        {
+          "check": "trades in bucket",
+          "period": "2026",
+          "bucket": "0.30 to 0.60",
+          "value": 182,
+          "comparison": ">=",
+          "threshold": 1,
+          "passed": true
+        },
+        {
+          "check": "trades in bucket",
+          "period": "2026",
+          "bucket": "over 0.60",
+          "value": 145,
+          "comparison": ">=",
+          "threshold": 1,
+          "passed": true
+        },
+        {
+          "check": "bucket order",
+          "period": "2017-2022",
+          "above": "under 0.30",
+          "below": "0.30 to 0.60",
+          "value": 0.6366906474820144,
+          "comparison": ">",
+          "threshold": 0.4134790528233151,
+          "passed": true
+        },
+        {
+          "check": "bucket order",
+          "period": "2017-2022",
+          "above": "0.30 to 0.60",
+          "below": "over 0.60",
+          "value": 0.4134790528233151,
+          "comparison": ">",
+          "threshold": 0.12838801711840228,
+          "passed": true
+        },
+        {
+          "check": "bucket order",
+          "period": "2023-2025",
+          "above": "under 0.30",
+          "below": "0.30 to 0.60",
+          "value": 0.5886524822695035,
+          "comparison": ">",
+          "threshold": 0.417910447761194,
+          "passed": true
+        },
+        {
+          "check": "bucket order",
+          "period": "2023-2025",
+          "above": "0.30 to 0.60",
+          "below": "over 0.60",
+          "value": 0.417910447761194,
+          "comparison": ">",
+          "threshold": 0.145985401459854,
+          "passed": true
+        },
+        {
+          "check": "bucket order",
+          "period": "2026",
+          "above": "under 0.30",
+          "below": "0.30 to 0.60",
+          "value": 0.6,
+          "comparison": ">",
+          "threshold": 0.45054945054945056,
+          "passed": true
+        },
+        {
+          "check": "bucket order",
+          "period": "2026",
+          "above": "0.30 to 0.60",
+          "below": "over 0.60",
+          "value": 0.45054945054945056,
+          "comparison": ">",
+          "threshold": 0.1724137931034483,
+          "passed": true
+        },
+        {
+          "check": "rate within points of 2017-2022",
+          "period": "2023-2025",
+          "bucket": "under 0.30",
+          "rate": 0.5886524822695035,
+          "rate_2017_2022": 0.6366906474820144,
+          "value": 0.04803816521251092,
+          "comparison": "<=",
+          "threshold": 0.1,
+          "passed": true
+        },
+        {
+          "check": "rate within points of 2017-2022",
+          "period": "2023-2025",
+          "bucket": "0.30 to 0.60",
+          "rate": 0.417910447761194,
+          "rate_2017_2022": 0.4134790528233151,
+          "value": 0.004431394937878919,
+          "comparison": "<=",
+          "threshold": 0.1,
+          "passed": true
+        },
+        {
+          "check": "rate within points of 2017-2022",
+          "period": "2023-2025",
+          "bucket": "over 0.60",
+          "rate": 0.145985401459854,
+          "rate_2017_2022": 0.12838801711840228,
+          "value": 0.01759738434145172,
+          "comparison": "<=",
+          "threshold": 0.1,
+          "passed": true
+        },
+        {
+          "check": "rate within points of 2017-2022",
+          "period": "2026",
+          "bucket": "under 0.30",
+          "rate": 0.6,
+          "rate_2017_2022": 0.6366906474820144,
+          "value": 0.03669064748201445,
+          "comparison": "<=",
+          "threshold": 0.15,
+          "passed": true
+        },
+        {
+          "check": "rate within points of 2017-2022",
+          "period": "2026",
+          "bucket": "0.30 to 0.60",
+          "rate": 0.45054945054945056,
+          "rate_2017_2022": 0.4134790528233151,
+          "value": 0.03707039772613546,
+          "comparison": "<=",
+          "threshold": 0.15,
+          "passed": true
+        },
+        {
+          "check": "rate within points of 2017-2022",
+          "period": "2026",
+          "bucket": "over 0.60",
+          "rate": 0.1724137931034483,
+          "rate_2017_2022": 0.12838801711840228,
+          "value": 0.044025775985046006,
+          "comparison": "<=",
+          "threshold": 0.15,
+          "passed": true
+        }
+      ]
+    },
+    "opened_through": {
+      "rule": "Rule 2, opened-through sessions",
+      "ledger": "variant (confirmed-close-any-open-v1) and baseline",
+      "outcome": "met",
+      "reason": "a candidate whose cohort is above zero in both scoring periods with at least 100 trades in 2023-2025 and R per day at or above the baseline's: it goes to the owner as a proposal for a flagged resolver change",
+      "candidate": true,
+      "cohort": {
+        "2017-2022": {
+          "n": 373,
+          "mean_r": 0.012988987206504625,
+          "se": 0.05149814525245033
+        },
+        "2023-2025": {
+          "n": 134,
+          "mean_r": 0.30895403569151475,
+          "se": 0.11962753510624076
+        },
+        "2026": {
+          "n": 33,
+          "mean_r": 0.3968068879735079,
+          "se": 0.21140353262289208
+        }
+      },
+      "r_per_day": {
+        "2017-2022": {
+          "variant": {
+            "traded_rows": 2450,
+            "sum_r": 95.89667239542572,
+            "measured_sessions": 4122,
+            "r_per_day": 0.0232645978640043,
+            "sessions_without_map": 408,
+            "sessions_without_bars": 0
+          },
+          "baseline": {
+            "traded_rows": 2077,
+            "sum_r": 91.05178016739949,
+            "measured_sessions": 4122,
+            "r_per_day": 0.022089223718437526,
+            "sessions_without_map": 408,
+            "sessions_without_bars": 0
+          }
+        },
+        "2023-2025": {
+          "variant": {
+            "traded_rows": 1289,
+            "sum_r": 126.99502981977227,
+            "measured_sessions": 2220,
+            "r_per_day": 0.0572049683872848,
+            "sessions_without_map": 36,
+            "sessions_without_bars": 0
+          },
+          "baseline": {
+            "traded_rows": 1155,
+            "sum_r": 85.59518903710931,
+            "measured_sessions": 2220,
+            "r_per_day": 0.03855639145815735,
+            "sessions_without_map": 36,
+            "sessions_without_bars": 0
+          }
+        },
+        "2026": {
+          "variant": {
+            "traded_rows": 410,
+            "sum_r": 45.85517593057436,
+            "measured_sessions": 702,
+            "r_per_day": 0.06532076343386661,
+            "sessions_without_map": 0,
+            "sessions_without_bars": 0
+          },
+          "baseline": {
+            "traded_rows": 377,
+            "sum_r": 32.7605486274486,
+            "measured_sessions": 702,
+            "r_per_day": 0.04666744818724872,
+            "sessions_without_map": 0,
+            "sessions_without_bars": 0
+          }
+        }
+      },
+      "checks": [
+        {
+          "check": "cohort mean R above zero",
+          "period": "2017-2022",
+          "value": 0.012988987206504625,
+          "comparison": ">",
+          "threshold": 0,
+          "passed": true
+        },
+        {
+          "check": "cohort trades",
+          "period": "2023-2025",
+          "value": 134,
+          "comparison": ">=",
+          "threshold": 100,
+          "passed": true
+        },
+        {
+          "check": "cohort mean R above zero",
+          "period": "2023-2025",
+          "value": 0.30895403569151475,
+          "comparison": ">",
+          "threshold": 0,
+          "passed": true
+        },
+        {
+          "check": "cohort mean R above zero",
+          "period": "2026",
+          "value": 0.3968068879735079,
+          "comparison": ">",
+          "threshold": 0,
+          "passed": true
+        },
+        {
+          "check": "R per day at or above the baseline's",
+          "period": "2023-2025",
+          "value": 0.0572049683872848,
+          "comparison": ">=",
+          "threshold": 0.03855639145815735,
+          "passed": true
+        },
+        {
+          "check": "R per day at or above the baseline's",
+          "period": "2026",
+          "value": 0.06532076343386661,
+          "comparison": ">=",
+          "threshold": 0.04666744818724872,
+          "passed": true
+        }
+      ]
+    },
+    "blank_cards": {
+      "rule": "Rule 3, blank cards (program E-E)",
+      "ledger": "variant (guides-on-blank-v1) and baseline",
+      "outcome": "not evaluable",
+      "reason": "the variant ledger's entry_rule is ['confirmed-close-any-open-v1'], not ['confirmed-close-v1']; the variant ledger's ladder_rule is ['brief-v1'], not ['guides-on-blank-v1']",
+      "card": "whatever the numbers: a guide on a blank card is labelled a guide, the structural T1 stays blank, and T1 stays the scored target",
+      "cohort": {
+        "2017-2022": {
+          "n": 0,
+          "mean_r": null,
+          "se": null,
+          "t1_reach": null
+        },
+        "2023-2025": {
+          "n": 0,
+          "mean_r": null,
+          "se": null,
+          "t1_reach": null
+        },
+        "2026": {
+          "n": 0,
+          "mean_r": null,
+          "se": null,
+          "t1_reach": null
+        }
+      },
+      "pooled": {
+        "2017-2022": {
+          "n": 2450,
+          "mean_r": 0.03914149893690846,
+          "se": 0.024312822743033296
+        },
+        "2023-2025": {
+          "n": 1289,
+          "mean_r": 0.09852213329695289,
+          "se": 0.0332009846517278
+        },
+        "2026": {
+          "n": 410,
+          "mean_r": 0.111841892513596,
+          "se": 0.05981004097793566
+        }
+      },
+      "r_per_day": {
+        "2017-2022": {
+          "variant": {
+            "traded_rows": 2450,
+            "sum_r": 95.89667239542572,
+            "measured_sessions": 4122,
+            "r_per_day": 0.0232645978640043,
+            "sessions_without_map": 408,
+            "sessions_without_bars": 0
+          },
+          "baseline": {
+            "traded_rows": 2077,
+            "sum_r": 91.05178016739949,
+            "measured_sessions": 4122,
+            "r_per_day": 0.022089223718437526,
+            "sessions_without_map": 408,
+            "sessions_without_bars": 0
+          }
+        },
+        "2023-2025": {
+          "variant": {
+            "traded_rows": 1289,
+            "sum_r": 126.99502981977227,
+            "measured_sessions": 2220,
+            "r_per_day": 0.0572049683872848,
+            "sessions_without_map": 36,
+            "sessions_without_bars": 0
+          },
+          "baseline": {
+            "traded_rows": 1155,
+            "sum_r": 85.59518903710931,
+            "measured_sessions": 2220,
+            "r_per_day": 0.03855639145815735,
+            "sessions_without_map": 36,
+            "sessions_without_bars": 0
+          }
+        },
+        "2026": {
+          "variant": {
+            "traded_rows": 410,
+            "sum_r": 45.85517593057436,
+            "measured_sessions": 702,
+            "r_per_day": 0.06532076343386661,
+            "sessions_without_map": 0,
+            "sessions_without_bars": 0
+          },
+          "baseline": {
+            "traded_rows": 377,
+            "sum_r": 32.7605486274486,
+            "measured_sessions": 702,
+            "r_per_day": 0.04666744818724872,
+            "sessions_without_map": 0,
+            "sessions_without_bars": 0
+          }
+        }
+      },
+      "checks": [
+        {
+          "check": "pooled R per day at or above the baseline's",
+          "period": "2017-2022",
+          "value": 0.0232645978640043,
+          "comparison": ">=",
+          "threshold": 0.022089223718437526,
+          "passed": true,
+          "below_baseline": false
+        },
+        {
+          "check": "pooled R per day at or above the baseline's",
+          "period": "2023-2025",
+          "value": 0.0572049683872848,
+          "comparison": ">=",
+          "threshold": 0.03855639145815735,
+          "passed": true,
+          "below_baseline": false
+        },
+        {
+          "check": "pooled R per day at or above the baseline's",
+          "period": "2026",
+          "value": 0.06532076343386661,
+          "comparison": ">=",
+          "threshold": 0.04666744818724872,
+          "passed": true,
+          "below_baseline": false
+        }
+      ]
+    }
+  }
+}
