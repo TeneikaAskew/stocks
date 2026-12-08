@@ -189,9 +189,9 @@ def test_session_bars_end_at_the_exchange_close():
         trades.session_bars(frame, "2024-11-28")  # Thanksgiving: not a session
 
 
-# ─── 7a. The variants: clean bars, the any-open entry, the ladders ────────
+# ─── 7a. The variants: clean bars, the any-open entry, the ladders, #2190 ──
 #
-# Spec: the level study variants spec (Design 1, 2 and 3). The sessions below are written by
+# Spec: the level study variants spec (Design 1, 2, 3 and 5). The sessions below are written by
 # hand: one bar a minute from 09:30 ET to the close, each (open, high, low, close).
 
 # The ledger's columns on main (92aebe35), in order. The variants spec adds three after them.
@@ -525,6 +525,46 @@ def test_a_default_run_keeps_mains_columns_and_adds_the_three_after_them(tmp_pat
     assert manifest["ladder"] == "brief-v1"
     assert list(ledger.opened_through) == [False, False] and set(ledger.ladder_rule) == {"brief-v1"}
     assert ledger.ladder_source.isna().all()   # neither side of the fixture reaches the ladder
+
+
+def test_a_symbol_with_no_tradable_day_reads_no_bars(tmp_path):
+    """#2190: a maps ledger whose only record for a symbol is session_bars_unavailable, run
+    against an empty bars directory, writes that day's two rows with the map's status as their
+    reason. The rows of non-tradable days come from the maps; bars are read for tradable days."""
+    maps, bars = _write_inputs(tmp_path / "in", {}, [
+        {"symbol": "XYZ", "day": "2026-11-17", "status": "session_bars_unavailable", "atr": None, "sides": None}])
+    assert list(bars.iterdir()) == []
+    ledger, manifest = _run_trades(tmp_path / "out", maps=maps, bars=bars)
+    assert len(ledger) == 2 and manifest["rows"] == 2 and manifest["traded_rows"] == 0
+    assert list(ledger.side) == ["CALL", "PUT"] and set(ledger.symbol) == {"XYZ"} and set(ledger.day) == {"2026-11-17"}
+    assert set(ledger.skip_reason) == {"session_bars_unavailable"} and set(ledger.entry_status) == {"not_run"}
+    assert ledger.n_bars.isna().all() and ledger.opened_through.isna().all() and not ledger.traded.any()
+    assert [key for key in manifest["inputs"] if key.endswith(".parquet")] == []
+
+
+def test_a_tradable_day_with_no_bar_file_still_raises(tmp_path):
+    """#2190: only a day with no map to trade is exempt. A tradable day whose month has no bar
+    file raises, alone or beside months that have one."""
+    tradable = _map("ABC", "2026-11-17", CALL_SIDE, PUT_SIDE)
+    maps, bars = _write_inputs(tmp_path / "empty", {}, [tradable])
+    with pytest.raises(FileNotFoundError):
+        _run_trades(tmp_path / "out1", maps=maps, bars=bars)
+    # The census schema carries no status: each record is a map, so it is tradable too.
+    assert "status" not in tradable
+    maps, bars = _write_inputs(tmp_path / "status", {}, [dict(tradable, status="ok")])
+    with pytest.raises(FileNotFoundError):
+        _run_trades(tmp_path / "out2", maps=maps, bars=bars)
+    # November has a file, December has none, and a December day can be traded.
+    maps, bars = _write_inputs(tmp_path / "mixed", {("ABC", "2026-11-17"): _steps((390, 100.0))},
+                               [tradable, _map("ABC", "2026-12-01", CALL_SIDE, PUT_SIDE)])
+    with pytest.raises(FileNotFoundError, match="2026-12"):
+        _run_trades(tmp_path / "out3", maps=maps, bars=bars)
+    # The same December day with no map to trade reads no December file.
+    maps, bars = _write_inputs(tmp_path / "exempt", {("ABC", "2026-11-17"): _steps((390, 100.0))},
+                               [tradable, _map("ABC", "2026-12-01", CALL_SIDE, PUT_SIDE, status="session_bars_unavailable")])
+    ledger, manifest = _run_trades(tmp_path / "out4", maps=maps, bars=bars)
+    assert len(ledger) == 4 and list(ledger[ledger.day == "2026-12-01"].skip_reason) == ["session_bars_unavailable"] * 2
+    assert sorted(Path(key).name for key in manifest["inputs"]) == ["ABC-2026-11.parquet", "ABC.jsonl"]
 
 
 # ─── 7b. aggregate ────────────────────────────────────────────────────────
