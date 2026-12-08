@@ -17,7 +17,7 @@ done_when:
   - "The PR body gives, from the code that merges: the hermetic replay of item 6's three stored sessions as a table of every fire with its entry price, target, time stop, exit minute, exit reason and return percent; the same fires' minutes beside the 15 live signal_alerts rows of 2026-12-01 (read-only query, run id named), counted as same minute and direction, live only and replay only, with the sentence that the live monitor decides on the forming bar at poll time and the replay on the stored final bar; and the measured seconds of the replay of one session a ticker before and after the change"
   - "make test passes on the PR head with gcp/schema.sql, gcp/deploy.sh, lib/config.py, lib/bar_prints.py, lib/strat_levels.py, gcp/premarket_playbook_resolver.py and every file under gcp/fetchers/ not in the PR's diff; the diff of gcp/signal_monitor.py is limited to _check_exits, _persist_signal_alert, fire_alert, the two new methods and imports, and run_loop is unchanged"
   - "02-FEATURE-CATALOG FEAT-SIGNAL-001 record shows Status and Last reviewed for this PR, 12-PR-ISSUE-TRACEABILITY lists it, 03-SITE-TRACEABILITY's implementation-source note for (FEAT-SIGNAL-001, SIGNALS-04) carries the source identity with docs/review-evidence/site-source-snapshot.json verified, the branch run of python3 scripts/maintenance/docs_audit.py reports nothing that origin/main does not, and python3 scripts/gate/spec_gate.py --pr origin/main passes"
-status: draft
+status: approved
 supersedes: null
 ---
 
