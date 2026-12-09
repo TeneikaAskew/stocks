@@ -49,7 +49,7 @@ the codebase until it merges.
 |---|---|
 | Scratch scripts (57 files) | This branch, `2026-12-08-level-study-scratch-archive/` |
 | Scratch outputs and all other session scratch (616 MB packed) | `gs://adept-mountain-474619-d4-trading-data/research-archive/2026-12-08-level-study-session/` |
-| The nightly forward run | A scheduled task of the Claude session, weekdays 21:47 ET. It is not a production job: it stops if the session is archived. Each night's table is committed to this branch |
+| The nightly forward run | A scheduled task of the Claude session, weekdays 21:47 ET. It is not a production job: it stops if the session is archived. Each night's table is committed to this branch. It trails by one session: the 21:00 ET bar export marks a session usable only once its daily bar exists, and `fetch-market-data-daily` writes that at 23:00 ET, so each night scores the previous session (measured 2026-12-08) |
 
 ## 5. Not built
 
