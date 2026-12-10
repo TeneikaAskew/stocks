@@ -60,3 +60,7 @@ All walk-forward: choose or fit on 2017 to 2022, score 2023 to 2025 and 2026 sep
 ## Governance
 
 Two review rounds per PR; a PR that needs a third is split, re-cut or discarded, never stacked. Codex first-review receipts and missed/new classification per CLAUDE.md 2.5 on every PR. The research record is a dated record (DOC_REGISTRY class C): corrections are appended and dated, never rewritten. No production write without the owner's yes; re-resolution of stored rows runs only through the playbook resolver's bounded path, one ticker-date per invocation, after the merge.
+
+## Correction, 2026-12-02, E-D (appended; nothing above is rewritten)
+
+E-D's rule above, "shown on the card only when the command's counts equal the record's", cannot be met and is replaced. The reconciliation in #2180 shows the repository command and the record's simulator differ in five named ways (536 opened-through entries among them), so their counts are not equal and are not meant to be. The rule that decides whether the card shows reach rates is the one frozen in `docs/superpowers/specs/2026-12-02-feat-strat-001-level-study-variants.md`, Design 4, Rule 1: the three buckets keep their order in every period and hold within stated bounds between 2017 to 2022 and the later periods, on clean bars.
