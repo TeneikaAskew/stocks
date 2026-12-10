@@ -1359,9 +1359,10 @@ class TestRecordTrades:
 
 def test_touch_source(tmp_path):
     """The rules read touch_high and touch_low only; the command fills them from the stored high
-    and low under --touch raw, the one value --touch accepts, and records the source and the
-    flagged bar-side count (0 under raw) on every row. The clean-bar source arrives with the
-    experiment spec that needs it, so the command neither imports nor accepts it."""
+    and low under --touch raw and records the source and the flagged bar-side count (0 under
+    raw) on every row. The clean-bar source is the variants spec's: touch-extremes-v1, read from
+    lib.bar_prints.touch_extremes and from nowhere else (its tests are in
+    tests/scripts/test_level_study_trades.py)."""
     source = (REPO / "lib" / "playbook_rules.py").read_text()
     tree = ast.parse(source)
     offenders = []
@@ -1383,20 +1384,21 @@ def test_touch_source(tmp_path):
     raw, raw_flagged = trades.touch_columns(bars, "raw")
     assert raw["touch_high"].equals(bars["high"]) and raw["touch_low"].equals(bars["low"])
     assert raw_flagged == 0
-    assert trades.TOUCH_SOURCES == ("raw",)
+    assert trades.TOUCH_SOURCES == ("raw", "touch-extremes-v1")
     for other in ("touch-extremes", "clipped"):
         with pytest.raises(ValueError):
             trades.touch_columns(bars, other)
 
-    # The command reaches for no clean-bar helper: no import of lib.bar_prints, no touch_extremes.
+    # The command's one clean-bar helper is lib.bar_prints.touch_extremes: it imports nothing else
+    # from that module but the rule's version, and judges no bar itself.
     command = ast.parse((REPO / "scripts" / "analysis" / "level_study" / "trades.py").read_text())
+    imported = sorted(a.name for n in ast.walk(command) if isinstance(n, ast.ImportFrom)
+                      and "bar_prints" in (n.module or "") for a in n.names)
+    assert imported == ["TOUCH_RULE_VERSION", "touch_extremes"], imported
     reaches = [n.lineno for n in ast.walk(command)
-               if (isinstance(n, ast.ImportFrom) and ("bar_prints" in (n.module or "")
-                                                     or any(a.name == "bar_prints" for a in n.names)))
-               or (isinstance(n, ast.Import) and any("bar_prints" in a.name for a in n.names))
-               or (isinstance(n, ast.Attribute) and n.attr == "touch_extremes")
-               or (isinstance(n, ast.Name) and n.id == "touch_extremes")
-               or (isinstance(n, ast.Constant) and n.value == "touch-extremes")]
+               if (isinstance(n, ast.Import) and any("bar_prints" in a.name for a in n.names))
+               or (isinstance(n, (ast.Attribute, ast.Name))
+                   and getattr(n, "attr", getattr(n, "id", None)) in ("isolated_prints", "print_geometry"))]
     assert reaches == [], reaches
 
     common = ["--maps", str(FIXTURES / "maps"), "--bars-dir", str(FIXTURES / "bars"),
