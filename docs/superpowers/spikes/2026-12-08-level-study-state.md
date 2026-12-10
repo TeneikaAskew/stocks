@@ -65,11 +65,11 @@ the codebase until it merges.
 
 | Piece | Waits on |
 |---|---|
-| Replayable exits (1b), then E-A (monitor against confirmed close) and E-F (exit parity) | #2192 merged, a plan, then replay runs of the monitor job (billable) |
+| Replayable exits (1b), then E-A (monitor against confirmed close) and E-F (exit parity) | Code is PR #2230 (opened 2026-12-10; Codex code and security reviews clean on its first head, two independent reviews clean, one boundary case filed as issue #2231). After it merges: the owner's deploy of `signal-monitor` and the EOD resolver job, then replay runs of the monitor job. E-A also needs its own spec for a common unit |
 | The four QQQ prints (1c) | Issue #2164 is open with the independent-feed evidence; no rule change decided |
-| Phase 3: the 09:25 card (prices in order, labelled checkpoint and guide, odds from E-D), the confirmation card, the ten-minute status line, the resolver recording the rung reached | Phase 2 code on main; each needs its own spec |
-| A production job for the forward table | Phase 2 code on main, then a FEAT-DEPLOY-001 change |
-| Dated correction to the record with the Phase 2 results | Phase 2 code on main (the record cites repository commands) |
+| Phase 3: the 09:25 card (prices in order, labelled checkpoint and guide, odds from E-D), the confirmation card, the ten-minute status line, the resolver recording the rung reached | Phase 2 code is on main since 2026-12-10 (#2227, #2228); each piece needs its own spec |
+| A production job for the forward table | Phase 2 code is on main; needs a FEAT-DEPLOY-001 change |
+| Dated correction to the record with the Phase 2 results | Written: PR #2232 (opened 2026-12-10) appends the addendum and sets both plans to done |
 | Census, cutoff comparison and trigger-definition tests as repository commands | Not specified. Results are in the record; scripts are in the archive |
 
 ## 6. The blockers, in the order they cleared
@@ -91,6 +91,8 @@ the codebase until it merges.
 ## 7. Order once the gate opens
 
 1. Done 2026-12-10: #2220, #2191, #2222, #2223 and #2226 are merged; all three specs are on main.
-2. In progress since 2026-12-10 15:35Z: the variants are PR #2227 (opened and marked ready 2026-12-10, head `21730fee6`; its own runs on the pinned inputs give rule 1 met, rule 2 met on a thin first step, rule 3 not met); the trackers branch `feature/feat-strat-001-level-study-trackers` is prepared locally and opens after #2227 merges, because both edit the FEAT-STRAT-001 record. Then E-B, E-C, E-D, E-E are reproducible from main and the record gets its dated correction.
-3. 1b: the plan and code are being moved to `feature/feat-signal-001-replayable-exits` (local, not pushed yet). After it merges, deploying the changed monitor is a production step for the owner; E-A and E-F run through the deployed replay.
+2. Done 2026-12-10: the variants merged as #2227 (`9c88b6664`, 17:32Z) and the trackers as #2228 (`83cc06653`, 19:21Z; closes issue #2216). E-B, E-C, E-D and E-E are reproducible from main. Outcomes under the frozen rules: card rates met; opened-through sessions met on a thin 2017-2022 (a proposal for the owner, no production change); guides on blank cards not met; ten-minute status line met (no exit rule); prior-month 50% cluster met under both fills, at 169 entries and +0.297 R in 2023-2026 on main's own maps against the record's 151 at +0.396 R, because the `maps` command writes none of the census's `extra` levels. The record's dated addendum is PR #2232.
+3. 1b: PR #2230 (`feature/feat-signal-001-replayable-exits`) is open and reviewed; it merges when its checks pass. After it merges, deploying the changed monitor and EOD resolver is a production step for the owner; E-A and E-F run through the deployed replay.
 4. Phase 3 specs: card, status line, resolver rung record. Forward table as a production job.
+
+5. Possible separate spec: make the `maps` command write the twelve current-period and prior-open levels the census carried, so a tracker on main sees the record's level set.
