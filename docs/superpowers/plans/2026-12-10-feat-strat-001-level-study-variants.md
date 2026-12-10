@@ -3,7 +3,7 @@ feat_id: FEAT-STRAT-001
 spec: docs/superpowers/specs/2026-12-02-feat-strat-001-level-study-variants.md
 branch: feature/feat-strat-001-level-study-variants
 pr: 2227
-status: ready
+status: done
 ---
 
 # The level study, Phase 2: the clean-bar rerun and two experiments with their decision rules frozen: implementation plan

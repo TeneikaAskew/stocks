@@ -3,7 +3,7 @@ feat_id: FEAT-STRAT-001
 spec: docs/superpowers/specs/2026-12-02-feat-strat-001-level-study-trackers.md
 branch: feature/feat-strat-001-level-study-trackers
 pr: 2228
-status: ready
+status: done
 ---
 
 # The level study, Phase 2: the ten-minute readings and the prior-month 50% cluster mornings as study commands: implementation plan
