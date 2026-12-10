@@ -365,3 +365,97 @@ That helper's rule, over the pinned 2015-2026 bars of the three tickers:
 - flags 459 regular-session bar-sides: 454 wicks, 3 open prints and 2 close prints;
 - agrees with the nightly flag table's rule on 420 of them and differs on 68;
 - places 51 of the 68 differences on 2025-04-23, a feed defect in which SPY's and IWM's stored highs sat near the morning's price for hours.
+
+## Addendum, 2026-12-10: the Phase 2 experiments rerun from repository commands (appended; nothing above is rewritten)
+
+Everything above this addendum was produced by a scratch harness that is archived and not to be run. This addendum reports the same experiments rerun from commands that are on `main` and can be run again by anyone: `python -m scripts.analysis.level_study.trades`, `aggregate`, `ten_minute` and `clusters` ([#2227](https://github.com/TeneikaAskew/stocks/pull/2227), merged as `9c88b6664`; [#2228](https://github.com/TeneikaAskew/stocks/pull/2228), merged as `83cc06653`). Each experiment ran under a decision rule that its spec froze before the command existed (`docs/superpowers/specs/2026-12-02-feat-strat-001-level-study-variants.md` and `...-trackers.md`). The full tables, input hashes and commands are in the two pull request descriptions; this addendum gives the outcomes and says where they differ from the text above. Figures are price on the chart only: no cost, fee or slippage is modelled.
+
+**Inputs.** Two sets, both named in the pull requests by sha256.
+
+- The #2180 pin: 1-minute bars 2017-01 to 2026-11 (357 monthly files) and this record's census maps (7,008 ticker-days, 14,016 side-rows), sessions through 2026-11-18.
+- The 12-08 export: the production bar export downloaded 2026-12-08 and the maps the repository's own `maps` command builds from it, sessions through 2026-12-07.
+
+Bars are read through `lib.bar_prints.touch_extremes` (rule touch-extremes-v1), which sets aside single prints the tape does not confirm. "Clean" below means that reading and "raw" means the stored highs and lows as they are.
+
+### Clean bars against raw bars
+
+Production rules (confirmed close, day-type filter, structural stop), census maps. Mean ratchet R per traded side, standard error in brackets.
+
+| Run | Traded sides | T1 reach | 2017-2022 | 2023-2025 | 2026 |
+|---|---|---|---|---|---|
+| Raw bars | 3,592 | 34.7% | +0.041 (0.027) | +0.054 (0.034) | +0.072 (0.063) |
+| Clean bars | 3,591 | 34.7% | +0.044 (0.027) | +0.074 (0.034) | +0.085 (0.064) |
+
+The misprint rule changes 39 of 14,016 side-rows: one side stops being traded (SPY 2019-06-20 PUT), no entry or fill moves, and 34 sides traded under both readings differ in an exit, an R or a filter input, on 26 of them in R (the ratchet R is higher on clean bars on 24 of the 25 rows where it differs). The means move by less than one standard error in every period. The findings above do not depend on bad prints.
+
+### Card rates: T1 reach by the distance from trigger to T1 (program experiment E-D)
+
+Clean bars, census maps, production rules.
+
+| Trigger to T1, in ATR | 2017-2022 | 2023-2025 | 2026 | All years |
+|---|---|---|---|---|
+| under 0.30 | 63.7% (177 of 278) | 58.9% (83 of 141) | 60.4% (29 of 48) | 61.9% (289 of 467) |
+| 0.30 to 0.60 | 41.3% (454 of 1,098) | 41.8% (252 of 603) | 44.6% (78 of 175) | 41.8% (784 of 1,876) |
+| over 0.60 | 12.8% (90 of 701) | 14.6% (60 of 411) | 17.6% (24 of 136) | 13.9% (174 of 1,248) |
+
+**Frozen rule: met.** The buckets keep their order in all three periods, and each later rate is within the rule's tolerance of its 2017-2022 rate. A card may print these odds beside T1.
+
+### Sessions that open through the trigger
+
+The production entry skips a side whose session opens beyond its trigger. The variant `confirmed-close-any-open-v1` trades it. The opened-through sides alone, clean bars:
+
+| Exit rule | 2017-2022 | 2023-2025 | 2026 |
+|---|---|---|---|
+| T1 or loss | -0.008 (0.044), n 373 | +0.203 (0.092), n 134 | +0.350 (0.171), n 29 |
+| Ratchet | +0.013 (0.051), n 373 | +0.309 (0.120), n 134 | +0.528 (0.228), n 29 |
+| Hold | +0.039 (0.056), n 373 | +0.323 (0.124), n 134 | +0.619 (0.224), n 29 |
+
+**Frozen rule: met, on a thin first period.** The rule asks for the cohort to be above zero in both scoring periods with at least 100 trades in 2023-2025 and R per day at or above the baseline's, and it is. The 2017-2022 mean is a quarter of a standard error above zero under the ratchet and below zero under T1 or loss, so the case rests on 2023 onward. The spec expected "not a candidate" here. It goes to the owner as a proposal for a flagged resolver change; nothing in production was changed.
+
+### ATR guides on a blank card (program experiment E-E)
+
+A side whose map has no structural target ("blank card") is skipped by production. The ladder `guides-on-blank-v1` gives it the ATR guides as rungs. The blank-card sides alone:
+
+| Exit rule | 2017-2022 | 2023-2025 | 2026 |
+|---|---|---|---|
+| T1 or loss | -0.035 (0.049), n 383 | +0.086 (0.065), n 245 | +0.126 (0.099), n 72 |
+| Ratchet | -0.007 (0.056), n 383 | +0.111 (0.071), n 245 | +0.077 (0.108), n 72 |
+| Hold | -0.016 (0.061), n 383 | +0.050 (0.074), n 245 | +0.027 (0.112), n 72 |
+
+**Frozen rule: not met.** Pooled R per day falls below the baseline's in 2017-2022. Blank cards stay untraded. The first guide was reached on 38.9%, 46.9% and 47.2% of those sides in the three periods, which a card may state as a rate without making the side a trade.
+
+### The ten-minute read (program experiment E-B; section 9 and `ten-minute-study-2026-11-30.txt` above)
+
+The command reads each production-rule trade at its fill bar and ten bars later. Clean ledger, #2180 pin: 3,591 trades, 243 resolved inside ten minutes, 3,348 still open.
+
+- Walk-forward (trained 2017-2022, scored 2023-2026): geometry at entry AUC 0.710; geometry at ten minutes 0.782; geometry and indicators at ten minutes 0.785. The gain from the indicators is +0.003 with a 95% bootstrap interval of -0.002 to +0.008, which includes zero. What improves the forecast at ten minutes is where price is, as the record found.
+- The warning rule (EMA9 below EMA20 and RSI below 50 at the ten-minute bar): exiting on it changes the mean by +0.004 R (standard error 0.005) over all years. It is not an exit rule and none was built.
+- Warned trades reach T1 less often than unwarned ones in every period: 17.1% against 34.9% (2017-2022), 10.0% against 34.2% (2023-2025), 12.1% against 36.0% (2026), with 120 and 33 warned trades in the two later periods.
+
+**Frozen rule: met.** A status line may quote the warned and unwarned T1 reach rates. It may not tell the trader to exit.
+
+**Where this differs from the text above.** The record's ten-minute file counts 4,128 trades. 537 of them are trades the production rules do not take (536 opened-through sessions and one side the day-type filter refuses). On the 3,591 trades both hold, the entry minute is the same on every row and the same 243 resolve inside ten minutes. The record's conclusions hold; its counts are for a wider trade set than production trades.
+
+### The prior-month 50% cluster (program experiment E-C; E14 and E15 above)
+
+Morning touches (before 11:00 ET) of the cluster that holds the prior month's midpoint, clean bars. Each cell: entries at mean R (standard error), z.
+
+| | Census maps, touch fill | Census maps, next-open fill | The repository's maps, touch fill | The repository's maps, next-open fill |
+|---|---|---|---|---|
+| 2017-2022 | 210 at +0.218 R (0.084), z +2.61 | 210 at +0.170 R (0.083), z +2.04 | 191 at +0.240 R (0.089), z +2.69 | 191 at +0.183 R (0.087), z +2.10 |
+| 2023-2026 | 151 at +0.396 R (0.102), z +3.89 | 151 at +0.388 R (0.106), z +3.65 | 169 at +0.297 R (0.097), z +3.05 | 166 at +0.324 R (0.102), z +3.17 |
+| 2026 alone | 67 at +0.259 R (0.157), z +1.65 | 67 at +0.298 R (0.168), z +1.77 | 75 at +0.188 R (0.149), z +1.26 | 74 at +0.234 R (0.160), z +1.46 |
+| Other clusters, 2023-2026 | 4,365 at +0.005 R (0.018) | 4,329 at +0.007 R (0.019) | 3,890 at +0.011 R (0.019) | 3,858 at +0.009 R (0.020) |
+
+**Frozen rule: met** on every input set and under both fills, on raw bars too. Filling at the next bar's open instead of at the touch does not remove the result.
+
+**Where this differs from the text above.**
+
+1. On the census maps the command reproduces E15 exactly in 2023-2026: the same 151 touches with the same outcome on all 151, +0.396 R.
+2. On the repository's own maps the figure is 169 at +0.297 R. The cause is measured, not inferred: the census carried 17 level names under `extra`, and the `maps` command on `main` writes none of them. Twelve are absent from its ledger altogether (the current week, month, quarter and year highs and lows, the current quarter and year opens, and the prior quarter and year opens). Emptying `extra` in the census and rerunning gives 169 at +0.297 R, z 3.05, the repository's figure to every digit. A tracker built on `main` today would see the smaller level set and should be expected to earn the lower figure. Adding the twelve levels to the `maps` command is separate work with its own spec.
+3. On the repository's maps, 279 sessions between 2017-01-03 and 2017-06-09 are not walked, because the map marks their ATR guides unavailable (`insufficient_history`). They are counted as `guides_unavailable` and hold no entries. The census carries no such status, so nothing is excluded there.
+4. Not examined: in 2017-2022 on the census maps, four touches that are only in the record and two only in the command; and the control's 2023-2026 points, which read -0.8 here against -0.7 in the record.
+
+### What has not been rerun
+
+Program experiments E-A (the monitor's exits in a common unit) and E-F need a replay of the signal monitor that produces exits. That code is [#2230](https://github.com/TeneikaAskew/stocks/pull/2230) and it has to be merged and deployed before either can run through the production replay path. Nothing about them is claimed here.
