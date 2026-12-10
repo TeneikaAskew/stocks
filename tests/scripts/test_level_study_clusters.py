@@ -252,24 +252,28 @@ def test_entries_equal_the_hand_written_rows_under_the_next_open_fill(inputs, tm
     assert first["touch_bar"] == 2 and first["entry_bar"] == 3 and first["exit_bar"] == 4
 
 
-def _own_inputs(root: Path, day: str, rows) -> tuple[Path, Path]:
-    """A maps ledger and a bars directory holding one hand-written session of the map above."""
+def _own_inputs(root: Path, sessions: dict, more_levels=()) -> tuple[Path, Path]:
+    """A maps ledger and a bars directory holding hand-written sessions (day to bars) of the map
+    above, with *more_levels* added to every day's map."""
     maps_dir, bars_dir = root / "maps", root / "bars"
     maps_dir.mkdir(parents=True)
     bars_dir.mkdir(parents=True)
-    (maps_dir / f"maps-{SYMBOL}.jsonl").write_text(json.dumps(_record(day)) + "\n")
-    _bars_frame(day, rows).to_parquet(bars_dir / f"{SYMBOL}-{day[:7]}.parquet", index=False)
+    (maps_dir / f"maps-{SYMBOL}.jsonl").write_text(
+        "".join(json.dumps(_record(day, more_levels=more_levels)) + "\n" for day in sessions))
+    bars = pd.concat([_bars_frame(day, rows) for day, rows in sessions.items()], ignore_index=True)
+    month = bars["ts"].dt.tz_convert(ET).dt.strftime("%Y-%m")
+    for name, group in bars.groupby(month):
+        group.to_parquet(bars_dir / f"{SYMBOL}-{name}.parquet", index=False)
     return maps_dir, bars_dir
 
 
-def _both_fills(root: Path, day: str, rows) -> dict:
-    """entries.csv and the day's sessions.csv row under each fill."""
-    own = _own_inputs(root / "inputs", day, rows)
+def _both_fills(root: Path, sessions: dict, more_levels=()) -> dict:
+    """Per fill: entries.csv, sessions.csv by day and the run's directory."""
+    own = _own_inputs(root / "inputs", sessions, more_levels)
     out = {}
     for fill in clusters.FILLS:
         run = _run(own, root / fill, fill=fill)
-        sessions = pd.read_csv(run / "sessions.csv", dtype={"day": str}).set_index("day")
-        out[fill] = (_entries(run), sessions.loc[day])
+        out[fill] = (_entries(run), pd.read_csv(run / "sessions.csv", dtype={"day": str}).set_index("day"), run)
     return out
 
 
@@ -284,12 +288,12 @@ def test_a_next_open_fill_exactly_at_the_stop_is_dropped(tmp_path):
         (102.0, 102.05, 101.5, 101.6),  # 09:32 opens at the stop's price, 102.0, and trades through it
         (101.6, 101.7, 101.4, 101.5),   # 09:33
     ]
-    got = _both_fills(tmp_path, day, rows)
-    entries, session = got["next-open"]
+    got = _both_fills(tmp_path, {day: rows})
+    entries, session = got["next-open"][0], got["next-open"][1].loc[day]
     assert len(entries) == 0, entries.to_string()
     assert session["entries"] == 0 and session["dropped_at_next_open"] == 1
     # The same touch is an entry at the cluster's price, stopped on the 09:32 bar.
-    entries, session = got["touch"]
+    entries, session = got["touch"][0], got["touch"][1].loc[day]
     _assert_rows(entries, [(day, "PM50 cluster", PM50, "09:31", "down", 100.0, 102.0, 95.0, "stop", -1.0, 2 / 7)])
     assert session["entries"] == 1 and session["dropped_at_next_open"] == 0
     assert np.isfinite(entries["r"]).all() and (entries["back_atr"] > 0).all()
@@ -306,15 +310,60 @@ def test_a_next_open_fill_exactly_at_the_target_is_dropped(tmp_path):
         (102.0, 102.3, 101.9, 102.2),   # 09:32 opens at the target's price, 102.0
         (102.2, 102.3, 102.1, 102.2),   # 09:33
     ]
-    got = _both_fills(tmp_path, day, rows)
-    entries, session = got["next-open"]
+    got = _both_fills(tmp_path, {day: rows})
+    entries, session = got["next-open"][0], got["next-open"][1].loc[day]
     assert len(entries) == 0, entries.to_string()
     assert session["entries"] == 0 and session["dropped_at_next_open"] == 1
     # The same touch is an entry at the cluster's price; the 09:32 bar reaches the target.
-    entries, session = got["touch"]
+    entries, session = got["touch"][0], got["touch"][1].loc[day]
     _assert_rows(entries, [(day, "PM50 cluster", PM50, "09:31", "up", 100.0, 95.0, 102.0, "target", 0.4, 5 / 7)])
     assert session["entries"] == 1 and session["dropped_at_next_open"] == 0
     assert np.isfinite(entries["r"]).all() and (entries["ahead_atr"] > 0).all()
+
+
+def test_a_cluster_with_nothing_ahead_is_not_an_entry(tmp_path):
+    """An entry needs a cluster ahead of it to aim at. With two more levels at 135.0 and 135.4 the
+    map's highest cluster holds two levels; price arrives at it from 130.0 with nothing above, and
+    comes back to 130.0, a single level. Three touches, no entry and nothing dropped, either fill."""
+    day = "2024-04-04"
+    rows = [
+        (129.5, 130.1, 129.4, 130.0),   # 09:30 first touch: 130.0
+        (130.2, 135.1, 130.1, 135.0),   # 09:31 135.0 from 130.0: two levels, up, and no cluster above it
+        (135.0, 135.2, 129.9, 130.0),   # 09:32 130.0 from 135.0: one level
+        (130.0, 130.1, 129.8, 129.9),   # 09:33
+    ]
+    got = _both_fills(tmp_path, {day: rows}, more_levels=(("X_A", 135.0), ("X_B", 135.4)))
+    for fill in clusters.FILLS:
+        entries, sessions, _ = got[fill]
+        assert len(entries) == 0, (fill, entries.to_string())
+        session = sessions.loc[day]
+        assert session["clusters_of_two_or_more"] == 3 and session["touches"] == 3
+        assert session["entries"] == 0 and session["dropped_at_next_open"] == 0
+
+
+def test_before_eleven_is_before_1100_eastern(tmp_path):
+    """The rule reads touches before 11:00 ET. The same touch of the prior-month cluster on the
+    10:59 bar is a morning entry and on the 11:00 bar is not."""
+    def session(touch_bar: int) -> list:
+        quiet = (101.0, 101.05, 100.95, 101.0)                 # between 100.0 and 102.0: touches nothing
+        return [(102.5, 102.6, 101.9, 102.2),                  # 09:30 first touch: 102.0
+                *[quiet] * (touch_bar - 1),
+                (101.0, 101.05, 99.9, 100.1),                  # 100.0 from 102.0: PM50 cluster, down
+                (100.1, 100.2, 100.05, 100.1)]                 # the last bar: marked at 100.1
+    early, late = "2024-04-08", "2024-04-09"
+    got = _both_fills(tmp_path, {early: session(89), late: session(90)})
+    entries, _, run = got["touch"]
+    # R at the close: (100.0 - 100.1) / (102.0 - 100.0)
+    _assert_rows(entries, [
+        (early, "PM50 cluster", PM50, "10:59", "down", 100.0, 102.0, 95.0, "close", -0.05, 2 / 7),
+        (late, "PM50 cluster", PM50, "11:00", "down", 100.0, 102.0, 95.0, "close", -0.05, 2 / 7),
+    ])
+    assert [bool(v) for v in entries["before_11"]] == [True, False]
+    summary = json.loads((run / "summary.json").read_text())
+    assert _row(summary, "PM50 cluster", "before 11:00", "2024")["entries"] == 1
+    assert _row(summary, "PM50 cluster", "all day", "2024")["entries"] == 2
+    decision = json.loads((run / "decision.json").read_text())
+    assert decision["numbers"]["touch"]["pm50_2023_2026"]["entries"] == 1      # the 11:00 touch is not read
 
 
 def test_no_entry_opens_while_an_earlier_one_is_open(inputs, tmp_path):

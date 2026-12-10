@@ -263,6 +263,41 @@ def test_rsi_of_closes_that_never_changed_is_nan(fixture_run):
     assert h["vwap_dist_ten"] == 0.0               # a measured zero stays a zero: the close is the VWAP
 
 
+def test_a_row_needs_ten_session_bars_after_its_fill_bar(bars_dir, tmp_path):
+    """The session has twenty bars, 09:30 to 09:49. A fill on the 09:39 bar has ten bars after it
+    and is read, its ten-minute bar being the last one; a fill on the 09:40 bar has nine and has no
+    row. It is counted, not read on fewer bars."""
+    rows = [
+        (D1, "CALL", True, "", 9, 101.6, 100.2, 110.0, 0.7, 0.1, 0),      # the 09:39 bar opens at 101.6
+        (D2, "CALL", True, "", 10, 101.8, 100.2, 110.0, 0.8, 0.1, 0),     # the 09:40 bar opens at 101.8
+    ]
+    out = _run(bars_dir, tmp_path / "out", _ledger("raw", rows))
+    readings = _readings(out)
+    assert list(readings.index) == [(D1, "CALL")]
+    row = readings.loc[(D1, "CALL")]
+    assert row["fill_bar"] == 9 and not row["resolved_by_10"]
+    # Read at the 09:49 bar from the closes through 09:48 (102.4); the warning exit is its open.
+    assert row["dist_left_ten"] == pytest.approx((110.0 - 102.4) / ATR)
+    assert row["warning_exit_r"] == pytest.approx((102.4 - 101.6) / (101.6 - 100.2))
+    counts = json.loads((out / "summary.json").read_text())["counts"]
+    assert (counts["traded_rows"], counts["read"], counts["without_ten_bars"]) == (2, 1, 1)
+
+
+def test_the_ten_bars_run_from_the_fill_bar_to_the_ninth_after_it(bars_dir, tmp_path):
+    """Both trades fill on the 09:35 bar. The highs first reach 102.15 on the 09:44 bar (the fill
+    bar plus nine) and 102.25 on the 09:45 bar (plus ten). A T1 the 09:44 bar touches resolved the
+    trade inside the ten bars; a T1 first touched at 09:45 did not, and that trade is still open."""
+    rows = [
+        (D1, "CALL", True, "", 5, FILL, 100.2, 102.12, 0.5, 0.92, 1),
+        (D2, "CALL", True, "", 5, FILL, 100.2, 102.2, 0.5, 1.0, 1),
+    ]
+    readings = _readings(_run(bars_dir, tmp_path / "out", _ledger("raw", rows)))
+    inside, outside = readings.loc[(D1, "CALL")], readings.loc[(D2, "CALL")]
+    assert inside["resolved_by_10"] and inside["resolved_reason"] == "T1" and inside["t1_by_10"]
+    assert not outside["resolved_by_10"] and not outside["t1_by_10"] and not outside["stop_by_10"]
+    assert bool(outside["t1_hit"]) is True          # it reached T1 later: an open row that hit
+
+
 def test_indicators_come_from_lib_indicators():
     """RSI, EMA, VWAP and the minute-of-day volume baseline are lib.indicators' functions, and
     by AST the command computes none of the four itself: it calls each one and holds no rolling,
@@ -550,6 +585,11 @@ def test_warning_table_by_hand():
     text = ten_minute.render_text(summary)
     lines = [line for line in text.splitlines() if line.startswith("ALL") and "2017-2022" in line]
     assert len(lines) == 1 and "NaN" in lines[0] and "0.0" not in lines[0], lines
+    # QQQ has two open rows and no warned trade: the text gives the count, 0, and NaN for the
+    # warned reach beside the unwarned 0.500. symbol, period (two words), open, unavailable, n, warned.
+    lines = [line.split() for line in text.splitlines() if line.startswith("QQQ") and "all years" in line]
+    assert len(lines) == 1 and lines[0][3:7] == ["2", "0", "2", "0"], lines
+    assert lines[0][-2:] == ["NaN", "0.500"], lines
     json.dumps(summary, allow_nan=False)           # strict JSON: an unavailable figure is null
 
 
