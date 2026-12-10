@@ -252,6 +252,71 @@ def test_entries_equal_the_hand_written_rows_under_the_next_open_fill(inputs, tm
     assert first["touch_bar"] == 2 and first["entry_bar"] == 3 and first["exit_bar"] == 4
 
 
+def _own_inputs(root: Path, day: str, rows) -> tuple[Path, Path]:
+    """A maps ledger and a bars directory holding one hand-written session of the map above."""
+    maps_dir, bars_dir = root / "maps", root / "bars"
+    maps_dir.mkdir(parents=True)
+    bars_dir.mkdir(parents=True)
+    (maps_dir / f"maps-{SYMBOL}.jsonl").write_text(json.dumps(_record(day)) + "\n")
+    _bars_frame(day, rows).to_parquet(bars_dir / f"{SYMBOL}-{day[:7]}.parquet", index=False)
+    return maps_dir, bars_dir
+
+
+def _both_fills(root: Path, day: str, rows) -> dict:
+    """entries.csv and the day's sessions.csv row under each fill."""
+    own = _own_inputs(root / "inputs", day, rows)
+    out = {}
+    for fill in clusters.FILLS:
+        run = _run(own, root / fill, fill=fill)
+        sessions = pd.read_csv(run / "sessions.csv", dtype={"day": str}).set_index("day")
+        out[fill] = (_entries(run), sessions.loc[day])
+    return out
+
+
+def test_a_next_open_fill_exactly_at_the_stop_is_dropped(tmp_path):
+    """Issue #2216. The 100.0 prior-month cluster is touched at 09:31 coming down from 102.0, so
+    the stop is 102.0, and the 09:32 bar opens at exactly 102.0. A fill there has no risk: it is
+    not "beyond" the stop, and it is dropped and counted all the same."""
+    day = "2024-04-02"
+    rows = [
+        (102.5, 102.6, 101.9, 102.2),   # 09:30 first touch: 102.0
+        (102.2, 102.3, 99.9, 100.1),    # 09:31 100.0 from 102.0: PM50 cluster, down, stop 102.0, target 95.0
+        (102.0, 102.05, 101.5, 101.6),  # 09:32 opens at the stop's price, 102.0, and trades through it
+        (101.6, 101.7, 101.4, 101.5),   # 09:33
+    ]
+    got = _both_fills(tmp_path, day, rows)
+    entries, session = got["next-open"]
+    assert len(entries) == 0, entries.to_string()
+    assert session["entries"] == 0 and session["dropped_at_next_open"] == 1
+    # The same touch is an entry at the cluster's price, stopped on the 09:32 bar.
+    entries, session = got["touch"]
+    _assert_rows(entries, [(day, "PM50 cluster", PM50, "09:31", "down", 100.0, 102.0, 95.0, "stop", -1.0, 2 / 7)])
+    assert session["entries"] == 1 and session["dropped_at_next_open"] == 0
+    assert np.isfinite(entries["r"]).all() and (entries["back_atr"] > 0).all()
+
+
+def test_a_next_open_fill_exactly_at_the_target_is_dropped(tmp_path):
+    """Issue #2216, the other boundary. The 100.0 cluster is touched at 09:31 coming up from 95.0,
+    so the target is 102.0, and the 09:32 bar opens at exactly 102.0: nothing is left ahead of the
+    fill. Dropped and counted."""
+    day = "2024-04-03"
+    rows = [
+        (95.2, 95.3, 94.9, 95.1),       # 09:30 first touch: 95.0
+        (95.1, 100.1, 95.05, 100.05),   # 09:31 100.0 from 95.0: PM50 cluster, up, stop 95.0, target 102.0
+        (102.0, 102.3, 101.9, 102.2),   # 09:32 opens at the target's price, 102.0
+        (102.2, 102.3, 102.1, 102.2),   # 09:33
+    ]
+    got = _both_fills(tmp_path, day, rows)
+    entries, session = got["next-open"]
+    assert len(entries) == 0, entries.to_string()
+    assert session["entries"] == 0 and session["dropped_at_next_open"] == 1
+    # The same touch is an entry at the cluster's price; the 09:32 bar reaches the target.
+    entries, session = got["touch"]
+    _assert_rows(entries, [(day, "PM50 cluster", PM50, "09:31", "up", 100.0, 95.0, 102.0, "target", 0.4, 5 / 7)])
+    assert session["entries"] == 1 and session["dropped_at_next_open"] == 0
+    assert np.isfinite(entries["r"]).all() and (entries["ahead_atr"] > 0).all()
+
+
 def test_no_entry_opens_while_an_earlier_one_is_open(inputs, tmp_path):
     """DAY3: the 104.0 cluster (two levels) is touched at 09:32 and 09:34 while the 09:31 entry is
     open, and the 106.0 cluster on the bar that entry exits. None of the three is an entry."""
