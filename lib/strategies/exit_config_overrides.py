@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import math
+from datetime import date, datetime
 from functools import lru_cache
 from typing import Optional
 
@@ -83,25 +84,46 @@ class OverridesUnavailable(RuntimeError):
     """
 
 
+# The date the getters answer for. None, the default and the only value on the
+# live path, is today: the newest row, aged against market_today(). A replay
+# sets it to each session's Eastern date (set_as_of), so a session is read
+# under the row that was in force on it.
+_AS_OF: Optional[date] = None
+
+
+def set_as_of(day: Optional[date]) -> None:
+    """Answer every getter of this module as of ``day``.
+
+    With a date set, the row read for a ticker is the one with the latest
+    ``calibration_date`` at or before ``day``, and its age is measured
+    against ``day`` instead of today. ``set_as_of(None)`` restores today's
+    behaviour.
+
+    Module state, for a replay only (scripts/replay_signal_monitor.py sets it
+    to each session's Eastern date and clears it in a ``finally``). The live
+    monitor, the brief, the insight and the API never call it
+    (tests/lib/test_exit_config_overrides_as_of.py).
+    """
+    global _AS_OF
+    if day is not None and (isinstance(day, datetime) or not isinstance(day, date)):
+        raise TypeError(
+            f"set_as_of takes a datetime.date or None, got {type(day).__name__} {day!r}")
+    _AS_OF = day
+
+
+def as_of() -> Optional[date]:
+    """The date set by ``set_as_of``, or None when the getters answer for today."""
+    return _AS_OF
+
+
 @lru_cache(maxsize=64)
-def _latest_overrides(ticker: str) -> Optional[dict]:
-    """Fetch the most recent exit_config_overrides row for `ticker`.
+def _ticker_rows(ticker: str) -> Optional[tuple]:
+    """Every exit_config_overrides row of ``ticker``, newest first.
 
-    Returns None — meaning "no usable override, use Tier-B" — when:
-      * Cloud SQL is not configured
-      * No row exists for the ticker
-      * The latest row is older than _STALE_DAYS
-
-    RAISES ``OverridesUnavailable`` when the row could not be read at all:
-    the table is missing, the engine cannot be created, the query fails.
-    Those are not "nothing is disabled"; they are "I do not know", and the
-    safe reading of an unknown risk control is CLOSED.
-
-    Cached per-process via lru_cache; force a refresh with
-    ``_latest_overrides.cache_clear()``. ``lru_cache`` does not cache
-    exceptions, which matters here: the swallowed ``None`` WAS cached, so
-    one transient failure disabled the kill switch for the remaining ~390
-    bars of the session. A raise is retried on the next bar.
+    One query a ticker a process. None when Cloud SQL is not configured, an
+    empty tuple when the ticker has no row. RAISES ``OverridesUnavailable``
+    when the rows could not be read at all; ``lru_cache`` does not cache an
+    exception, so a failed read is retried on the next call.
     """
     try:
         from gcp.database import get_engine, is_cloud_sql_configured
@@ -114,6 +136,9 @@ def _latest_overrides(ticker: str) -> Optional[dict]:
     import pandas as pd
     from sqlalchemy import text
 
+    # Every dated row of the ticker, not the newest alone: a replay reads the
+    # one in force on each session's date from this single read. A ticker
+    # holds one row a calibration (three seeded 2026-05-08; a sweep adds one).
     sql = text(
         """
         SELECT calibration_date, call_target, put_target,
@@ -124,7 +149,6 @@ def _latest_overrides(ticker: str) -> Optional[dict]:
           FROM exit_config_overrides
          WHERE ticker = :ticker
          ORDER BY calibration_date DESC
-         LIMIT 1
         """
     )
     try:
@@ -137,19 +161,75 @@ def _latest_overrides(ticker: str) -> Optional[dict]:
             f"exit_config_overrides: query failed for {ticker} "
             f"({type(e).__name__}: {e})"
         ) from e
-    if df.empty:
-        log.info("exit_config_overrides: no row for %s — Tier-B fallback", ticker)
+    return tuple(df.to_dict("records"))
+
+
+@lru_cache(maxsize=4096)
+def _overrides_as_of(ticker: str, day: Optional[date]) -> Optional[dict]:
+    """The usable row of ``ticker`` as of ``day`` (None: today), or None.
+
+    Cached per (ticker, day), so today's answer is resolved once a process
+    as it was before the as-of date existed.
+    """
+    rows = _ticker_rows(ticker)
+    if rows is None:
+        return None
+    if day is None:
+        # Today: the newest row whatever its date, aged against the exchange's
+        # date.
+        in_force, against = rows[:1], market_today()
+    else:
+        in_force = tuple(r for r in rows if r["calibration_date"] <= day)[:1]
+        against = day
+    if not in_force:
+        log.info("exit_config_overrides: no row for %s%s — Tier-B fallback",
+                 ticker, "" if day is None else f" at or before {day}")
         return None
 
-    row = df.iloc[0].to_dict()
-    age_days = (market_today() - row["calibration_date"]).days
+    row = in_force[0]
+    age_days = (against - row["calibration_date"]).days
     if age_days > _STALE_DAYS:
         log.warning(
-            "exit_config_overrides: stale for %s (%dd old) — Tier-B fallback",
-            ticker, age_days,
+            "exit_config_overrides: stale for %s (%dd old%s) — Tier-B fallback",
+            ticker, age_days, "" if day is None else f" on {day}",
         )
         return None
     return row
+
+
+def _latest_overrides(ticker: str) -> Optional[dict]:
+    """Fetch the exit_config_overrides row in force for `ticker`.
+
+    The most recent row, or with an as-of date set (``set_as_of``, replay
+    only) the most recent at or before that date.
+
+    Returns None — meaning "no usable override, use Tier-B" — when:
+      * Cloud SQL is not configured
+      * No row exists for the ticker (at or before the as-of date)
+      * The row is older than _STALE_DAYS, measured from today or from the
+        as-of date
+
+    RAISES ``OverridesUnavailable`` when the row could not be read at all:
+    the table is missing, the engine cannot be created, the query fails.
+    Those are not "nothing is disabled"; they are "I do not know", and the
+    safe reading of an unknown risk control is CLOSED.
+
+    Cached per-process via lru_cache (the ticker's rows are read once, and
+    each date's answer resolved once); force a refresh with
+    ``_latest_overrides.cache_clear()``. ``lru_cache`` does not cache
+    exceptions, which matters here: the swallowed ``None`` WAS cached, so
+    one transient failure disabled the kill switch for the remaining ~390
+    bars of the session. A raise is retried on the next bar.
+    """
+    return _overrides_as_of(ticker, _AS_OF)
+
+
+def _clear_overrides_cache() -> None:
+    _ticker_rows.cache_clear()
+    _overrides_as_of.cache_clear()
+
+
+_latest_overrides.cache_clear = _clear_overrides_cache
 
 
 def _latest_overrides_or_default(ticker: str) -> Optional[dict]:
