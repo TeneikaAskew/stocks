@@ -1,4 +1,4 @@
-# Level study program: state at 2026-12-08
+# Level study program: state at 2026-12-08 (updated 2026-12-10)
 
 One page that says what is implemented, what runs, what is waiting and why.
 Read with `docs/plans/2026-11-30-level-study-delivery-program.md` (the program)
@@ -13,6 +13,15 @@ checked.
 | Misprint-aware monitor, playbook resolver and replay (program 1a) | #2178 | 2026-12-08, `signal-monitor` digest `409a818f`, `premarket-playbook-resolver` digest `c8aac5bc` | Monitor weekdays 09:25 ET; resolver weekdays 21:15 ET |
 | Misprint flags in the 1-minute bars | #2001 | 2026-11-17 | `av-intraday-nightly`, Monday to Saturday 21:00 ET |
 | Brief says what the data says; prior-close print rule; unknown rule version refused; late 09:20 refresh and brief | #2010, #2046, #2043, #2020 | `premarket-brief` last deployed 2026-11-17 12:28Z, after all four merged. The image's commit was not read back today | Brief weekdays 08:30 and 09:20 ET |
+
+Done since first written (2026-12-10): the resolver's first scheduled run on
+the new image resolved 2026-12-08 with the misprint rule recorded; the five
+stored outcomes the fix was written for (IWM and SPY 2026-10-16, SPY
+2026-11-04, SPY and QQQ 2026-11-27) were re-resolved through the resolver's own
+path, before and after rows kept in the archive under `reresolve-2026-12-10/`;
+issue #2209 is closed. Auto-merge (squash) is set on #2191, #2192, #2193 and
+#2196, so they merge when the gate runs. The replayable-exits build (1b) is
+under way as a spike on `spike/feat-signal-001-replayable-exits`.
 
 Deploy check for 2026-12-08: replay of 2026-12-07 on the new monitor image gave
 the same 15 alerts as the live run; the resolver on the new image read
@@ -61,7 +70,6 @@ the codebase until it merges.
 | A production job for the forward table | Phase 2 code on main, then a FEAT-DEPLOY-001 change |
 | Dated correction to the record with the Phase 2 results | Phase 2 code on main (the record cites repository commands) |
 | Census, cutoff comparison and trigger-definition tests as repository commands | Not specified. Results are in the record; scripts are in the archive |
-| Re-resolve of five stored outcomes (IWM and SPY 2026-10-16, SPY 2026-11-04, SPY and QQQ 2026-11-27) | The owner's explicit yes. Before-snapshot taken 2026-12-08 |
 
 ## 6. The one blocker
 
@@ -71,7 +79,7 @@ became public: GitHub blocks `pull_request_target` on public repositories from
 Claude session cannot change it (the Actions settings API is refused). The
 owner's choices, any one of which opens the queue:
 
-1. Add the Actions policy in issue #2008 (Settings, Actions, Policies). The issue says it is not proven that a one-workflow policy lifts the default block.
+1. Add the Actions policy in issue #2008 (Settings, Actions, Policies). Other public repositories report the same `startup_failure` since 2026-12-02 and report this policy, scoped to the workflow file, as the fix (search of GitHub issues, 2026-12-10); it has not been tried on this repository.
 2. Make the repository private again. The gate ran normally while it was private.
 3. Merge the queued PRs with the admin override.
 
