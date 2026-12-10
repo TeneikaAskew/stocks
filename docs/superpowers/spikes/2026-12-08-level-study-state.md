@@ -47,9 +47,9 @@ the codebase until it merges.
 | Phase 2 results on the full history and the forward window; `forward.sh` | same branch, `docs/superpowers/spikes/2026-12-08-level-study-experiments*` | Results note written from the spike code |
 | The scratch harness that made the record | same branch, `docs/superpowers/spikes/2026-12-08-level-study-scratch-archive/` | Archived for traceability, not to be run |
 | Spike build of replayable signal exits (program 1b) | same branch, merged at `030590e8e`; note `docs/superpowers/spikes/2026-12-10-replayable-signal-exits.md` | Spike code, 5,612 lines. 220 of its tests pass; `make test` stops at one pin test from #2180 that the implementation PR must edit. Not reviewed. Needs the spec merged, then a plan and one feature PR |
-| Spec: replayable signal exits (program 1b) | PR #2192, to be re-cut after #2222 merges (both edit the same lines of the program plan) | Approved by the owner 2026-12-08 |
-| Spec: Phase 2 variants and their frozen rules | PR #2222 (re-cut of #2193, same content) | Approved 2026-12-08. Codex clean on the re-cut; auto-merge on, waiting on its test run |
-| Spec: ten-minute readings and the cluster tracker | PR #2223 (re-cut of #2196, same content) | Approved 2026-12-08. One P2 finding from #2196 tracked in #2216. Codex clean on the re-cut; auto-merge on, waiting on its test run |
+| Spec: replayable signal exits (program 1b) | PR #2226 (re-cut of #2192, plus one appended section naming four existing checks the spike showed the implementation must change; no decision or `done_when` item changed) | Approved by the owner 2026-12-08. Codex clean; auto-merge on, waiting on its test run |
+| Spec: Phase 2 variants and their frozen rules | PR #2222 (re-cut of #2193, same content) | Merged 2026-12-10 15:23Z (`cff099f7b`). The spec is on main |
+| Spec: ten-minute readings and the cluster tracker | PR #2223 (re-cut of #2196, same content) | Merged 2026-12-10 15:24Z. The spec is on main. One P2 finding from #2196 is tracked in #2216 and goes to the implementation PR |
 | Mark the three delivery plans done | PR #2191 | Merged 2026-12-10 13:47Z (`e91f587a6`) |
 | Fix for the red `Run Tests` on main (OpenAPI snapshot) | PR #2220, issue #2202 | Merged 2026-12-10 14:27Z (`8d4784da3`): pins fastapi 0.165.0 and pydantic 2.13.5, the pair the committed snapshot was generated from, in `requirements.txt` only. Codex reviewed it clean; auto-merge is on. #2208 (another session's PR, pins 0.165.1 and regenerates the snapshot) fails the gate on its branch name and file scope |
 
@@ -90,7 +90,7 @@ the codebase until it merges.
 
 ## 7. Order once the gate opens
 
-1. Merge #2220 (main goes green), then #2192, #2193, #2196. #2191 is merged.
-2. Plans for variants and trackers; move the spike code to two feature branches; two PRs. Then E-B, E-C, E-D, E-E are reproducible from main and the record gets its dated correction.
+1. Done except #2226: #2220, #2191, #2222 and #2223 are merged; #2226 (exits spec) is waiting on its test run.
+2. In progress since 2026-12-10 15:35Z: plans for variants and trackers; the spike code moved to `feature/feat-strat-001-level-study-variants` and `feature/feat-strat-001-level-study-trackers`; two PRs, variants first because both edit the FEAT-STRAT-001 record. Then E-B, E-C, E-D, E-E are reproducible from main and the record gets its dated correction.
 3. Plan and build 1b; run E-A and E-F.
 4. Phase 3 specs: card, status line, resolver rung record. Forward table as a production job.
