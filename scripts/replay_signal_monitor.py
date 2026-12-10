@@ -350,7 +350,9 @@ def _in_frame_of(ts, like: pd.Timestamp) -> pd.Timestamp:
     """The instant ``ts`` stamped the way ``like`` is: in its zone, or naive
     UTC when ``like`` is naive."""
     ts = _as_utc(ts)
-    return ts.tz_localize(None) if like.tzinfo is None else ts.tz_convert(like.tzinfo)
+    if like.tzinfo is None:
+        return ts.tz_localize(None)  # tz-ok: converted to UTC first; naive UTC is the fire stamp's frame
+    return ts.tz_convert(like.tzinfo)
 
 
 def _write_exit(fire: 'FireRecord', exit_ts, exit_reason: str, exit_price) -> None:
