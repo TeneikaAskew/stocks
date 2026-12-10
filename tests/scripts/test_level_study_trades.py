@@ -39,9 +39,12 @@ LEDGER_COLUMNS = [
 ]
 
 
-def _run_trades(out: Path, maps=FIXTURES / "maps", bars=FIXTURES / "bars", touch="raw", stop="structural-v1"):
-    argv = ["--maps", str(maps), "--bars-dir", str(bars), "--entry", "confirmed-close-v1",
+def _run_trades(out: Path, maps=FIXTURES / "maps", bars=FIXTURES / "bars", touch="raw", stop="structural-v1",
+                entry="confirmed-close-v1", ladder=None):
+    argv = ["--maps", str(maps), "--bars-dir", str(bars), "--entry", entry,
             "--filter", "day-type-v1", "--stop", stop, "--exits", EXITS, "--touch", touch, "--out", str(out)]
+    if ladder is not None:
+        argv += ["--ladder", ladder]
     assert trades.main(argv) == 0
     return pd.read_csv(out / "trades.csv"), json.loads((out / "manifest.json").read_text())
 
@@ -184,6 +187,384 @@ def test_session_bars_end_at_the_exchange_close():
     assert len(session) == 210
     with pytest.raises(ValueError):
         trades.session_bars(frame, "2024-11-28")  # Thanksgiving: not a session
+
+
+# ─── 7a. The variants: clean bars, the any-open entry, the ladders, #2190 ──
+#
+# Spec: the level study variants spec (Design 1, 2, 3 and 5). The sessions below are written by
+# hand: one bar a minute from 09:30 ET to the close, each (open, high, low, close).
+
+# The ledger's columns on main (92aebe35), in order. The variants spec adds three after them.
+MAIN_COLUMNS = (
+    "symbol,day,side,atr,trigger,brief_stop,n_bars,entry_rule,entry_status,skip_reason,traded,entry_min,fill,"
+    "confirm_bar,filter_rule,opposite_first_touch_bar,range_so_far_atr,stop_rule,stop,risk_atr,T1,T2,T3,exit_rules,"
+    "touch_source,touch_flagged,t1_or_loss_exit_bar,t1_or_loss_exit_price,t1_or_loss_exit_reason,t1_or_loss_r,"
+    "t1_or_loss_max_rung,t1_or_loss_mfe_r,ratchet_exit_bar,ratchet_exit_price,ratchet_exit_reason,ratchet_r,"
+    "ratchet_max_rung,ratchet_mfe_r,hold_exit_bar,hold_exit_price,hold_exit_reason,hold_r,hold_max_rung,hold_mfe_r"
+).split(",")
+NEW_COLUMNS = ["opened_through", "ladder_rule", "ladder_source"]
+CLEAN = "touch-extremes-v1"
+SESSION_MINUTES = 390
+
+
+def _bar(price: float) -> tuple[float, float, float, float]:
+    """A quiet bar: open and close at *price*, two cents of wick each way."""
+    return (price, round(price + 0.02, 2), round(price - 0.02, 2), price)
+
+
+def _steps(*legs: tuple[int, float]) -> list[tuple[float, float, float, float]]:
+    """A session of quiet bars: (count, price) legs in order."""
+    rows = [_bar(price) for count, price in legs for _ in range(count)]
+    assert len(rows) == SESSION_MINUTES, len(rows)
+    return rows
+
+
+def _map(symbol: str, day: str, call: dict, put: dict, atr: float = 2.0, **extra) -> dict:
+    def side(spec: dict) -> dict:
+        return {"trigger": spec["trigger"], "stop": spec["stop"],
+                "targets": [{"price": price} for price in spec.get("targets", [])]}
+    return {"symbol": symbol, "day": day, "atr": atr, "sides": {"CALL": side(call), "PUT": side(put)}, **extra}
+
+
+def _write_inputs(root: Path, sessions: dict, records: list[dict]) -> tuple[Path, Path]:
+    """Write hand-made sessions ({(symbol, day): rows}) as <SYMBOL>-YYYY-MM.parquet bars and
+    *records* as a maps ledger. Returns (maps dir, bars dir)."""
+    maps, bars = root / "maps", root / "bars"
+    maps.mkdir(parents=True)
+    bars.mkdir(parents=True)
+    by_file: dict[tuple, list[pd.DataFrame]] = {}
+    for (symbol, day), rows in sessions.items():
+        ts = pd.Timestamp(f"{day} 09:30", tz="America/New_York") + pd.to_timedelta(range(len(rows)), unit="min")
+        frame = pd.DataFrame(rows, columns=["open", "high", "low", "close"]).assign(ts=ts.tz_convert("UTC"))
+        by_file.setdefault((symbol, day[:7]), []).append(frame)
+    for (symbol, month), frames in by_file.items():
+        pd.concat(frames, ignore_index=True).sort_values("ts").to_parquet(bars / f"{symbol}-{month}.parquet", index=False)
+    by_symbol: dict[str, list[dict]] = {}
+    for record in records:
+        by_symbol.setdefault(record["symbol"], []).append(record)
+    for symbol, lines in by_symbol.items():
+        (maps / f"{symbol}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+    return maps, bars
+
+
+CALL_SIDE = {"trigger": 100.5, "stop": 99.5, "targets": [102.0, 103.0]}
+PUT_SIDE = {"trigger": 99.0, "stop": 100.0, "targets": [98.0]}
+
+
+def _wick_to_t1_session() -> list:
+    """Bars 6-10 close above the CALL trigger 100.5, so the CALL fills at bar 11's open (100.7).
+    The 10:20 bar's high is one print at 102.3, above T1 102.0, with the bars around it at 100.7."""
+    rows = _steps((5, 100.0), (385, 100.7))
+    rows[50] = (100.7, 102.3, 100.68, 100.7)
+    return rows
+
+
+def _wick_to_opposite_trigger_session() -> list:
+    """The same CALL entry. The 09:32 bar's low is one print at 98.5, below the PUT trigger 99.0,
+    with the bars around it at 100.0: before the CALL's fill."""
+    rows = _steps((5, 100.0), (385, 100.7))
+    rows[2] = (100.0, 100.02, 98.5, 100.0)
+    return rows
+
+
+@pytest.fixture()
+def wick_inputs(tmp_path):
+    sessions = {("ABC", "2026-11-17"): _wick_to_t1_session(),
+                ("ABC", "2026-11-18"): _wick_to_opposite_trigger_session()}
+    records = [_map("ABC", "2026-11-17", CALL_SIDE, PUT_SIDE), _map("ABC", "2026-11-18", CALL_SIDE, PUT_SIDE)]
+    return _write_inputs(tmp_path / "in", sessions, records)
+
+
+def _rows(ledger: pd.DataFrame) -> dict:
+    return {(row.day, row.side): row for row in ledger.itertuples()}
+
+
+def test_touch_extremes_source_fills_touches_from_the_helper(wick_inputs):
+    """--touch touch-extremes-v1: each session's touch_high and touch_low are
+    lib.bar_prints.touch_extremes' over that session's regular-session bars, and the flagged
+    count is its flagged bar-sides."""
+    from lib.bar_prints import TOUCH_RULE_VERSION, touch_extremes
+
+    assert trades.TOUCH_SOURCES == ("raw", "touch-extremes-v1") and TOUCH_RULE_VERSION == CLEAN
+    _, bars_dir = wick_inputs
+    session = trades.read_session_bars(bars_dir, "ABC", "2026-11-17")
+    assert len(session) == SESSION_MINUTES
+    touched, flagged = trades.touch_columns(session, CLEAN)
+    judged = touch_extremes(session)
+    assert judged["judged"].all()
+    assert touched["touch_high"].tolist() == judged["touch_high"].tolist()
+    assert touched["touch_low"].tolist() == judged["touch_low"].tolist()
+    assert flagged == 1 and int(judged["high_flagged"].sum()) == 1 and int(judged["low_flagged"].sum()) == 0
+    assert touched["touch_high"].iloc[50] == pytest.approx(100.7) and touched["high"].iloc[50] == pytest.approx(102.3)
+    # The stored columns are kept: fills read the stored open and close.
+    for column in ("ts", "open", "high", "low", "close"):
+        assert touched[column].equals(session[column]), column
+    raw, raw_flagged = trades.touch_columns(session, "raw")
+    assert raw["touch_high"].equals(session["high"]) and raw["touch_low"].equals(session["low"]) and raw_flagged == 0
+    with pytest.raises(ValueError):
+        trades.touch_columns(session, "touch-extremes")
+
+
+def test_a_flagged_wick_to_t1_is_reached_on_raw_bars_and_not_on_clean_bars(wick_inputs, tmp_path):
+    maps, bars = wick_inputs
+    raw, raw_manifest = _run_trades(tmp_path / "raw", maps=maps, bars=bars, touch="raw")
+    clean, clean_manifest = _run_trades(tmp_path / "clean", maps=maps, bars=bars, touch=CLEAN)
+    assert raw_manifest["touch"] == "raw" and clean_manifest["touch"] == CLEAN
+    assert len(raw) == len(clean) == 4
+    assert set(raw.touch_source) == {"raw"} and set(raw.touch_flagged) == {0}
+    assert set(clean.touch_source) == {CLEAN}
+    assert set(clean.touch_flagged) == {1}   # one flagged bar-side in each session, on every row
+    r, c = _rows(raw)[("2026-11-17", "CALL")], _rows(clean)[("2026-11-17", "CALL")]
+    assert r.traded and c.traded
+    # Raw: the print at 102.3 is a touch of T1 102.0.
+    assert r.hold_max_rung == 1 and r.t1_or_loss_exit_reason == "target" and r.t1_or_loss_exit_bar == 50
+    assert r.t1_or_loss_r == pytest.approx((102.0 - 100.7) / (100.7 - 99.5))
+    assert r.ratchet_exit_reason == "ratchet_stop" and r.ratchet_exit_bar == 51 and r.ratchet_r == pytest.approx(0.0)
+    # Clean: the flagged high walks the bar's body, 100.7. T1 is never touched.
+    assert c.hold_max_rung == 0 and c.ratchet_max_rung == 0 and c.t1_or_loss_max_rung == 0
+    assert c.t1_or_loss_exit_reason == "close" and c.t1_or_loss_exit_bar == 389
+    assert c.t1_or_loss_r == pytest.approx(0.0) and c.ratchet_exit_reason == "close" and c.hold_exit_reason == "close"
+    assert c.hold_mfe_r == pytest.approx(0.02 / 1.2) and r.hold_mfe_r == pytest.approx(1.6 / 1.2)
+
+
+def test_a_flagged_wick_to_the_opposite_trigger_skips_the_side_on_raw_bars_only(wick_inputs, tmp_path):
+    maps, bars = wick_inputs
+    raw, _ = _run_trades(tmp_path / "raw", maps=maps, bars=bars, touch="raw")
+    clean, _ = _run_trades(tmp_path / "clean", maps=maps, bars=bars, touch=CLEAN)
+    r, c = _rows(raw)[("2026-11-18", "CALL")], _rows(clean)[("2026-11-18", "CALL")]
+    # Raw: the print at 98.5 is a touch of the PUT trigger 99.0 at 09:32, before the 09:40 fill.
+    assert r.entry_status == "entered" and r.skip_reason == "opposite_printed_first" and not r.traded
+    assert r.opposite_first_touch_bar == 2 and np.isnan(r.ratchet_r)
+    # Clean: the flagged low walks the bar's body, so the opposite trigger never printed.
+    assert c.entry_status == "entered" and c.traded and np.isnan(c.opposite_first_touch_bar)
+    assert (c.skip_reason if isinstance(c.skip_reason, str) else "") == ""
+    assert c.ratchet_exit_reason == "close" and c.ratchet_r == pytest.approx(0.0) and c.hold_max_rung == 0
+    assert c.range_so_far_atr == pytest.approx((100.72 - 99.98) / 2.0)
+    assert r.range_so_far_atr == pytest.approx((100.72 - 98.5) / 2.0)
+
+
+def test_the_entry_is_the_same_under_the_two_touch_sources(wick_inputs, tmp_path):
+    """confirmed-close-v1 reads closes and opens only: on both sessions the status, the confirming
+    bar, the fill bar and the fill are the same on raw and on clean bars."""
+    maps, bars = wick_inputs
+    raw, _ = _run_trades(tmp_path / "raw", maps=maps, bars=bars, touch="raw")
+    clean, _ = _run_trades(tmp_path / "clean", maps=maps, bars=bars, touch=CLEAN)
+    for key, r in _rows(raw).items():
+        c = _rows(clean)[key]
+        assert r.entry_status == c.entry_status, key
+        if key[1] == "CALL":
+            assert r.entry_status == "entered" and (r.confirm_bar, r.entry_min, r.fill) == (9, 10, 100.7), key
+            assert (c.confirm_bar, c.entry_min, c.fill) == (9, 10, 100.7), key
+        else:
+            assert r.entry_status == "no_cross" and np.isnan(r.fill) and np.isnan(c.fill), key
+
+
+def test_clean_bars_refuse_a_session_with_an_unjudged_bar(tmp_path):
+    """A stored session is whole, so the helper judges every bar. One that stops a minute short
+    of its close leaves its last bar unjudged: the clean run refuses it by name; the raw run,
+    which judges nothing, still runs it."""
+    short = _wick_to_t1_session()[:-1]   # no 15:59 bar: the 15:58 bar has no follower before the close
+    maps, bars = _write_inputs(tmp_path / "in", {("ABC", "2026-11-17"): short},
+                               [_map("ABC", "2026-11-17", CALL_SIDE, PUT_SIDE)])
+    with pytest.raises(ValueError, match=r"ABC 2026-11-17.*unjudged.*15:58"):
+        _run_trades(tmp_path / "clean", maps=maps, bars=bars, touch=CLEAN)
+    assert not (tmp_path / "clean" / "trades.csv").exists()
+    raw, _ = _run_trades(tmp_path / "raw", maps=maps, bars=bars, touch="raw")
+    assert len(raw) == 2 and set(raw.n_bars) == {389}
+
+
+def test_clean_bars_refuse_a_flagged_bar_with_no_price_inside_its_minute(tmp_path):
+    """A flagged one-price bar has no touch value under touch-extremes-v1 (NaN: it touches
+    nothing). The rules take no NaN touch, so the session is refused by name, never walked on the
+    stored print or on a made-up value (CLAUDE.md 3.7)."""
+    rows = _steps((5, 100.0), (385, 100.7))
+    rows[50] = (102.3, 102.3, 102.3, 102.3)
+    maps, bars = _write_inputs(tmp_path / "in", {("ABC", "2026-11-17"): rows},
+                               [_map("ABC", "2026-11-17", CALL_SIDE, PUT_SIDE)])
+    with pytest.raises(ValueError, match=r"ABC 2026-11-17.*10:20.*no touch value"):
+        _run_trades(tmp_path / "clean", maps=maps, bars=bars, touch=CLEAN)
+
+
+def test_opened_through_column(tmp_path):
+    """opened_through: true when the session's first bar opens at or beyond the side's trigger,
+    false otherwise, empty when the side has no trigger or no bars. It does not depend on the
+    entry rule, so the cohort can be read out of either run."""
+    opens_above = _steps((390, 100.7))   # opens above the CALL trigger 100.5 and stays there
+    sessions = {("ABC", "2026-11-17"): opens_above, ("ABC", "2026-11-18"): _steps((5, 100.0), (385, 100.7))}
+    records = [
+        _map("ABC", "2026-11-17", CALL_SIDE, PUT_SIDE),
+        _map("ABC", "2026-11-18", CALL_SIDE, dict(PUT_SIDE, trigger=None)),
+        _map("ABC", "2026-11-19", CALL_SIDE, PUT_SIDE),                        # no stored bar that day
+        _map("ABC", "2026-11-20", CALL_SIDE, PUT_SIDE, status="stale_daily"),  # no map to trade
+    ]
+    maps, bars = _write_inputs(tmp_path / "in", sessions, records)
+    for entry in ("confirmed-close-v1", "confirmed-close-any-open-v1"):
+        ledger, manifest = _run_trades(tmp_path / entry, maps=maps, bars=bars, entry=entry)
+        assert list(ledger.columns) == MAIN_COLUMNS + NEW_COLUMNS
+        assert manifest["rules"]["entry"] == entry and set(ledger.entry_rule) == {entry}
+        rows = _rows(ledger)
+        assert rows[("2026-11-17", "CALL")].opened_through is True
+        assert rows[("2026-11-17", "PUT")].opened_through is False
+        assert rows[("2026-11-18", "CALL")].opened_through is False
+        for key, reason in ((("2026-11-18", "PUT"), "no_trigger"), (("2026-11-19", "CALL"), "no_bars"),
+                            (("2026-11-19", "PUT"), "no_bars"), (("2026-11-20", "CALL"), "stale_daily"),
+                            (("2026-11-20", "PUT"), "stale_daily")):
+            assert rows[key].skip_reason == reason and pd.isna(rows[key].opened_through), key
+    v1 = _rows(pd.read_csv(tmp_path / "confirmed-close-v1" / "trades.csv"))
+    any_open = _rows(pd.read_csv(tmp_path / "confirmed-close-any-open-v1" / "trades.csv"))
+    # The session that opens through its CALL trigger: production's rule never enters it, the
+    # variant fills at the 09:35 open after bars 1-5 close above the trigger.
+    assert v1[("2026-11-17", "CALL")].skip_reason == "opened_through" and not v1[("2026-11-17", "CALL")].traded
+    entered = any_open[("2026-11-17", "CALL")]
+    assert entered.entry_status == "entered" and entered.traded and entered.opened_through is True
+    assert (entered.confirm_bar, entered.entry_min, entered.fill) == (4, 5, 100.7)
+    # Every side that does not open through its trigger is the same row under the two rules.
+    for key in v1:
+        if key != ("2026-11-17", "CALL"):
+            a, b = v1[key]._asdict(), any_open[key]._asdict()
+            for column in set(a) - {"Index", "entry_rule"}:
+                assert (pd.isna(a[column]) and pd.isna(b[column])) or a[column] == b[column], (key, column)
+
+
+BLANK_PUT = {"trigger": 99.5, "stop": 100.5, "targets": []}
+CENSUS_GUIDES = {"up": [101.0, 102.0], "down": [99.8, 99.0, 98.0, 97.0, 96.0]}
+
+
+def _rungs(prices: list) -> list[dict]:
+    return [{"name": f"rung{i}", "price": price, "cents": round(price * 100)} for i, price in enumerate(prices)]
+
+
+def _ladder_inputs(root: Path, guides) -> tuple[Path, Path]:
+    """Two sessions. 2026-11-17: the CALL (map targets 102.0 and 103.0) fills at 09:40 and holds
+    to the close. 2026-11-18: the PUT (no map target) fills at 09:40 at 99.2 and the tape steps
+    down to 98.9 at 10:30, through the first guide below its trigger (99.0)."""
+    sessions = {("ABC", "2026-11-17"): _steps((5, 100.0), (385, 100.7)),
+                ("ABC", "2026-11-18"): _steps((5, 100.0), (55, 99.2), (330, 98.9))}
+    records = [_map("ABC", "2026-11-17", CALL_SIDE, PUT_SIDE, guides=guides),
+               _map("ABC", "2026-11-18", dict(CALL_SIDE, trigger=101.5), BLANK_PUT, guides=guides)]
+    return _write_inputs(root, sessions, records)
+
+
+def test_ladder_brief_is_the_default_and_skips_a_blank_side(tmp_path):
+    maps, bars = _ladder_inputs(tmp_path / "in", CENSUS_GUIDES)
+    default, default_manifest = _run_trades(tmp_path / "default", maps=maps, bars=bars)
+    brief, brief_manifest = _run_trades(tmp_path / "brief", maps=maps, bars=bars, ladder="brief-v1")
+    pd.testing.assert_frame_equal(default, brief)
+    assert default_manifest["ladder"] == brief_manifest["ladder"] == "brief-v1"
+    assert list(default.columns) == MAIN_COLUMNS + NEW_COLUMNS and set(default.ladder_rule) == {"brief-v1"}
+    rows = _rows(default)
+    call, put = rows[("2026-11-17", "CALL")], rows[("2026-11-18", "PUT")]
+    assert call.traded and call.ladder_source == "brief" and call.T1 == 102.0
+    assert put.entry_status == "entered" and put.skip_reason == "no_targets" and not put.traded
+    assert pd.isna(put.ladder_source) and np.isnan(put.T1) and np.isnan(put.ratchet_r)
+    # A side that did not reach the ladder (it never entered) carries the rule and no source.
+    idle = rows[("2026-11-17", "PUT")]
+    assert idle.skip_reason == "no_cross" and idle.ladder_rule == "brief-v1" and pd.isna(idle.ladder_source)
+
+
+@pytest.mark.parametrize("guides", [
+    CENSUS_GUIDES,   # the census ledgers: prices
+    {"status": "ok", "up_status": "ok", "down_status": "ok",   # the maps command's ledger: rung records
+     "up": _rungs(CENSUS_GUIDES["up"]), "down": _rungs(CENSUS_GUIDES["down"])},
+])
+def test_ladder_guides_on_blank_takes_the_guides_beyond_the_trigger(tmp_path, guides):
+    maps, bars = _ladder_inputs(tmp_path / "in", guides)
+    brief, _ = _run_trades(tmp_path / "brief", maps=maps, bars=bars, ladder="brief-v1")
+    ledger, manifest = _run_trades(tmp_path / "guides", maps=maps, bars=bars, ladder="guides-on-blank-v1")
+    assert manifest["ladder"] == "guides-on-blank-v1" and set(ledger.ladder_rule) == {"guides-on-blank-v1"}
+    assert manifest["rules"] == {"entry": "confirmed-close-v1", "filter": "day-type-v1", "stop": "structural-v1",
+                                 "exits": EXITS.split(",")}
+    rows = _rows(ledger)
+    # A side with map targets keeps them.
+    call = rows[("2026-11-17", "CALL")]
+    assert call.traded and call.ladder_source == "brief" and (call.T1, call.T2) == (102.0, 103.0) and np.isnan(call.T3)
+    # The blank side: the guides strictly beyond 99.5 going down, nearest first, at most three
+    # (99.8 is behind the trigger, 96.0 is the fourth).
+    put = rows[("2026-11-18", "PUT")]
+    assert put.traded and put.ladder_source == "guides" and (put.T1, put.T2, put.T3) == (99.0, 98.0, 97.0)
+    assert put.fill == 99.2 and put.stop == 100.5 and put.hold_max_rung == 1
+    assert put.t1_or_loss_exit_reason == "target" and put.t1_or_loss_exit_bar == 60
+    assert put.t1_or_loss_r == pytest.approx((99.2 - 99.0) / (100.5 - 99.2))
+    assert put.hold_r == pytest.approx((99.2 - 98.9) / (100.5 - 99.2))
+    assert pd.isna(rows[("2026-11-17", "PUT")].ladder_source) and pd.isna(rows[("2026-11-18", "CALL")].ladder_source)
+    # Every row but the blank side's is the brief run's row, the ladder's name aside.
+    same = [c for c in ledger.columns if c != "ladder_rule"]
+    keep = ~((ledger.day == "2026-11-18") & (ledger.side == "PUT"))
+    pd.testing.assert_frame_equal(ledger.loc[keep, same], brief.loc[keep, same])
+
+
+def test_ladder_guides_on_blank_skips_a_side_with_no_guide_beyond_its_trigger(tmp_path):
+    """no_targets only when no guide lies beyond the trigger; a map that does not give the side's
+    guides is guides_unavailable, a reason of its own (CLAUDE.md 3.7)."""
+    cases = {
+        "behind": ({"up": [101.0], "down": [99.8, 99.5]}, "no_targets"),   # 99.5 is at the trigger
+        "none": ({"up": [], "down": []}, "no_targets"),
+        "absent": (None, "guides_unavailable"),
+        "side": ({"status": "ok", "up_status": "ok", "down_status": "params_unavailable",
+                  "up": _rungs([101.0]), "down": []}, "guides_unavailable"),
+        "whole": ({"status": "params_unavailable", "up": [], "down": []}, "guides_unavailable"),
+    }
+    for name, (guides, reason) in cases.items():
+        maps, bars = _ladder_inputs(tmp_path / name / "in", guides)
+        ledger, _ = _run_trades(tmp_path / name / "out", maps=maps, bars=bars, ladder="guides-on-blank-v1")
+        put = _rows(ledger)[("2026-11-18", "PUT")]
+        assert put.entry_status == "entered" and put.skip_reason == reason and not put.traded, name
+        assert pd.isna(put.ladder_source) and np.isnan(put.T1) and np.isnan(put.hold_r), name
+        # The side with map targets does not read the guides: it trades whatever they hold.
+        assert _rows(ledger)[("2026-11-17", "CALL")].traded, name
+    maps, bars = _ladder_inputs(tmp_path / "bad" / "in", {"up": [101.0], "down": ["99.0"]})
+    with pytest.raises(ValueError, match="guide"):
+        _run_trades(tmp_path / "bad" / "out", maps=maps, bars=bars, ladder="guides-on-blank-v1")
+    with pytest.raises(SystemExit):
+        _run_trades(tmp_path / "unknown", maps=maps, bars=bars, ladder="guides-on-blank-v2")
+
+
+def test_a_default_run_keeps_mains_columns_and_adds_the_three_after_them(tmp_path):
+    ledger, manifest = _run_trades(tmp_path)
+    assert list(ledger.columns) == MAIN_COLUMNS + NEW_COLUMNS
+    assert manifest["ladder"] == "brief-v1"
+    assert list(ledger.opened_through) == [False, False] and set(ledger.ladder_rule) == {"brief-v1"}
+    assert ledger.ladder_source.isna().all()   # neither side of the fixture reaches the ladder
+
+
+def test_a_symbol_with_no_tradable_day_reads_no_bars(tmp_path):
+    """#2190: a maps ledger whose only record for a symbol is session_bars_unavailable, run
+    against an empty bars directory, writes that day's two rows with the map's status as their
+    reason. The rows of non-tradable days come from the maps; bars are read for tradable days."""
+    maps, bars = _write_inputs(tmp_path / "in", {}, [
+        {"symbol": "XYZ", "day": "2026-11-17", "status": "session_bars_unavailable", "atr": None, "sides": None}])
+    assert list(bars.iterdir()) == []
+    ledger, manifest = _run_trades(tmp_path / "out", maps=maps, bars=bars)
+    assert len(ledger) == 2 and manifest["rows"] == 2 and manifest["traded_rows"] == 0
+    assert list(ledger.side) == ["CALL", "PUT"] and set(ledger.symbol) == {"XYZ"} and set(ledger.day) == {"2026-11-17"}
+    assert set(ledger.skip_reason) == {"session_bars_unavailable"} and set(ledger.entry_status) == {"not_run"}
+    assert ledger.n_bars.isna().all() and ledger.opened_through.isna().all() and not ledger.traded.any()
+    assert [key for key in manifest["inputs"] if key.endswith(".parquet")] == []
+
+
+def test_a_tradable_day_with_no_bar_file_still_raises(tmp_path):
+    """#2190: only a day with no map to trade is exempt. A tradable day whose month has no bar
+    file raises, alone or beside months that have one."""
+    tradable = _map("ABC", "2026-11-17", CALL_SIDE, PUT_SIDE)
+    maps, bars = _write_inputs(tmp_path / "empty", {}, [tradable])
+    with pytest.raises(FileNotFoundError):
+        _run_trades(tmp_path / "out1", maps=maps, bars=bars)
+    # The census schema carries no status: each record is a map, so it is tradable too.
+    assert "status" not in tradable
+    maps, bars = _write_inputs(tmp_path / "status", {}, [dict(tradable, status="ok")])
+    with pytest.raises(FileNotFoundError):
+        _run_trades(tmp_path / "out2", maps=maps, bars=bars)
+    # November has a file, December has none, and a December day can be traded.
+    maps, bars = _write_inputs(tmp_path / "mixed", {("ABC", "2026-11-17"): _steps((390, 100.0))},
+                               [tradable, _map("ABC", "2026-12-01", CALL_SIDE, PUT_SIDE)])
+    with pytest.raises(FileNotFoundError, match="2026-12"):
+        _run_trades(tmp_path / "out3", maps=maps, bars=bars)
+    # The same December day with no map to trade reads no December file.
+    maps, bars = _write_inputs(tmp_path / "exempt", {("ABC", "2026-11-17"): _steps((390, 100.0))},
+                               [tradable, _map("ABC", "2026-12-01", CALL_SIDE, PUT_SIDE, status="session_bars_unavailable")])
+    ledger, manifest = _run_trades(tmp_path / "out4", maps=maps, bars=bars)
+    assert len(ledger) == 4 and list(ledger[ledger.day == "2026-12-01"].skip_reason) == ["session_bars_unavailable"] * 2
+    assert sorted(Path(key).name for key in manifest["inputs"]) == ["ABC-2026-11.parquet", "ABC.jsonl"]
 
 
 # ─── 7b. aggregate ────────────────────────────────────────────────────────
