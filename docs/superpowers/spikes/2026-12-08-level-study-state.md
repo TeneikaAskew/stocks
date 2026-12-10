@@ -46,11 +46,11 @@ the codebase until it merges.
 | Phase 2 experiment code: clean-bar touches, any-open entry, guide ladders, cohorts and frozen decisions, `ten_minute`, `clusters`, with tests (7,345 lines) | branch `ccr-e0977f99-a442vm` | Spike code. 133 study and rule tests pass. Not reviewed. Needs specs #2193 and #2196 merged, then plans and two feature PRs |
 | Phase 2 results on the full history and the forward window; `forward.sh` | same branch, `docs/superpowers/spikes/2026-12-08-level-study-experiments*` | Results note written from the spike code |
 | The scratch harness that made the record | same branch, `docs/superpowers/spikes/2026-12-08-level-study-scratch-archive/` | Archived for traceability, not to be run |
-| Spec: replayable signal exits (program 1b) | PR #2192 | Approved by the owner 2026-12-08. Blocked by the merge gate |
-| Spec: Phase 2 variants and their frozen rules | PR #2193 | Approved 2026-12-08. Blocked by the merge gate |
-| Spec: ten-minute readings and the cluster tracker | PR #2196 | Approved 2026-12-08. One P2 finding tracked in #2216. Blocked by the merge gate |
-| Mark the three delivery plans done | PR #2191 | Ready. Blocked by the merge gate |
-| Fix for the red `Run Tests` on main (OpenAPI snapshot) | PR #2208, issue #2202 | Blocked by the merge gate |
+| Spec: replayable signal exits (program 1b) | PR #2192 | Approved by the owner 2026-12-08. Gate passes since 2026-12-10; waits on `Run Tests` (#2220) |
+| Spec: Phase 2 variants and their frozen rules | PR #2193 | Approved 2026-12-08. Gate passes since 2026-12-10; waits on `Run Tests` (#2220) |
+| Spec: ten-minute readings and the cluster tracker | PR #2196 | Approved 2026-12-08. One P2 finding tracked in #2216. Gate passes since 2026-12-10; waits on `Run Tests` (#2220) |
+| Mark the three delivery plans done | PR #2191 | Merged 2026-12-10 13:47Z (`e91f587a6`) |
+| Fix for the red `Run Tests` on main (OpenAPI snapshot) | PR #2220, issue #2202 | Opened 2026-12-10: pins fastapi 0.165.0 and pydantic 2.13.5, the pair the committed snapshot was generated from, in `requirements.txt` only. Codex reviewed it clean; auto-merge is on. #2208 (another session's PR, pins 0.165.1 and regenerates the snapshot) fails the gate on its branch name and file scope |
 
 ## 4. Only in the session, now archived
 
@@ -71,21 +71,24 @@ the codebase until it merges.
 | Dated correction to the record with the Phase 2 results | Phase 2 code on main (the record cites repository commands) |
 | Census, cutoff comparison and trigger-definition tests as repository commands | Not specified. Results are in the record; scripts are in the archive |
 
-## 6. The one blocker
+## 6. The blockers, in the order they cleared
 
-`spec-gate.yml` has not started on any pull request since the repository
-became public: GitHub blocks `pull_request_target` on public repositories from
-2026-12-02, and the gate is a required check, so every PR shows blocked. A
-Claude session cannot change it (the Actions settings API is refused). The
-owner's choices, any one of which opens the queue:
-
-1. Add the Actions policy in issue #2008 (Settings, Actions, Policies). Other public repositories report the same `startup_failure` since 2026-12-02 and report this policy, scoped to the workflow file, as the fix (search of GitHub issues, 2026-12-10); it has not been tried on this repository.
-2. Make the repository private again. The gate ran normally while it was private.
-3. Merge the queued PRs with the admin override.
+1. Cleared 2026-12-10 about 13:42Z. `spec-gate.yml` did not start on any pull
+   request while the repository was public (GitHub blocks
+   `pull_request_target` on public repositories from 2026-12-02). The gate
+   now starts and passes: runs at 13:42Z and 13:43Z completed, and #2191
+   merged at 13:47Z.
+2. Open. `Run Tests` is a required check and fails on every pull request on
+   one test, `tests/api/test_openapi_snapshot.py`, because CI resolves fastapi
+   0.165.1 or later and the committed snapshot was generated under 0.165.0
+   (measured on `e91f587a6`: `export_openapi.py --check` passes under 0.165.0
+   and reports stale under 0.165.1, pydantic 2.13.5 both times). #2220 pins the
+   older pair. Once it merges, the failed `Run Tests` job on #2192, #2193 and
+   #2196 is re-run, with no push to those branches.
 
 ## 7. Order once the gate opens
 
-1. Merge #2208 (main goes green), #2191, #2192, #2193, #2196.
+1. Merge #2220 (main goes green), then #2192, #2193, #2196. #2191 is merged.
 2. Plans for variants and trackers; move the spike code to two feature branches; two PRs. Then E-B, E-C, E-D, E-E are reproducible from main and the record gets its dated correction.
 3. Plan and build 1b; run E-A and E-F.
 4. Phase 3 specs: card, status line, resolver rung record. Forward table as a production job.
