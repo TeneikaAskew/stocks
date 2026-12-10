@@ -3,7 +3,7 @@ feat_id: FEAT-SIGNAL-001
 spec: docs/superpowers/specs/2026-11-30-feat-signal-001-misprint-aware-consumers-r3.md
 branch: feature/feat-signal-001-misprint-aware-r3
 pr: 2178
-status: ready
+status: done
 ---
 
 # Misprint-aware consumers r3 implementation plan
