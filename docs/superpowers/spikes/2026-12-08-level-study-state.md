@@ -46,11 +46,12 @@ the codebase until it merges.
 | Phase 2 experiment code: clean-bar touches, any-open entry, guide ladders, cohorts and frozen decisions, `ten_minute`, `clusters`, with tests (7,345 lines) | branch `ccr-e0977f99-a442vm` | Spike code. 133 study and rule tests pass. Not reviewed. Needs specs #2193 and #2196 merged, then plans and two feature PRs |
 | Phase 2 results on the full history and the forward window; `forward.sh` | same branch, `docs/superpowers/spikes/2026-12-08-level-study-experiments*` | Results note written from the spike code |
 | The scratch harness that made the record | same branch, `docs/superpowers/spikes/2026-12-08-level-study-scratch-archive/` | Archived for traceability, not to be run |
-| Spec: replayable signal exits (program 1b) | PR #2192 | Approved by the owner 2026-12-08. Gate passes since 2026-12-10; waits on `Run Tests` (#2220) |
-| Spec: Phase 2 variants and their frozen rules | PR #2193 | Approved 2026-12-08. Gate passes since 2026-12-10; waits on `Run Tests` (#2220) |
-| Spec: ten-minute readings and the cluster tracker | PR #2196 | Approved 2026-12-08. One P2 finding tracked in #2216. Gate passes since 2026-12-10; waits on `Run Tests` (#2220) |
+| Spike build of replayable signal exits (program 1b) | same branch, merged at `030590e8e`; note `docs/superpowers/spikes/2026-12-10-replayable-signal-exits.md` | Spike code, 5,612 lines. 220 of its tests pass; `make test` stops at one pin test from #2180 that the implementation PR must edit. Not reviewed. Needs the spec merged, then a plan and one feature PR |
+| Spec: replayable signal exits (program 1b) | PR #2192, to be re-cut after #2222 merges (both edit the same lines of the program plan) | Approved by the owner 2026-12-08 |
+| Spec: Phase 2 variants and their frozen rules | PR #2222 (re-cut of #2193, same content) | Approved 2026-12-08. Codex clean on the re-cut; auto-merge on, waiting on its test run |
+| Spec: ten-minute readings and the cluster tracker | PR #2223 (re-cut of #2196, same content) | Approved 2026-12-08. One P2 finding from #2196 tracked in #2216. Codex clean on the re-cut; auto-merge on, waiting on its test run |
 | Mark the three delivery plans done | PR #2191 | Merged 2026-12-10 13:47Z (`e91f587a6`) |
-| Fix for the red `Run Tests` on main (OpenAPI snapshot) | PR #2220, issue #2202 | Opened 2026-12-10: pins fastapi 0.165.0 and pydantic 2.13.5, the pair the committed snapshot was generated from, in `requirements.txt` only. Codex reviewed it clean; auto-merge is on. #2208 (another session's PR, pins 0.165.1 and regenerates the snapshot) fails the gate on its branch name and file scope |
+| Fix for the red `Run Tests` on main (OpenAPI snapshot) | PR #2220, issue #2202 | Merged 2026-12-10 14:27Z (`8d4784da3`): pins fastapi 0.165.0 and pydantic 2.13.5, the pair the committed snapshot was generated from, in `requirements.txt` only. Codex reviewed it clean; auto-merge is on. #2208 (another session's PR, pins 0.165.1 and regenerates the snapshot) fails the gate on its branch name and file scope |
 
 ## 4. Only in the session, now archived
 
@@ -78,13 +79,14 @@ the codebase until it merges.
    `pull_request_target` on public repositories from 2026-12-02). The gate
    now starts and passes: runs at 13:42Z and 13:43Z completed, and #2191
    merged at 13:47Z.
-2. Open. `Run Tests` is a required check and fails on every pull request on
+2. Cleared 2026-12-10 14:27Z. `Run Tests` is a required check and fails on every pull request on
    one test, `tests/api/test_openapi_snapshot.py`, because CI resolves fastapi
    0.165.1 or later and the committed snapshot was generated under 0.165.0
    (measured on `e91f587a6`: `export_openapi.py --check` passes under 0.165.0
    and reports stale under 0.165.1, pydantic 2.13.5 both times). #2220 pins the
-   older pair. Once it merges, the failed `Run Tests` job on #2192, #2193 and
-   #2196 is re-run, with no push to those branches.
+   older pair and merged at 14:27Z. Re-running the failed job on #2192 re-tested
+   the old merge commit and failed again, so the three spec PRs, each past its
+   second review round, are re-cut onto current main with unchanged content.
 
 ## 7. Order once the gate opens
 
