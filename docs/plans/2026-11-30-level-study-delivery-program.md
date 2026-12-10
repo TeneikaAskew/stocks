@@ -64,3 +64,16 @@ Two review rounds per PR; a PR that needs a third is split, re-cut or discarded,
 ## Correction, 2026-12-02, E-D (appended; nothing above is rewritten)
 
 E-D's rule above, "shown on the card only when the command's counts equal the record's", cannot be met and is replaced. The reconciliation in #2180 shows the repository command and the record's simulator differ in five named ways (536 opened-through entries among them), so their counts are not equal and are not meant to be. The rule that decides whether the card shows reach rates is the one frozen in `docs/superpowers/specs/2026-12-02-feat-strat-001-level-study-variants.md`, Design 4, Rule 1: the three buckets keep their order in every period and hold within stated bounds between 2017 to 2022 and the later periods, on clean bars.
+
+## Correction, 2026-12-02 (appended; nothing above is rewritten)
+
+**Item 1b, the proof.** "Replay of 2026-10 diffed against `signal_alerts` on identical frozen inputs, zero mismatches" cannot be met and is withdrawn. Measured on 2026-12-02 with the deployed replay (executions signal-monitor-vpxn7 and signal-monitor-hh2rb, nothing written):
+
+- On 2026-12-01, under the same code and exit terms as live, the replay and the live monitor each fired 15 times and 7 fires share a minute and a direction. The live monitor decides on the bar still forming when it polls; only the final bar is stored.
+- A replay of 2026-10-15 run today fires 15 PUTs where live fired 5 PUTs and 7 CALLs: the gates and settings have changed since, and the per-ticker exit terms went past their 180-day limit after 2026-11-04.
+
+The 1b spec (`docs/superpowers/specs/2026-12-02-feat-signal-001-replayable-signal-exits.md`) restates the proof in two parts: zero differences between the replay's exit and the EOD resolver's exit for the same fire on the same stored bars, and a reported, ungated count of how replayed fires line up with live alerts.
+
+**Item 1b, "R against the original risk".** A signal alert has a target and a time stop and no stop, so it has no R. The replay records exit price and return percent, as production does.
+
+**E-A and E-F.** E-A compares against the monitor's recorded live alerts for the months that have them (live rows exist from 2026-05); a final-bar replay stands in only for earlier years and is labelled as the monitor's rules on final bars, not as what the monitor did. E-F's standing test is the first part of the restated proof.
