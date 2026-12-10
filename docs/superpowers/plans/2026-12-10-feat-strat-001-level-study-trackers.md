@@ -2,7 +2,7 @@
 feat_id: FEAT-STRAT-001
 spec: docs/superpowers/specs/2026-12-02-feat-strat-001-level-study-trackers.md
 branch: feature/feat-strat-001-level-study-trackers
-pr: null
+pr: 2228
 status: ready
 ---
 
@@ -114,7 +114,7 @@ Spec: § Capacity, done_when[4].
 - [x] Inputs, as run: the spec names no pin and two exist, so both were run and the PR body names every hash in full. The #2180 pin (its bars and the record's census maps, sessions through 2026-11-18) and the 12-08 export, which this box planned: the pinned bars (the production export `gs://adept-mountain-474619-d4-trading-data/intraday-bars/v1/1min/` as downloaded 2026-12-08, sessions through 2026-12-07; manifest sha256 IWM `f3d47a8a…fe0631`, QQQ `59bb5b60…aa7789`, SPY `81e8b401…c4c82c`) and the maps ledger main's `maps` command built from them (2017-01-03 to 2026-12-07, cutoff 09:25, 2,496 sessions per ticker); name every hash in the PR body
 - [x] `clusters` under both fills and both touch sources; record the morning figures beside E14 and E15 (212 entries +8.2 points and +0.205 R in-sample, 151 at +15.9 points and +0.396 R out of sample), `decision.json` verbatim, the wall-clock and peak memory
 - [x] `ten_minute --touch raw` on the ledger main's `trades` command writes from those maps and bars; set `ten_minute.txt` beside the record's `ten-minute-study-2026-11-30.txt` and attribute each difference to a named cause
-- [ ] `ten_minute --touch touch-extremes-v1` on the clean-bar baseline ledger. Main's `trades` accepts `--touch raw` only: the clean-bar ledger is written by the variants change (spec `2026-12-02-feat-strat-001-level-study-variants.md`). This box is ticked from that command once it is on main, not from a ledger built another way. Open: the command was run on the variants branch's ledgers and the PR body marks those figures provisional
+- [x] `ten_minute --touch touch-extremes-v1` on the clean-bar baseline ledger. Done at `bbb320a2b`, after the variants change merged (#2227, `9c88b6664`): this branch's `trades --touch touch-extremes-v1` over the #2180 pin writes the ledger with sha256 `030d043b7f6223d982d1142e99f6ee00a9d52a680a4fec599e45b458078030ed`, and `ten_minute` on it writes `ten_minute.txt` with sha256 `81a5c7a81bc050f378c64108145da5e4c0e44a96ea516722179f31f2286a2c24`, the same file the earlier run on the variants branch's ledger wrote
 
 ## Task 9: The experiment registry row
 Spec: § Done when. Advances done_when[5].
@@ -126,12 +126,12 @@ Spec: § Done when. Advances done_when[5].
 Spec: frontmatter `site_source_notes: [DASHBOARD-01]`, done_when[5].
 - [x] In `docs/product/03-SITE-TRACEABILITY.md`'s `## Implementation-source notes`, the `FEAT-STRAT-001 | DASHBOARD-01` cell begins with this change's `source_identity_sha256=`, describes the two study commands and their tests, and keeps the prior prose after `Earlier: `
 - [x] Commit it, produce and commit `docs/review-evidence/site-source-snapshot.json`, verify it from the committed head (7a7158c2e, 827fb8ad7; verified again after the merge of main at a07695190, which brought documents only)
-- [ ] Redo both after any later change to watched source, including a merge of main that brings one
+- [x] Redo both after any later change to watched source, including a merge of main that brings one. Done after the merge of #2227: the note carries `source_identity_sha256=75862a5e4e53a1641ffd543dec13107826730d58e96cba0e78e57950c786b4bd` and the sidecar verifies `identity-matched`
 
 ## Task 11: Close
 Spec: § Done when. Closes done_when[5].
 - [x] `make test`; `git diff origin/main --stat` shows no file under `gcp/` or `platform/` and none of the four `lib/` files (run at a07695190)
-- [ ] Update the 02-FEATURE-CATALOG FEAT-STRAT-001 record (Status, Last reviewed). Open: the variants change edits the same record; this entry is added once that one has merged
-- [ ] Add this PR to 12-PR-ISSUE-TRACEABILITY. Open: needs the PR's number
+- [x] Update the 02-FEATURE-CATALOG FEAT-STRAT-001 record (Status, Last reviewed, Code, Tests), after the variants change merged
+- [x] Add this PR to 12-PR-ISSUE-TRACEABILITY (#2228)
 - [x] `python3 scripts/maintenance/docs_audit.py` reports nothing new over origin/main
 - [x] `python3 scripts/gate/spec_gate.py --pr origin/main`
