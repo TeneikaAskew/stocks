@@ -27,7 +27,9 @@ the maps command's ledger keeps these keys. The maps command's ledger also
 writes ``status`` on every line: a day whose status is not ``ok`` has no map
 to trade (its line may hold no ``atr`` and no ``sides``), and both its sides
 are rows with that status as their reason. A census record carries no status:
-each one is a map.
+each one is a map. The rows of a day with no map to trade come from the maps
+alone: a month's bars are read only when a day in it can be traded, and a
+tradable day whose month has no bar file raises.
 
 ``--bars-dir``: ``<SYMBOL>-YYYY-MM.parquet`` files of stored 1-minute bars
 with ``ts`` (tz-aware UTC), ``open``, ``high``, ``low``, ``close``. A
@@ -440,12 +442,20 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
     rows: list[dict] = []
     for symbol in sorted(maps):
         days = maps[symbol]
-        months = sorted({day[:7] for day in days})
-        files = [f for f in bars_files(bars_dir, symbol) if f.stem[len(symbol) + 1:] in set(months)]
-        for file in files:
-            inputs[str(file)] = _sha256(file)
-        bars = read_symbol_bars(bars_dir, symbol, months=months)
-        sessions = sessions_by_day(bars, days)
+        # A day with no map to trade is a row from the maps alone (#2190): bars are read for the
+        # months that hold a tradable day, and each of those months must have its file.
+        tradable = sorted(day for day in days if map_status(days[day]) == MAP_OK)
+        sessions: dict[str, pd.DataFrame] = {}
+        if tradable:
+            months = sorted({day[:7] for day in tradable})
+            by_month = {f.stem[len(symbol) + 1:]: f for f in bars_files(bars_dir, symbol)}
+            missing = [month for month in months if month not in by_month]
+            if missing:
+                raise FileNotFoundError(f"no {symbol} bars for months {missing} under {bars_dir}, "
+                                        "which hold map days that can be traded")
+            for month in months:
+                inputs[str(by_month[month])] = _sha256(by_month[month])
+            sessions = sessions_by_day(read_symbol_bars(bars_dir, symbol, months=months), tradable)
         log(f"{symbol}: {len(days)} map days, {len(sessions)} sessions with bars")
         for day in sorted(days):
             record = days[day]
