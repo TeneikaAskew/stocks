@@ -2,7 +2,7 @@
 feat_id: FEAT-STRAT-001
 spec: docs/superpowers/specs/2026-12-02-feat-strat-001-level-study-variants.md
 branch: feature/feat-strat-001-level-study-variants
-pr: null
+pr: 2227
 status: ready
 ---
 
@@ -82,14 +82,14 @@ Spec: § Design 1 to 4, § Design 6 "Capacity". Advances done_when[6].
 - [x] Over the pinned inputs (bar and map hashes named): raw baseline, clean baseline (`--touch touch-extremes-v1`), clean with `--entry confirmed-close-any-open-v1`, clean with `--ladder guides-on-blank-v1`; each run's wall-clock from its manifest
 - [x] `aggregate --periods 2017-2022,2023-2025,2026 --cohort opened_through --cohort ladder_source --decide <clean>/trades.csv` on each run: traded rows, T1 reach, mean ratchet and hold R with standard errors, R per day per period; the opened-through cohort and the blank-card cohort each alone; the trigger-to-T1 card-rate table per period; `decisions.json` verbatim for the three rules
 - [x] The rows that differ between the raw and the clean baseline, counted by what changed (entered or not, fill, exit, R)
-- [ ] Write the tables into the PR body with the commands that produced them
+- [x] Write the tables into the PR body with the commands that produced them
 
 ## Task 9: close
 Spec: § Done when. Closes done_when[7].
-- [ ] `make test`; `git diff origin/main --stat` shows none of the untouched files; `test_touch_source` (the AST check on `lib/playbook_rules.py`) passes
+- [x] `make test`; `git diff origin/main --stat` shows none of the untouched files; `test_touch_source` (the AST check on `lib/playbook_rules.py`) passes
 - [x] Update the 02-FEATURE-CATALOG FEAT-STRAT-001 record (Status, Last reviewed)
-- [ ] Add this PR to 12-PR-ISSUE-TRACEABILITY under FEAT-STRAT-001
+- [x] Add this PR to 12-PR-ISSUE-TRACEABILITY under FEAT-STRAT-001
 - [x] Name the new rule versions in docs/EXPERIMENT_REGISTRY.md's level study row; run `python3 scripts/gate/export_model_registry.py` and commit the regenerated JSON
 - [x] In 03-SITE-TRACEABILITY's `## Implementation-source notes`, the `FEAT-STRAT-001 | DASHBOARD-01` cell begins with this change's `source_identity_sha256=`, describes the variants and their tests, and keeps the prior prose after `Earlier: `; commit it, produce and commit `docs/review-evidence/site-source-snapshot.json`, and verify it from the committed head
-- [ ] `python3 scripts/maintenance/docs_audit.py` reports nothing new over origin/main
-- [ ] `python3 scripts/gate/spec_gate.py --pr origin/main`
+- [x] `python3 scripts/maintenance/docs_audit.py` reports nothing new over origin/main
+- [x] `python3 scripts/gate/spec_gate.py --pr origin/main`
