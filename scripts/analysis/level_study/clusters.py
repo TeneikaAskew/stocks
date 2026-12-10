@@ -110,6 +110,7 @@ CONTROL_Z_BELOW = 2.0
 MET, NOT_MET, NOT_EVALUABLE = "met", "not met", "not evaluable"
 
 NO_BARS = "no_bars"
+GUIDES_UNAVAILABLE = "guides_unavailable"   # an ok map whose guides, or one side's, it marks not ok
 
 ENTRY_COLUMNS = [
     "symbol", "day", "year", "fill", "touch_source", "atr", "kind", "levels", "n_levels", "touch_time",
@@ -151,10 +152,30 @@ def _price(value, where: str) -> float:
     return float(value)
 
 
+def guides_status(record: dict) -> Optional[str]:
+    """GUIDES_UNAVAILABLE when the map marks its guides, or one side's, as
+    anything but ok; None when they can be read. The maps command writes
+    empty lists beside such a status (SessionLevels._atr_levels_line), so an
+    empty list alone does not say "no guide here" (CLAUDE.md 3.7). The
+    record's census carries no status fields: its guides are read as given."""
+    guides = record.get("guides")
+    if guides is None:
+        raise ValueError(f"{record.get('symbol')} {record.get('day')}: the map holds no guides; "
+                         "the level set cannot be built without them")
+    for key in ("status", "up_status", "down_status"):
+        if guides.get(key) not in (None, trades.MAP_OK):
+            return GUIDES_UNAVAILABLE
+    return None
+
+
 def level_set(record: dict) -> tuple[list[tuple[str, float]], list[str]]:
     """The session's levels as (name, price), each once, and the midpoints
-    the map cannot give (their high or low is not on the record)."""
+    the map cannot give (their high or low is not on the record). Refuses a
+    record whose guides the map marks unavailable: the run leaves such a
+    session unwalked, under that reason."""
     where = f"{record.get('symbol')} {record.get('day')}"
+    if guides_status(record) is not None:
+        raise ValueError(f"{where}: the map marks its guides unavailable; the level set cannot be built without them")
     levels: list[tuple[str, float]] = []
     by_name: dict[str, float] = {}
     for item in [*record["levels"], *record.get("extra", [])]:
@@ -164,9 +185,7 @@ def level_set(record: dict) -> tuple[list[tuple[str, float]], list[str]]:
         price = _price(item["price"], f"{where} {name}")
         levels.append((name, price))
         by_name.setdefault(name, price)
-    guides = record.get("guides")
-    if guides is None:
-        raise ValueError(f"{where}: the map holds no guides; the level set cannot be built without them")
+    guides = record["guides"]
     for direction in ("up", "down"):
         for guide in guides.get(direction) or []:
             if isinstance(guide, dict):
@@ -478,6 +497,10 @@ def run(maps_path: Path, bars_dir: Path, touch: str, fill: str, out_dir: Path, l
             if day not in by_day:
                 sessions.append(_blank_session(symbol, day, NO_BARS, record, touch))
                 continue
+            unavailable = guides_status(record)
+            if unavailable is not None:
+                sessions.append(_blank_session(symbol, day, unavailable, record, touch))
+                continue
             atr = float(record["atr"])
             levels, missing = level_set(record)
             clusters = build_clusters(levels, atr)
@@ -517,6 +540,8 @@ def run(maps_path: Path, bars_dir: Path, touch: str, fill: str, out_dir: Path, l
         extra={"params": {"merge_atr": MERGE_ATR, "min_levels": MIN_LEVELS, "morning_before": MORNING_BEFORE,
                           "z_min": Z_MIN, "min_entries": MIN_ENTRIES, "control_z_below": CONTROL_Z_BELOW},
                "counts": {"maps": len(sessions), "sessions_walked": len(walked),
+                          "sessions_guides_unavailable": sum(1 for s in sessions
+                                                             if s["status"] == GUIDES_UNAVAILABLE),
                           "entries": {name: int(len(frames[name])) for name in FILLS}}})
     morning = decision["numbers"][fill]
     log(f"{len(walked)} sessions walked of {len(sessions)} maps; {len(frames[fill])} entries under the "

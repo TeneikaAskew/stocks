@@ -252,6 +252,64 @@ def test_entries_equal_the_hand_written_rows_under_the_next_open_fill(inputs, tm
     assert first["touch_bar"] == 2 and first["entry_bar"] == 3 and first["exit_bar"] == 4
 
 
+# Guides the map marks unavailable: the maps command writes empty lists beside the status
+# (lib.strat_levels.SessionLevels._atr_levels_line), so an empty list alone says nothing.
+UNAVAILABLE_GUIDES = [
+    {"status": "ok", "atr": ATR, "atr_basis": "atr_14", "up": [], "down": [],
+     "up_status": "insufficient_history", "down_status": "insufficient_history"},
+    {"status": "ok", "up": [{"name": "PDH+0.5ATR", "price": 115.0}], "down": [],
+     "up_status": "ok", "down_status": "params_unavailable"},
+    {"status": "params_unavailable", "up": [], "down": []},
+]
+
+
+@pytest.mark.parametrize("guides", UNAVAILABLE_GUIDES)
+def test_level_set_refuses_guides_the_map_marks_unavailable(guides):
+    record = _record(DAY1)
+    record["guides"] = guides
+    assert clusters.guides_status(record) == clusters.GUIDES_UNAVAILABLE
+    with pytest.raises(ValueError, match="guides"):
+        clusters.level_set(record)
+
+
+def test_guides_marked_ok_or_carrying_no_status_are_available():
+    assert clusters.guides_status(_record(DAY1)) is None
+    census = _record(DAY1)
+    census["guides"] = {"up": [115.0], "down": [85.0]}       # the census ledger: no status fields
+    assert clusters.guides_status(census) is None
+    none_in_window = _record(DAY1)                           # available, and no guide inside the window
+    none_in_window["guides"] = {"status": "ok", "up": [], "down": [], "up_status": "ok", "down_status": "ok"}
+    assert clusters.guides_status(none_in_window) is None
+    levels, _ = clusters.level_set(none_in_window)
+    assert not [name for name, _ in levels if "ATR" in name]
+
+
+@pytest.mark.parametrize("guides", UNAVAILABLE_GUIDES)
+def test_a_session_whose_guides_are_unavailable_is_not_walked(tmp_path, guides):
+    other = "2024-03-12"
+    maps_dir, bars_dir = tmp_path / "maps", tmp_path / "bars"
+    maps_dir.mkdir()
+    bars_dir.mkdir()
+    blank = _record(other)
+    blank["guides"] = guides
+    (maps_dir / f"maps-{SYMBOL}.jsonl").write_text(json.dumps(_record(DAY1)) + "\n" + json.dumps(blank) + "\n")
+    bars = pd.concat([_bars_frame(DAY1, BARS1), _bars_frame(other, BARS1)], ignore_index=True)
+    bars.to_parquet(bars_dir / f"{SYMBOL}-2024-03.parquet", index=False)
+    alone = _both_fills(tmp_path / "alone", {DAY1: BARS1})
+    for fill in clusters.FILLS:
+        out = _run((maps_dir, bars_dir), tmp_path / fill, fill=fill)
+        sessions = pd.read_csv(out / "sessions.csv", dtype={"day": str}).set_index("day")
+        assert sessions.loc[DAY1, "status"] == "ok"
+        assert sessions.loc[other, "status"] == "guides_unavailable"
+        assert np.isnan(sessions.loc[other, "entries"]) and np.isnan(sessions.loc[other, "levels"])
+        entries = _entries(out)
+        assert set(entries["day"]) == {DAY1}
+        assert len(entries) == len(alone[fill][0]) > 0
+        manifest = json.loads((out / "manifest.json").read_text())
+        assert manifest["counts"]["sessions_walked"] == 1
+        assert manifest["counts"]["sessions_guides_unavailable"] == 1
+
+
 def _own_inputs(root: Path, sessions: dict, more_levels=()) -> tuple[Path, Path]:
     """A maps ledger and a bars directory holding hand-written sessions (day to bars) of the map
     above, with *more_levels* added to every day's map."""
