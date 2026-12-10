@@ -1,0 +1,63 @@
+{
+  "read": "2026-12-10",
+  "origin": "the production 1-minute bar export of market_data_intraday (ticker, interval 1min): gs://adept-mountain-474619-d4-trading-data/intraday-bars/v1/1min/<T>/2026-12.parquet, each named by sha256 in the <T>-manifest.json beside it; read-only, no bar changed",
+  "window": "one Eastern session, 2026-12-01, every stored bar with 04:00 <= ts ET <= 20:00; ts as UTC",
+  "columns": [
+    "ts",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume"
+  ],
+  "files": {
+    "SPY_2026-12-01.csv": {
+      "ticker": "SPY",
+      "session": "2026-12-01",
+      "source_object": "gs://adept-mountain-474619-d4-trading-data/intraday-bars/v1/1min/SPY/2026-12.parquet",
+      "source_sha256": "8da79936f4aafdc0bafd76212574d58eba042b0c5c6aef334bae54527a9845c8",
+      "source_exported_at": "2026-12-10T02:01:42.869834+00:00",
+      "source_rows": 7855,
+      "rows": 961,
+      "regular_session_rows": 390,
+      "first_ts": "2026-12-01T09:00:00+00:00",
+      "last_ts": "2026-12-02T01:00:00+00:00",
+      "data_source": [
+        "alphavantage"
+      ],
+      "sha256": "6100efb3e359d3417862137902ac0a9455224b642f5b41bb4db49c8e81919653"
+    },
+    "QQQ_2026-12-01.csv": {
+      "ticker": "QQQ",
+      "session": "2026-12-01",
+      "source_object": "gs://adept-mountain-474619-d4-trading-data/intraday-bars/v1/1min/QQQ/2026-12.parquet",
+      "source_sha256": "4b7b51d827446b60c2a6d5d39f4c73225a8676f4ab663ce5980ae0e3b5cbf503",
+      "source_exported_at": "2026-12-10T02:01:44.954958+00:00",
+      "source_rows": 7975,
+      "rows": 960,
+      "regular_session_rows": 390,
+      "first_ts": "2026-12-01T09:00:00+00:00",
+      "last_ts": "2026-12-02T00:59:00+00:00",
+      "data_source": [
+        "alphavantage"
+      ],
+      "sha256": "e0d989d7b5c21a4b058572f1a21bae9a568192c9a5e29d3300f77eb4f797368b"
+    },
+    "IWM_2026-12-01.csv": {
+      "ticker": "IWM",
+      "session": "2026-12-01",
+      "source_object": "gs://adept-mountain-474619-d4-trading-data/intraday-bars/v1/1min/IWM/2026-12.parquet",
+      "source_sha256": "fff306ba6fa16b34017f6459e2730cdb80e9d471fd40da119c93729dbe60015e",
+      "source_exported_at": "2026-12-10T02:01:47.043330+00:00",
+      "source_rows": 5868,
+      "rows": 860,
+      "regular_session_rows": 390,
+      "first_ts": "2026-12-01T09:00:00+00:00",
+      "last_ts": "2026-12-02T01:00:00+00:00",
+      "data_source": [
+        "alphavantage"
+      ],
+      "sha256": "2c91c9ea7ab2cf1cdebab584c6f598e20163b0e149f1cdc8c2874e7eb5a36a21"
+    }
+  }
+}

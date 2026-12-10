@@ -306,7 +306,6 @@
  },
  "gcp/signal_monitor.py": {
   "host-today": [
-   "SignalMonitor._check_exits::datetime.now()",
    "SignalMonitor._evaluate_strategies_for_bar::datetime.now()",
    "SignalMonitor.fire_alert::datetime.utcnow()"
   ],

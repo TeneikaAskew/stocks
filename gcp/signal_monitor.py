@@ -43,6 +43,7 @@ _ET = ET
 import pandas as pd
 import numpy as np
 
+from lib import signal_exits
 from lib.bar_prints import judging_minute, touch_extremes
 from lib.indicators import add_signal_indicators
 from lib.signals import evaluate_signal
@@ -1731,19 +1732,8 @@ class SignalMonitor:
 
         # Per-ticker exit overrides (Tier-A). Falls back to ExitConfig
         # defaults when exit_config_overrides has no row / NULL / stale.
-        from lib.strategies.exit_config_overrides import (
-            get_call_target, get_put_target,
-            get_call_time_stop, get_put_time_stop,
-        )
-
-        if direction == 'CALL':
-            target = price * (1 + get_call_target(ticker))
-            time_stop = get_call_time_stop(ticker)
-            color = 0x00ff00
-        else:
-            target = price * (1 - get_put_target(ticker))
-            time_stop = get_put_time_stop(ticker)
-            color = 0xff0000
+        target, time_stop = self._exit_terms(ticker, direction, price)
+        color = 0x00ff00 if direction == 'CALL' else 0xff0000
 
         max_score = self.risk.max_score
         conditions_str = '\n'.join([f"  {c}" for c in sig['conditions_met']])
@@ -2040,14 +2030,32 @@ class SignalMonitor:
         # Track the open position for the exit-watcher. alert_ts here is
         # the same naive UTC value written to the DB row, so the UPDATE
         # in _persist_exit can match by (ticker, alert_ts) PK.
-        self.active_positions.setdefault(ticker, []).append({
+        # AUDIT-2026-05-13: silent fallback — the entry price below is not
+        # `_bar_price`: a bar whose Close is NaN while Last is set opens the
+        # position at NaN. The expression is main's, kept as it is.
+        self._open_position(
+            ticker, now, sig['direction'],
+            float(latest.get('Close', latest.get('Last', 0))),
+            target, time_stop, total_score, strength, size)
+
+    def _open_position(self, ticker, alert_ts, direction, entry_price,
+                       target_price, time_stop_minutes, score, strength, size):
+        """Append the open position the exit-watcher walks, and return it.
+
+        The one place the record is built: `_persist_signal_alert` calls it
+        for a live fire, and the replay harness calls it for a captured one
+        (scripts/replay_signal_monitor.py), so a replayed position is the
+        record production holds. ``alert_ts`` is naive UTC, the frame of
+        `_now()` that `_check_exits` ages it against.
+        """
+        pos = {
             'ticker': ticker,
-            'alert_ts': now,
-            'direction': sig['direction'],
-            'entry_price': float(latest.get('Close', latest.get('Last', 0))),
-            'target_price': float(target),
-            'time_stop_minutes': int(time_stop),
-            'score': float(total_score),
+            'alert_ts': alert_ts,
+            'direction': direction,
+            'entry_price': float(entry_price),
+            'target_price': float(target_price),
+            'time_stop_minutes': int(time_stop_minutes),
+            'score': float(score),
             'strength': strength,
             # Track D / G.P0.8: store the position size so `_check_exits`
             # can accumulate sized P&L into `daily_pnl` (matches the
@@ -2056,7 +2064,25 @@ class SignalMonitor:
             # back to `size=1.0` and over-count loss accumulation by
             # 5-20× (typical sizes are 5-20% per trade).
             'size': float(size),
-        })
+        }
+        self.active_positions.setdefault(ticker, []).append(pos)
+        return pos
+
+    def _exit_terms(self, ticker, direction, price):
+        """``(target_price, time_stop_minutes)`` of a fire at ``price``.
+
+        Per-ticker exit overrides (Tier-A), falling back to the ExitConfig
+        defaults when exit_config_overrides has no row / NULL / stale.
+        `fire_alert` and the replay harness both read a fire's terms here.
+        """
+        from lib.strategies.exit_config_overrides import (
+            get_call_target, get_put_target,
+            get_call_time_stop, get_put_time_stop,
+        )
+
+        if direction == 'CALL':
+            return price * (1 + get_call_target(ticker)), get_call_time_stop(ticker)
+        return price * (1 - get_put_target(ticker)), get_put_time_stop(ticker)
 
     def _catalyst_as_of(self) -> pd.Timestamp:
         """The tz-aware ET instant catalyst proximity is measured from."""
@@ -2316,41 +2342,19 @@ class SignalMonitor:
         # fabricated 0 reaches the alert (CLAUDE.md 3.7).
         current_rsi = self._bar_float(latest, rsi_col)
         # Naive UTC — matches alert_ts in signal_alerts so elapsed math
-        # and the UPDATE WHERE clause stay consistent.
-        now_utc = datetime.now()
+        # and the UPDATE WHERE clause stay consistent. Through the
+        # monitor's clock: the wall clock live, the bar's time in a
+        # replay, so a replayed position ages in bar minutes (#873).
+        now_utc = self._now()
 
         for pos in positions[:]:
             elapsed_min = (now_utc - pos['alert_ts']).total_seconds() / 60.0
-            exit_reason = None
-
-            is_call = pos['direction'] == 'CALL'
-            dir_mode = (self.exit.call_exit_mode if is_call
-                        else self.exit.put_exit_mode)
-            if dir_mode == 'fixed_horizon':
-                # Audit 2026-08-25 §12: hold this direction's positions
-                # exactly N minutes — no target truncation, no RSI exit.
-                # Per-direction because the paired tests show upside
-                # fades (CALLs want quick targets) while downside trends
-                # (PUTs want the hold). Mirrored in the EOD resolver's
-                # _detect_exit; the two must stay in lock-step.
-                horizon = (self.exit.call_fixed_horizon_minutes if is_call
-                           else self.exit.put_fixed_horizon_minutes)
-                if elapsed_min >= horizon:
-                    exit_reason = 'fixed_horizon'
-            elif pos['direction'] == 'CALL':
-                if current_price >= pos['target_price']:
-                    exit_reason = 'target_hit'
-                elif elapsed_min >= pos['time_stop_minutes']:
-                    exit_reason = 'time_stop'
-                elif current_rsi is not None and current_rsi >= self.exit.call_rsi_exit:
-                    exit_reason = 'rsi_extreme'
-            else:  # PUT
-                if current_price <= pos['target_price']:
-                    exit_reason = 'target_hit'
-                elif elapsed_min >= pos['time_stop_minutes']:
-                    exit_reason = 'time_stop'
-                elif current_rsi is not None and current_rsi <= self.exit.put_rsi_exit:
-                    exit_reason = 'rsi_extreme'
+            # The one exit policy, shared with the EOD resolver and the
+            # replay (lib/signal_exits.py): target, time stop, RSI extreme,
+            # or the fixed horizon of the direction's mode.
+            exit_reason = signal_exits.exit_reason(
+                pos['direction'], current_price, current_rsi, elapsed_min,
+                pos['target_price'], pos['time_stop_minutes'], self.exit)
 
             if exit_reason:
                 self._fire_exit_alert(pos, current_price, exit_reason,
