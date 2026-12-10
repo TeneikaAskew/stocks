@@ -30,7 +30,7 @@ status: ready
 
 ## Where the code comes from
 
-The commands were built test-first on the local branch `spike/level-study-trackers` (four commits on main 92aebe35) before the spec was approved, and the figures in `docs/superpowers/spikes/2026-12-08-level-study-experiments.md` were produced from that build. Tasks 2 to 4 bring those commits onto this branch unchanged; main has moved only in documents and a requirements pin since. Tasks 5 to 7 are the changes this plan makes to them.
+The commands were built test-first on the local branch `spike/level-study-trackers` (four commits on main 92aebe35) before the spec was approved, and the figures of the spike note `2026-12-08-level-study-experiments.md` were produced from that build. That note is on the local branch `spike/level-study-experiments` only; it is not on main and not on this branch, and nothing here depends on it. Tasks 2 to 4 bring those commits onto this branch unchanged (the two ten-minute commits as one); main has moved only in documents and a requirements pin since. Tasks 5 to 7 are the changes this plan makes to them.
 
 ## Readings of the spec carried from the spike, each kept or changed
 
@@ -53,7 +53,7 @@ The ten-minute command:
 
 The clusters command:
 
-15. `extra` is read when a map record has it; the maps command's ledger holds every level under `levels`. Kept.
+15. `extra` is read when a map record has it. Kept in code; corrected here after the full-history runs. The maps command's ledger on main has no `extra` key on any record. The record's census held 17 names there (PDO, PWO, PMO, PQO, PYO and the current week, month, quarter and year highs, lows and opens), and 12 of them are in main's ledger under no key: CWH, CWL, CMH, CML, CQH, CQL, CQO, CYH, CYL, CYO, PQO, PYO. So on main's maps the level set is smaller than the record's, and the cluster figures differ for that reason alone; the PR body measures it on both maps.
 16. A guide is named by the ledger's guide name, or `ATR guide` when the ledger holds bare prices. A cluster's size counts distinct (name, price) members, so two differently named guides are two levels. Kept; the scratch script named every guide `ATR guide`, so two guides alone were not a cluster there, and the PR names that.
 17. Prices are the ledger's, not rounded to cents (the scratch script rounded to 2 dp). Kept.
 18. The merge is measured from the cluster's lowest member; exactly 0.10 ATR does not merge. Kept: the scratch script's rule.
@@ -72,66 +72,66 @@ Spec: § What was not checked, first item. Advances done_when[0].
 
 ## Task 2: The shared helpers and the clusters command
 Spec: § Design 2, § Design 3. Advances done_when[2], [3].
-- [ ] Bring spike commit `c4f04c0b` (`study_common.py`, `clusters.py`, `tests/scripts/test_level_study_clusters.py`)
-- [ ] Run: `python -m pytest tests/scripts/test_level_study_clusters.py -q` (expect PASS)
-- [ ] Commit: `feat(level-study): add the clusters command and its frozen rule`
+- [x] Bring spike commit `c4f04c0b` (`study_common.py`, `clusters.py`, `tests/scripts/test_level_study_clusters.py`)
+- [x] Run: `python -m pytest tests/scripts/test_level_study_clusters.py -q` (expect PASS)
+- [x] Commit: `feat(level-study): add the clusters command and its frozen rule` (dadc328c3)
 
 ## Task 3: The ten-minute command
 Spec: § Design 1. Advances done_when[0], [1].
-- [ ] Bring spike commits `4eaba6c4` and `4e63f775` (`ten_minute.py`, `tests/scripts/test_level_study_ten_minute.py`; the bars reader is `read_volume_bars`, because `tests/gcp/test_export_intraday_bars.py::test_nothing_in_the_tree_reads_the_copy` reserves `read_bars`)
-- [ ] Run: `python -m pytest tests/scripts/test_level_study_ten_minute.py tests/gcp/test_export_intraday_bars.py -q` (expect PASS)
-- [ ] Commit: `feat(level-study): add the ten-minute readings command`, `fix(level-study): rename the ten-minute bars reader`
+- [x] Bring spike commits `4eaba6c4` and `4e63f775` (`ten_minute.py`, `tests/scripts/test_level_study_ten_minute.py`; the bars reader is `read_volume_bars`, because `tests/gcp/test_export_intraday_bars.py::test_nothing_in_the_tree_reads_the_copy` reserves `read_bars`)
+- [x] Run: `python -m pytest tests/scripts/test_level_study_ten_minute.py tests/gcp/test_export_intraday_bars.py -q` (expect PASS)
+- [x] Commit: `feat(level-study): add the ten-minute readings command` (5da60fce6). Landed as one commit: the rename is inside it, so no commit on this branch holds a reader named `read_bars`
 
 ## Task 4: The package docstring
 Spec: § Design 1, § Design 2. Advances done_when[0], [2].
-- [ ] Bring spike commit `4d7df364`: `scripts/analysis/level_study/__init__.py` names the two commands and says the four midpoints are the one thing `clusters` adds to a map
-- [ ] Run: `python -m pytest tests/scripts/test_level_study_maps.py -q` (expect PASS: the package's production-functions AST guard still holds)
-- [ ] Commit: `docs(level-study): name the ten-minute and clusters commands in the package`
+- [x] Bring spike commit `4d7df364`: `scripts/analysis/level_study/__init__.py` names the two commands and says the four midpoints are the one thing `clusters` adds to a map
+- [x] Run: `python -m pytest tests/scripts/test_level_study_maps.py -q` (expect PASS: the package's production-functions AST guard still holds)
+- [x] Commit: `docs(level-study): name the ten-minute and clusters commands in the package` (4e5a457eb)
 
 ## Task 5: A next-open fill exactly at the stop or the target is dropped (#2216)
 Spec: § Design 2, the next-open fill, as issue #2216 fixes its reading: "at or beyond", since an open equal to the stop is an entry with no risk. Advances done_when[2].
-- [ ] Write `tests/scripts/test_level_study_clusters.py::test_a_next_open_fill_exactly_at_the_stop_is_dropped` and `::test_a_next_open_fill_exactly_at_the_target_is_dropped`: a hand-written session each, the bar after the touch opening at the stop's price and at the target's price; no row in `entries.csv` under `--fill next-open`, `dropped_at_next_open` 1 in `sessions.csv`, the same touch an entry under `--fill touch`, and every R in both files finite
-- [ ] Run: `python -m pytest tests/scripts/test_level_study_clusters.py -k exactly_at` (expect PASS on the spike's code, which already compares with `<=`; prove the tests bite by running them once against `<` and seeing both FAIL, then restore)
-- [ ] Commit: `test(level-study): drop a next-open fill exactly at the stop or target`
+- [x] Write `tests/scripts/test_level_study_clusters.py::test_a_next_open_fill_exactly_at_the_stop_is_dropped` and `::test_a_next_open_fill_exactly_at_the_target_is_dropped`: a hand-written session each, the bar after the touch opening at the stop's price and at the target's price; no row in `entries.csv` under `--fill next-open`, `dropped_at_next_open` 1 in `sessions.csv`, the same touch an entry under `--fill touch`, and every R in both files finite
+- [x] Run: `python -m pytest tests/scripts/test_level_study_clusters.py -k exactly_at` (expect PASS on the spike's code, which already compares with `<=`; prove the tests bite by running them once against `<` and seeing both FAIL, then restore)
+- [x] Commit: `test(level-study): drop a next-open fill exactly at the stop or target` (e6e5a7a11)
 
 ## Task 6: RSI on closes that never changed is unavailable
 Spec: § Design 1 and done_when[0], "a reading whose inputs are short is NaN, never 0 or 50". Advances done_when[0].
-- [ ] Write failing `tests/scripts/test_level_study_ten_minute.py::test_rsi_of_closes_that_never_changed_is_nan`: the fixture's flat session (fifteen closes at one price by the ten-minute bar) must read `rsi14_ten` NaN; `calculate_rsi` fills its 0/0 with 50 there
-- [ ] Run (expect FAIL: 50.0)
-- [ ] In `ten_minute.readings_at`, leave `rsi14` NaN when the closes hold no change; `calculate_rsi` is still the only RSI computation (the AST test stays as it is)
-- [ ] Run again (expect PASS)
-- [ ] Commit: `fix(level-study): leave RSI unavailable when the closes never changed`
+- [x] Write failing `tests/scripts/test_level_study_ten_minute.py::test_rsi_of_closes_that_never_changed_is_nan`: the fixture's flat session (fifteen closes at one price by the ten-minute bar) must read `rsi14_ten` NaN; `calculate_rsi` fills its 0/0 with 50 there
+- [x] Run (expect FAIL: 50.0)
+- [x] In `ten_minute.readings_at`, leave `rsi14` NaN when the closes hold no change; `calculate_rsi` is still the only RSI computation (the AST test stays as it is)
+- [x] Run again (expect PASS)
+- [x] Commit: `fix(level-study): leave RSI unavailable when the closes never changed` (bb0f0526b)
 
 ## Task 7: Check done_when[0] to [3] against the spec line by line
 Spec: § Done when. Advances done_when[0], [1], [2], [3].
-- [ ] Read each clause of the four items beside the code and the test that holds it; a clause with no test gets one, written first
-- [ ] Known at planning: done_when[1]'s last clause ("a period with no warned trade prints its count and NaN, never a zero rate") is asserted in the text for a period with no row; add the assertion for a ticker with rows and no warned trade
-- [ ] Run: `python -m pytest tests/scripts/test_level_study_ten_minute.py tests/scripts/test_level_study_clusters.py -q` (expect PASS)
-- [ ] Commit: `test(level-study): ...` per gap found
+- [x] Read each clause of the four items beside the code and the test that holds it; a clause with no test gets one, written first
+- [x] Known at planning: done_when[1]'s last clause ("a period with no warned trade prints its count and NaN, never a zero rate") is asserted in the text for a period with no row; add the assertion for a ticker with rows and no warned trade
+- [x] Run: `python -m pytest tests/scripts/test_level_study_ten_minute.py tests/scripts/test_level_study_clusters.py -q` (expect PASS)
+- [x] Commit: `test(level-study): hold the boundaries the spec's done_when names` (e8cf95ecf), one commit for the gaps found
 
 ## Task 8: The full-history runs for the PR body
 Spec: § Capacity, done_when[4].
-- [ ] Inputs: the pinned bars (the production export `gs://adept-mountain-474619-d4-trading-data/intraday-bars/v1/1min/` as downloaded 2026-12-08, sessions through 2026-12-07; manifest sha256 IWM `f3d47a8a…fe0631`, QQQ `59bb5b60…aa7789`, SPY `81e8b401…c4c82c`) and the maps ledger main's `maps` command built from them (2017-01-03 to 2026-12-07, cutoff 09:25, 2,496 sessions per ticker); name every hash in the PR body
-- [ ] `clusters` under both fills and both touch sources; record the morning figures beside E14 and E15 (212 entries +8.2 points and +0.205 R in-sample, 151 at +15.9 points and +0.396 R out of sample), `decision.json` verbatim, the wall-clock and peak memory
-- [ ] `ten_minute --touch raw` on the ledger main's `trades` command writes from those maps and bars; set `ten_minute.txt` beside the record's `ten-minute-study-2026-11-30.txt` and attribute each difference to a named cause
-- [ ] `ten_minute --touch touch-extremes-v1` on the clean-bar baseline ledger. Main's `trades` accepts `--touch raw` only: the clean-bar ledger is written by the variants change (spec `2026-12-02-feat-strat-001-level-study-variants.md`). This box is ticked from that command once it is on main, not from a ledger built another way
+- [x] Inputs, as run: the spec names no pin and two exist, so both were run and the PR body names every hash in full. The #2180 pin (its bars and the record's census maps, sessions through 2026-11-18) and the 12-08 export, which this box planned: the pinned bars (the production export `gs://adept-mountain-474619-d4-trading-data/intraday-bars/v1/1min/` as downloaded 2026-12-08, sessions through 2026-12-07; manifest sha256 IWM `f3d47a8a…fe0631`, QQQ `59bb5b60…aa7789`, SPY `81e8b401…c4c82c`) and the maps ledger main's `maps` command built from them (2017-01-03 to 2026-12-07, cutoff 09:25, 2,496 sessions per ticker); name every hash in the PR body
+- [x] `clusters` under both fills and both touch sources; record the morning figures beside E14 and E15 (212 entries +8.2 points and +0.205 R in-sample, 151 at +15.9 points and +0.396 R out of sample), `decision.json` verbatim, the wall-clock and peak memory
+- [x] `ten_minute --touch raw` on the ledger main's `trades` command writes from those maps and bars; set `ten_minute.txt` beside the record's `ten-minute-study-2026-11-30.txt` and attribute each difference to a named cause
+- [ ] `ten_minute --touch touch-extremes-v1` on the clean-bar baseline ledger. Main's `trades` accepts `--touch raw` only: the clean-bar ledger is written by the variants change (spec `2026-12-02-feat-strat-001-level-study-variants.md`). This box is ticked from that command once it is on main, not from a ledger built another way. Open: the command was run on the variants branch's ledgers and the PR body marks those figures provisional
 
 ## Task 9: The experiment registry row
 Spec: § Done when. Advances done_when[5].
-- [ ] `docs/EXPERIMENT_REGISTRY.md`: the level study row names `ten_minute` and `clusters`
-- [ ] `python3 scripts/gate/export_model_registry.py`; commit the JSON if it changed
-- [ ] Commit: `docs(registry): name the ten-minute and clusters commands on the level study row`
+- [x] `docs/EXPERIMENT_REGISTRY.md`: the level study row names `ten_minute` and `clusters`
+- [x] `python3 scripts/gate/export_model_registry.py`; commit the JSON if it changed
+- [x] Commit: `docs(registry): name the ten-minute and clusters commands on the level study row` (cc5433ecc)
 
 ## Task 10: The implementation-source note
 Spec: frontmatter `site_source_notes: [DASHBOARD-01]`, done_when[5].
-- [ ] In `docs/product/03-SITE-TRACEABILITY.md`'s `## Implementation-source notes`, the `FEAT-STRAT-001 | DASHBOARD-01` cell begins with this change's `source_identity_sha256=`, describes the two study commands and their tests, and keeps the prior prose after `Earlier: `
-- [ ] Commit it, produce and commit `docs/review-evidence/site-source-snapshot.json`, verify it from the committed head
+- [x] In `docs/product/03-SITE-TRACEABILITY.md`'s `## Implementation-source notes`, the `FEAT-STRAT-001 | DASHBOARD-01` cell begins with this change's `source_identity_sha256=`, describes the two study commands and their tests, and keeps the prior prose after `Earlier: `
+- [x] Commit it, produce and commit `docs/review-evidence/site-source-snapshot.json`, verify it from the committed head (7a7158c2e, 827fb8ad7; verified again after the merge of main at a07695190, which brought documents only)
 - [ ] Redo both after any later change to watched source, including a merge of main that brings one
 
 ## Task 11: Close
 Spec: § Done when. Closes done_when[5].
-- [ ] `make test`; `git diff origin/main --stat` shows no file under `gcp/` or `platform/` and none of the four `lib/` files
-- [ ] Update the 02-FEATURE-CATALOG FEAT-STRAT-001 record (Status, Last reviewed)
-- [ ] Add this PR to 12-PR-ISSUE-TRACEABILITY
-- [ ] `python3 scripts/maintenance/docs_audit.py` reports nothing new over origin/main
-- [ ] `python3 scripts/gate/spec_gate.py --pr origin/main`
+- [x] `make test`; `git diff origin/main --stat` shows no file under `gcp/` or `platform/` and none of the four `lib/` files (run at a07695190)
+- [ ] Update the 02-FEATURE-CATALOG FEAT-STRAT-001 record (Status, Last reviewed). Open: the variants change edits the same record; this entry is added once that one has merged
+- [ ] Add this PR to 12-PR-ISSUE-TRACEABILITY. Open: needs the PR's number
+- [x] `python3 scripts/maintenance/docs_audit.py` reports nothing new over origin/main
+- [x] `python3 scripts/gate/spec_gate.py --pr origin/main`
