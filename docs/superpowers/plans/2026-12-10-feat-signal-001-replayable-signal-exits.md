@@ -3,7 +3,7 @@ feat_id: FEAT-SIGNAL-001
 spec: docs/superpowers/specs/2026-12-02-feat-signal-001-replayable-signal-exits.md
 branch: feature/feat-signal-001-replayable-exits
 pr: 2230
-status: ready
+status: done
 ---
 
 # Replayable signal exits implementation plan
