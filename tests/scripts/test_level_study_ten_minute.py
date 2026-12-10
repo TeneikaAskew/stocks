@@ -252,6 +252,17 @@ def test_a_reading_whose_inputs_are_short_is_nan(fixture_run):
     assert len(readings) == 6
 
 
+def test_rsi_of_closes_that_never_changed_is_nan(fixture_run):
+    """H's session trades at 100.0 on every bar and has no premarket bar, so the ten-minute bar
+    reads fifteen closes with no change between them. The averages of the gains and of the losses
+    are both zero and their ratio does not exist; calculate_rsi fills that with 50. The reading is
+    unavailable, not neutral."""
+    h = _readings(fixture_run).loc[(FLAT_DAY, "CALL")]
+    assert np.isnan(h["rsi14_entry"])              # five closes: short
+    assert np.isnan(h["rsi14_ten"])                # fifteen closes, none of them a change
+    assert h["vwap_dist_ten"] == 0.0               # a measured zero stays a zero: the close is the VWAP
+
+
 def test_indicators_come_from_lib_indicators():
     """RSI, EMA, VWAP and the minute-of-day volume baseline are lib.indicators' functions, and
     by AST the command computes none of the four itself: it calls each one and holds no rolling,

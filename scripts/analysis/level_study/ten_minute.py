@@ -38,7 +38,8 @@ closed before j opened, signed so that positive favours the trade:
 
 A reading whose inputs are short is NaN, never 0 or 50 (CLAUDE.md 3.7): no
 close six bars back, fewer than 20 closes for the EMA spread, fewer than 15
-for the RSI, fewer than BASELINE_SESSIONS prior sessions or a minute the
+for the RSI or closes that never changed (``calculate_rsi`` returns its 50
+fill there), fewer than BASELINE_SESSIONS prior sessions or a minute the
 baseline does not hold. Indicators read the stored closes, highs, lows and
 volumes; only the touch decisions read the touch values.
 
@@ -269,7 +270,9 @@ def readings_at(session: Session, j: int, *, sign: int, fill_bar: int, fill: flo
     closes = pd.Series(np.concatenate([session.premarket, close[:j]]))
     # calculate_ema is NaN until its period of closes exists, so a short input is NaN here too.
     out["ema9_20"] = sign * (calculate_ema(closes, EMA_FAST).iloc[-1] - calculate_ema(closes, EMA_SLOW).iloc[-1]) / atr
-    if len(closes) > RSI_PERIOD:        # calculate_rsi answers on any length; 14 changes need 15 closes
+    # calculate_rsi answers on any length, and fills the 0/0 of closes that never changed with 50:
+    # 14 changes need 15 closes, and at least one of them has to be a change.
+    if len(closes) > RSI_PERIOD and np.ptp(closes.to_numpy()) > 0:
         rsi = float(calculate_rsi(closes, RSI_PERIOD).iloc[-1])
         out["rsi14"] = rsi if sign == 1 else 100.0 - rsi
     if j >= RELVOL_BARS and session.baseline is not None:
