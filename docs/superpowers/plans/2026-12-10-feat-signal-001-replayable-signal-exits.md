@@ -2,7 +2,7 @@
 feat_id: FEAT-SIGNAL-001
 spec: docs/superpowers/specs/2026-12-02-feat-signal-001-replayable-signal-exits.md
 branch: feature/feat-signal-001-replayable-exits
-pr: null
+pr: 2230
 status: ready
 ---
 
@@ -127,13 +127,13 @@ Spec: § done_when item 10; § Design 7. Advances done_when[10].
 
 ## Task 10: make test and the diff limits
 Spec: § done_when item 11. Advances done_when[11].
-- [ ] `make test` passes with nothing deselected
-- [ ] `git diff --stat origin/main` shows none of the files the item excludes
+- [x] `make test` passes with nothing deselected
+- [x] `git diff --stat origin/main` shows none of the files the item excludes
 
 ## Task 11: close
 Spec: § Done when, item 12; § Design 6. Closes done_when[12].
 - [x] Update the 02-FEATURE-CATALOG FEAT-SIGNAL-001 record (Status, Last reviewed)
 - [x] Update the 03-SITE-TRACEABILITY implementation-source note for (FEAT-SIGNAL-001, SIGNALS-04) with the source identity, then produce and verify `docs/review-evidence/site-source-snapshot.json`
-- [ ] Add this PR to 12-PR-ISSUE-TRACEABILITY and set this plan's `pr` (both need the PR number)
-- [ ] Docs audit reports nothing new over origin/main (`python3 scripts/maintenance/docs_audit.py`)
-- [ ] `python3 scripts/gate/spec_gate.py --pr origin/main`
+- [x] Add this PR to 12-PR-ISSUE-TRACEABILITY and set this plan's `pr` (both need the PR number)
+- [x] Docs audit reports nothing new over origin/main (`python3 scripts/maintenance/docs_audit.py`)
+- [x] `python3 scripts/gate/spec_gate.py --pr origin/main`
