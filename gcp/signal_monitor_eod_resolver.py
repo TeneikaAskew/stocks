@@ -75,6 +75,7 @@ from lib.eastern_time import (
 import pandas as pd
 import requests
 
+from lib import signal_exits
 from lib.config import load_config
 from lib.data_loader import DataLoader
 from lib.indicators import calculate_rsi
@@ -86,7 +87,8 @@ _ET = ET
 # the session close. A day whose bars stop earlier (premarket only at 16:30 ET,
 # a session the vendor served thin) has no known closing price: the alert is
 # left unresolved rather than closed at whatever bar happens to be last.
-EOD_CLOSE_REACH = timedelta(minutes=5)
+# The rule and its reach live in lib.signal_exits.eod_close.
+EOD_CLOSE_REACH = signal_exits.EOD_CLOSE_REACH
 # `av-intraday-nightly` (gcp/deploy.sh) writes a calendar day's own intraday
 # partition at 21:00 ET. Before this, a same-day skip is the expected
 # pre-ingestion race (see EODResolver._same_day_skip_is_benign); at or after
@@ -96,13 +98,9 @@ _INTRADAY_INGESTION_CUTOFF_ET = dt_time(21, 0)
 
 
 def _exit_return_pct(direction: str, entry_price: float, exit_price: float) -> float:
-    """Mirror of SignalMonitor._exit_return_pct — kept here so the resolver
-    has no runtime dependency on a SignalMonitor instance (which would
-    construct a watchlist + Discord webhook + AV client just to read one
-    static method)."""
-    if direction == 'CALL':
-        return (exit_price - entry_price) / entry_price * 100.0
-    return (entry_price - exit_price) / entry_price * 100.0
+    """The signed percent of an exit: lib.signal_exits.exit_return_pct, the
+    number the live monitor and the replay record."""
+    return signal_exits.exit_return_pct(direction, entry_price, exit_price)
 
 
 def _alert_day(alert_date):
@@ -310,44 +308,16 @@ class EODResolver:
     ) -> Optional[str]:
         """Return the exit reason this bar triggers, or None.
 
-        Mirrors `SignalMonitor._check_exits` exactly so live-monitor and
-        EOD-resolver semantics match. If they ever drift, signal_alerts
-        rows resolved by the two paths are no longer comparable.
+        The answer of `lib.signal_exits.exit_reason`, the one policy
+        `SignalMonitor._check_exits` decides by too, on the bar's close and
+        its RSI. A bar with no RSI hands the policy None, never 0: it cannot
+        be an RSI exit, and a stored RSI of exactly 0.0 is a real reading
+        that exits a PUT.
         """
-        price = float(bar['Close'])
-        rsi = float(bar.get(self.indicator_cfg.rsi_col, 0) or 0)
-
-        is_call = direction == 'CALL'
-        dir_mode = getattr(
-            self.exit_cfg,
-            'call_exit_mode' if is_call else 'put_exit_mode',
-            'target_stop')
-        if dir_mode == 'fixed_horizon':
-            # Mirror of SignalMonitor._check_exits per-direction
-            # fixed-horizon mode (audit 2026-08-25 §12) — hold exactly N
-            # minutes, nothing else exits. Keep in lock-step with the
-            # live monitor.
-            horizon = (self.exit_cfg.call_fixed_horizon_minutes if is_call
-                       else self.exit_cfg.put_fixed_horizon_minutes)
-            if elapsed_min >= horizon:
-                return 'fixed_horizon'
-            return None
-
-        if direction == 'CALL':
-            if price >= target_price:
-                return 'target_hit'
-            if elapsed_min >= time_stop_minutes:
-                return 'time_stop'
-            if rsi >= self.exit_cfg.call_rsi_exit:
-                return 'rsi_extreme'
-        else:  # PUT
-            if price <= target_price:
-                return 'target_hit'
-            if elapsed_min >= time_stop_minutes:
-                return 'time_stop'
-            if 0 < rsi <= self.exit_cfg.put_rsi_exit:
-                return 'rsi_extreme'
-        return None
+        rsi = bar.get(self.indicator_cfg.rsi_col)
+        return signal_exits.exit_reason(
+            direction, float(bar['Close']), None if pd.isna(rsi) else float(rsi),
+            elapsed_min, target_price, time_stop_minutes, self.exit_cfg)
 
     def resolve_one(self, alert: pd.Series,
                     bars: Optional[pd.DataFrame] = None) -> Optional[dict]:
@@ -374,6 +344,8 @@ class EODResolver:
         direction = alert['direction']
         entry_price = float(alert['price_at_signal'])
         target_price = float(alert['target_price'])
+        # AUDIT-2026-05-13: silent fallback — a NULL time_stop_minutes reads as
+        # 30 here (reachable for rows written before the column was filled).
         time_stop = int(alert['time_stop_minutes'] or 30)
 
         if bars is None:
@@ -397,8 +369,11 @@ class EODResolver:
             return None
         session = bars[bars.index < close_utc]
 
-        # Walk only bars at or after the alert timestamp.
-        forward = session[session.index >= alert_ts]
+        # Walk only the bars after the alert's own minute. A live alert_ts
+        # carries seconds, so these are the bars at or after it; a replay row
+        # is stamped on its fire bar's minute, and the monitor never checks an
+        # exit on the bar that fired.
+        forward = session[session.index > alert_ts.floor('min')]
         if forward.empty:
             # Alert fired after the session's last logged bar (e.g. alert at
             # 15:59, AV's last bar is 15:58). Fall through to eod_close at
@@ -451,14 +426,16 @@ class EODResolver:
         """
         close_et = session_close(_alert_day(alert_date)).astimezone(_ET)
         close_utc_naive = close_et.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
-        if bars.empty or bars.index[-1] < close_utc_naive - EOD_CLOSE_REACH:
+        last_ts, last_close = ((None, None) if bars.empty
+                               else (bars.index[-1], float(bars['Close'].iloc[-1])))
+        closed = signal_exits.eod_close(last_ts, last_close, close_utc_naive)
+        if closed is None:
             return None
-        last_bar = bars.iloc[-1]
-        exit_price = float(last_bar['Close'])
+        exit_ts, exit_price = closed
         return {
             'ticker': alert['ticker'],
             'alert_ts': alert['alert_ts'],
-            'exit_ts': close_utc_naive,
+            'exit_ts': exit_ts,
             'exit_reason': 'eod_close',
             'exit_price': exit_price,
             'exit_return_pct': _exit_return_pct(

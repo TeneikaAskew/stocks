@@ -10,9 +10,11 @@ Spec: docs/superpowers/specs/2026-11-30-feat-signal-001-misprint-aware-consumers
   and every comparison of a bar price with one of those levels reads
   touch_high or touch_low;
 - gcp/signal_monitor_eod_resolver.py's _detect_exit reads no bar high or low
-  at all (its exit compares the close, as SignalMonitor._check_exits does);
-- scripts/replay_signal_monitor.py::simulate_exit is named as outside this
-  spec, below, rather than passed over.
+  at all (its exit compares the close, as SignalMonitor._check_exits does).
+
+scripts/replay_signal_monitor.py::simulate_exit, which this file named as
+outside that spec and pinned by hash, is gone: the replay's exits are the
+monitor's own exit check (tests/meta/test_signal_exit_single_source.py).
 
 A stored price is a constant-key read of high / low / High / Low (subscript,
 attribute or ``.get``) or a local name assigned from one; a touch value is
@@ -24,7 +26,6 @@ loop variable drawn from such a name (``for t in targets``).
 from __future__ import annotations
 
 import ast
-import hashlib
 import re
 from pathlib import Path
 
@@ -35,18 +36,6 @@ STORED = frozenset({"high", "low", "High", "Low"})
 TOUCH = frozenset({"touch_high", "touch_low"})
 _LEVEL = re.compile(r"trigger|target|stop", re.IGNORECASE)
 _LEVEL_NAMES = frozenset({"t1", "t2", "t3", "tp"})
-
-# Outside this spec, named rather than passed over (spec r3, Design 4 and 6).
-OUT_OF_SCOPE = {
-    "scripts/replay_signal_monitor.py::simulate_exit": (
-        "a replay-only exit simulation that reads the bar's high and low against "
-        "the target (lines 515-516 on main): not the monitor's exit path "
-        "(_check_exits compares closes) and nothing the leg trackers read; left "
-        "unchanged with the rest of that file (spec items 9 and 13)"
-    ),
-}
-# simulate_exit's source as on origin/main (lines 475-533 there).
-SIMULATE_EXIT_SHA256 = "39fdb76d803ad51e0a9c942e3c70a3a9205fecd856d7d0d4c408fd36cf52e95d"
 
 
 def _source(rel: str) -> str:
@@ -165,19 +154,3 @@ def test_the_eod_resolvers_exit_reads_no_high_or_low():
     [detect] = [fn for fn in _functions(tree) if fn.name == "_detect_exit"]
     reads = sorted({_key(n) for n in ast.walk(detect)} & STORED)
     assert reads == [], f"_detect_exit reads {reads}"
-
-
-def test_the_replay_exit_simulation_is_named_out_of_scope_and_unchanged():
-    [(where, why)] = OUT_OF_SCOPE.items()
-    rel, name = where.split("::")
-    src = _source(rel)
-    [fn] = [f for f in _functions(ast.parse(src)) if f.name == name]
-    # What it does, so the exemption names a real behaviour: the bar's stored
-    # high and low against the target.
-    compares = [n for n in ast.walk(fn) if isinstance(n, ast.Compare)
-                and _reads(n, STORED, set()) and _is_level(n, set())]
-    assert {ast.unparse(c) for c in compares} >= {"bar['high'] >= target_price",
-                                                   "bar['low'] <= target_price"}, why
-    segment = ast.get_source_segment(src, fn)
-    assert hashlib.sha256(segment.encode()).hexdigest() == SIMULATE_EXIT_SHA256, (
-        f"{where} changed; this spec leaves it as on main ({why})")

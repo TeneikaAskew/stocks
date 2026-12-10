@@ -9,8 +9,22 @@ calculate_indicators → evaluate_ticker → _evaluate_strategies_for_bar
 Discord webhook + DB upsert are mocked so this is hermetic against
 production side effects: no fake alerts, no real signal_alerts rows.
 
+Exits (FEAT-SIGNAL-001, issue #873). Every captured fire registers the
+position production would hold (SignalMonitor._open_position, with the
+target and time stop SignalMonitor._exit_terms gives at the fire bar), so
+the monitor's own _check_exits walks it on each later bar with the clock at
+that bar's start. Only the two outward calls an exit makes (Discord and the
+database) are replaced, by an adapter that writes the exit onto the fire.
+A position still open when a session's bars end is closed at the session
+close through lib.signal_exits.eod_close, as the nightly EOD resolver
+closes it. The exit-config overrides are read as of each session's Eastern
+date. A replayed exit is the monitor's rules on the stored final bars: the
+live monitor decides on the bar still forming at poll time, so replayed
+fires and exits are not what the live monitor did.
+
 Output is a structured summary of:
   * total fires, direction split (CALL vs PUT)
+  * exit reasons, and the fires left without an exit
   * timeframe_tag distribution
   * stacked-agreement events (Phase 1.6)
   * the per-fire dataframe row that WOULD have been written
@@ -56,7 +70,9 @@ from gcp.signal_monitor import _ET, rvol_gate_verdict
 _REPO = Path(__file__).resolve().parents[1]
 if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
+from lib import signal_exits
 from lib.eastern_time import ET_NAME, market_date, session_close
+from lib.strategies import exit_config_overrides
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +123,28 @@ class FireRecord:
     level_judged_ts:      Optional[pd.Timestamp] = None
     opp_level_touched_ts: Optional[pd.Timestamp] = None
     opp_level_judged_ts:  Optional[pd.Timestamp] = None
+    # The entry terms as production computes them: the fire bar's price, the
+    # target and time stop of SignalMonitor._exit_terms at that price, and the
+    # size and strength evaluate_ticker hands fire_alert.
+    price_at_signal:   Optional[float] = None
+    target_price:      Optional[float] = None
+    time_stop_minutes: Optional[int] = None
+    position_size:     Optional[float] = None
+    strength:          Optional[str] = None
+    # The exit: decided by SignalMonitor._check_exits on a later bar, or the
+    # session close ('eod_close'). All four stay None when there is none, and
+    # exit_unresolved then says why: 'bars_stop_early' (the session's bars end
+    # more than lib.signal_exits.EOD_CLOSE_REACH before its close) or
+    # 'fired_after_session_close' (a half day the monitor kept evaluating,
+    # issue #2166: no bar before the close can price the exit).
+    exit_ts:           Optional[pd.Timestamp] = None
+    exit_reason:       Optional[str] = None
+    exit_price:        Optional[float] = None
+    exit_return_pct:   Optional[float] = None
+    exit_unresolved:   Optional[str] = None
+    # The open-position record the monitor holds for this fire (the dict
+    # SignalMonitor._open_position returned). Not part of the output.
+    position:          Optional[dict] = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         return {
@@ -128,6 +166,16 @@ class FireRecord:
             "strategy_agreement": self.strategy_agreement,
             "conditions_met":     self.conditions_met,
             "embed_title":        self.embed_title,
+            "price_at_signal":    self.price_at_signal,
+            "target_price":       self.target_price,
+            "time_stop_minutes":  self.time_stop_minutes,
+            "position_size":      self.position_size,
+            "strength":           self.strength,
+            "exit_ts":            _iso(self.exit_ts),
+            "exit_reason":        self.exit_reason,
+            "exit_price":         self.exit_price,
+            "exit_return_pct":    self.exit_return_pct,
+            "exit_unresolved":    self.exit_unresolved,
         }
 
 
@@ -185,6 +233,14 @@ def replay_ticker(
     exactly as they do live, and only RTH bars are evaluated, which is
     what keeps replayed fire counts comparable to live signal_alerts.
 
+    Exits. A position the capturing stub registered is walked by the
+    monitor's own _check_exits on every later evaluated bar. At the end of
+    each session, after finalize_session and before reset_session_state
+    clears the positions, what is still open is closed at the session close
+    (see _close_session_positions). The exit-config overrides are read as of
+    each session's Eastern date, and the as-of date is cleared when the
+    replay ends, however it ends.
+
     Returns (bars_evaluated, signals_fired) — bars fed to the window but
     not evaluated are warm-up, not work.
     """
@@ -202,59 +258,158 @@ def replay_ticker(
     # PR #379 FTFC fix architecturally inert during replay).
     prev_date = None
     session_day = None     # the Eastern session of the bars fed so far, from their own stamps
-    for i in range(len(bars)):
-        single_bar = bars.iloc[i:i + 1].copy()
-        if 'Time' in single_bar.columns:
-            _ts = pd.Timestamp(single_bar['Time'].iloc[0])
-            monitor.replay_clock_ts = _ts
-            # `daily_trades` is SESSION state: production runs one
-            # SignalMonitor per trading day, so the counter starts at 0 each
-            # morning. A --start/--end replay drives many dates through one
-            # instance, so without this rollover date 1 exhausting the cap
-            # would suppress every candidate on every later date (Codex P1 on
-            # PR #934). The window is framed in ET (resolve_window), so a
-            # single-date replay holds one session and never resets.
-            #
-            # A session is an EASTERN date, and it is derived through the
-            # monitor's own clock so it matches the date refresh_level_map
-            # bounds by. Replay bars carry naive UTC stamps, so the bar's
-            # own .date() rolled at 00:00 UTC: extended-hours bars between
-            # 00:00 and 04:00 UTC reset the session early and the real ET
-            # change then reset nothing (Codex on #1022).
-            _bar_date = monitor._now(_ET).date()
-            if prev_date is not None and _bar_date != prev_date:
-                # Everything a fresh production monitor starts a session
-                # without: the fire counter, the level map (bounded to rows
-                # before the session's date, #823), the brief cache the leg
-                # trackers are built from, last price and fired breaks, ORB
-                # and session extremes. The monitor owns the list (Codex on
-                # #1022, rounds 9 to 11). The session that ended first gets
-                # its end-of-session step (misprint-aware consumers r3).
-                monitor.finalize_session(ticker, session_close(session_day))
-                monitor.reset_session_state(ticker)
-                logger.info(
-                    "replay: %s session rollover %s -> %s, session state reset",
-                    ticker, prev_date, _bar_date)
-            prev_date = _bar_date
-            session_day = market_date(_ts if _ts.tzinfo is not None else _ts.tz_localize('UTC'))
-        monitor.update_window(ticker, single_bar)
-        if evaluate_rth_only and not _is_rth(single_bar):
-            continue          # warm-up only, as live's premarket bars are
-        evaluated += 1
-        try:
-            monitor.evaluate_ticker(ticker)
-        except Exception as e:
-            logger.warning("replay: ticker=%s bar=%d evaluate_ticker raised: %s",
-                           ticker, i, e)
-    if session_day is not None:
-        # The last session's close: judges its close-minute bar and the two
-        # before it as the resolver's walk of the stored session does.
-        monitor.finalize_session(ticker, session_close(session_day))
-    # Clear the clock at the end so a subsequent live run isn't sticky.
-    monitor.replay_clock_ts = None
+    session_fires = fires_before    # where this session's fires start in captured_fires
+    session_evaluated: list = []    # (instant, Close) of this session's evaluated bars
+    try:
+        for i in range(len(bars)):
+            single_bar = bars.iloc[i:i + 1].copy()
+            _ts = None
+            if 'Time' in single_bar.columns:
+                _ts = pd.Timestamp(single_bar['Time'].iloc[0])
+                monitor.replay_clock_ts = _ts
+                # `daily_trades` is SESSION state: production runs one
+                # SignalMonitor per trading day, so the counter starts at 0 each
+                # morning. A --start/--end replay drives many dates through one
+                # instance, so without this rollover date 1 exhausting the cap
+                # would suppress every candidate on every later date (Codex P1 on
+                # PR #934). The window is framed in ET (resolve_window), so a
+                # single-date replay holds one session and never resets.
+                #
+                # A session is an EASTERN date, and it is derived through the
+                # monitor's own clock so it matches the date refresh_level_map
+                # bounds by. Replay bars carry naive UTC stamps, so the bar's
+                # own .date() rolled at 00:00 UTC: extended-hours bars between
+                # 00:00 and 04:00 UTC reset the session early and the real ET
+                # change then reset nothing (Codex on #1022).
+                _bar_date = monitor._now(_ET).date()
+                _bar_day = market_date(_as_utc(_ts))
+                if prev_date is not None and _bar_date != prev_date:
+                    # Everything a fresh production monitor starts a session
+                    # without: the fire counter, the level map (bounded to rows
+                    # before the session's date, #823), the brief cache the leg
+                    # trackers are built from, last price and fired breaks, ORB
+                    # and session extremes. The monitor owns the list (Codex on
+                    # #1022, rounds 9 to 11). The session that ended first gets
+                    # its end-of-session step (misprint-aware consumers r3),
+                    # then its open positions their close, before the reset
+                    # clears them.
+                    monitor.finalize_session(ticker, session_close(session_day))
+                    _close_session_positions(
+                        monitor, ticker, captured_fires[session_fires:],
+                        session_day, session_evaluated)
+                    monitor.reset_session_state(ticker)
+                    logger.info(
+                        "replay: %s session rollover %s -> %s, session state reset",
+                        ticker, prev_date, _bar_date)
+                if prev_date is None or _bar_date != prev_date:
+                    # A session starts: its fires, its evaluated bars, and the
+                    # override rows in force on its date (not today's).
+                    session_fires = len(captured_fires)
+                    session_evaluated = []
+                    exit_config_overrides.set_as_of(_bar_day)
+                prev_date = _bar_date
+                session_day = _bar_day
+            monitor.update_window(ticker, single_bar)
+            if evaluate_rth_only and not _is_rth(single_bar):
+                continue          # warm-up only, as live's premarket bars are
+            evaluated += 1
+            if _ts is not None and 'Close' in single_bar.columns:
+                session_evaluated.append((_as_utc(_ts), single_bar['Close'].iloc[0]))
+            try:
+                monitor.evaluate_ticker(ticker)
+            except Exception as e:
+                logger.warning("replay: ticker=%s bar=%d evaluate_ticker raised: %s",
+                               ticker, i, e)
+        if session_day is not None:
+            # The last session's close: judges its close-minute bar and the two
+            # before it as the resolver's walk of the stored session does, then
+            # closes what is still open.
+            monitor.finalize_session(ticker, session_close(session_day))
+            _close_session_positions(
+                monitor, ticker, captured_fires[session_fires:],
+                session_day, session_evaluated)
+    finally:
+        # Module and monitor state a later run in this process must not
+        # inherit: the as-of date of the overrides, and the clock.
+        exit_config_overrides.set_as_of(None)
+        monitor.replay_clock_ts = None
 
     fires_after = len(captured_fires)
     return (evaluated, fires_after - fires_before)
+
+
+def _as_utc(ts) -> pd.Timestamp:
+    """An instant as tz-aware UTC; a naive stamp is UTC, the storage
+    convention of the bars a replay reads (and what SignalMonitor._now
+    assumes of the replay clock)."""
+    ts = pd.Timestamp(ts)
+    return ts.tz_localize('UTC') if ts.tzinfo is None else ts.tz_convert('UTC')
+
+
+def _in_frame_of(ts, like: pd.Timestamp) -> pd.Timestamp:
+    """The instant ``ts`` stamped the way ``like`` is: in its zone, or naive
+    UTC when ``like`` is naive."""
+    ts = _as_utc(ts)
+    if like.tzinfo is None:
+        return ts.tz_localize(None)  # tz-ok: converted to UTC first; naive UTC is the fire stamp's frame
+    return ts.tz_convert(like.tzinfo)
+
+
+def _write_exit(fire: 'FireRecord', exit_ts, exit_reason: str, exit_price) -> None:
+    """Write an exit onto the fire that opened the position: what
+    SignalMonitor._persist_exit writes to the fire's signal_alerts row."""
+    fire.exit_ts = _in_frame_of(exit_ts, fire.timestamp)
+    fire.exit_reason = exit_reason
+    fire.exit_price = float(exit_price)
+    fire.exit_return_pct = signal_exits.exit_return_pct(
+        fire.direction, fire.price_at_signal, fire.exit_price)
+
+
+def _close_session_positions(monitor, ticker: str, session_fires: list,
+                             session_day, evaluated_bars: list) -> None:
+    """End of a session: close every position of ``ticker`` the replay opened
+    in it and the monitor's exit check left open.
+
+    As the nightly EOD resolver closes a live row: `lib.signal_exits.
+    eod_close` on the session's last evaluated bar before its close gives the
+    session close as the exit time and that bar's close as the price
+    ('eod_close'). When the rule returns None (the bars stop more than
+    EOD_CLOSE_REACH before the close) the fire keeps no exit and says
+    'bars_stop_early'. A position that fired at or after the session close
+    (a half day the monitor still evaluates until 16:00, issue #2166) has no
+    bar that can price its exit, the case the resolver refuses too: no exit,
+    'fired_after_session_close'.
+
+    The monitor's running P&L is not moved: live, this close happens after
+    the monitor's process has ended. The positions leave the monitor's list,
+    so the next ticker's replay does not count them as exposure.
+    """
+    still_open = [f for f in session_fires
+                  if f.ticker == ticker and f.position is not None
+                  and f.exit_reason is None and f.exit_unresolved is None]
+    if not still_open:
+        return
+    close_utc = pd.Timestamp(session_close(session_day))
+    before_close = [(ts, close) for ts, close in evaluated_bars if ts < close_utc]
+    last_ts, last_close = before_close[-1] if before_close else (None, None)
+    for fire in still_open:
+        if _as_utc(fire.timestamp) >= close_utc:
+            fire.exit_unresolved = 'fired_after_session_close'
+            continue
+        closed = signal_exits.eod_close(last_ts, last_close, close_utc)
+        if closed is None:
+            fire.exit_unresolved = 'bars_stop_early'
+            continue
+        _write_exit(fire, closed[0], 'eod_close', closed[1])
+    held = monitor.active_positions.get(ticker)
+    if held:
+        held[:] = [pos for pos in held
+                   if not any(pos is fire.position for fire in still_open)]
+    logger.info(
+        "replay: %s session %s ended with %d open position(s): %s",
+        ticker, session_day, len(still_open),
+        ", ".join(f"{f.direction}@{f.timestamp} -> {f.exit_reason or f.exit_unresolved}"
+                  for f in still_open))
 
 
 def _is_rth(bar: pd.DataFrame) -> bool:
@@ -513,96 +668,37 @@ def filter_to_rth(bars: pd.DataFrame) -> pd.DataFrame:
     return bars[rth_mask].reset_index(drop=True)
 
 
-def simulate_exit(
-    fire: 'FireRecord', engine, target_price: Optional[float] = None,
-    time_stop_minutes: int = 60,
-) -> dict:
-    """Walk forward from fire timestamp through subsequent intraday bars
-    until target / time_stop / EOD triggers. Returns dict matching the
-    signal_alerts exit columns.
-
-    Reuses the same exit policy the live monitor uses (target / time_stop
-    / eod_close). Stop-loss simulation is approximate — we assume a stop
-    at target * 0.5 R-multiple distance below entry for longs (above for
-    shorts). For a more precise replay, the persona plan's actual stop
-    would be passed in (Phase 1 prereq for clean acceptance testing).
-    """
-    from sqlalchemy import text
-    fire_ts = fire.timestamp
-    end_ts = fire_ts + timedelta(minutes=time_stop_minutes)
-    sql = text("""
-        SELECT ts AS time, open, high, low, close
-        FROM market_data_intraday
-        WHERE ticker = :t AND ts > :start AND ts <= :end
-          AND interval = '1min'
-        ORDER BY ts
-    """)
-    df = pd.read_sql(sql, engine, params={
-        "t": fire.ticker,
-        "start": fire_ts.to_pydatetime(),
-        "end": end_ts.to_pydatetime(),
-    })
-    if df.empty:
-        return {
-            'exit_ts': end_ts.isoformat(),
-            'exit_reason': 'no_data',
-            'exit_price': None,
-            'exit_return_pct': 0.0,
-        }
-    entry = float(df.iloc[0]['open'])  # fill at next bar's open
-    sign = 1 if fire.direction == 'CALL' else -1
-    for _, bar in df.iterrows():
-        if target_price is not None:
-            if (sign > 0 and bar['high'] >= target_price) or \
-               (sign < 0 and bar['low'] <= target_price):
-                exit_price = float(target_price)
-                ret = sign * (exit_price - entry) / entry * 100
-                return {
-                    'exit_ts': pd.Timestamp(bar['time']).isoformat(),
-                    'exit_reason': 'target',
-                    'exit_price': exit_price,
-                    'exit_return_pct': round(ret, 4),
-                }
-    last_bar = df.iloc[-1]
-    exit_price = float(last_bar['close'])
-    ret = sign * (exit_price - entry) / entry * 100
-    return {
-        'exit_ts': pd.Timestamp(last_bar['time']).isoformat(),
-        'exit_reason': 'time_stop',
-        'exit_price': exit_price,
-        'exit_return_pct': round(ret, 4),
-    }
-
-
 def persist_fire_to_signal_alerts(fire: 'FireRecord', monitor, engine, replay_id: str):
     """Insert a captured fire into signal_alerts with run_kind='replay'.
 
     Reuses monitor's _persist_signal_alert path conceptually, but builds
     the row directly so we can stamp run_kind + replay_id. Fields match
     the production signal_alerts schema.
+
+    The row carries what the replay recorded on the fire (issue #899): the
+    entry terms as production computes them (price_at_signal, target_price,
+    time_stop_minutes, position_size, strength_label) and the exit. A fire
+    with no exit is written open, its exit columns NULL; a value the fire
+    does not carry is written NULL, never a placeholder.
     """
     from sqlalchemy import text
-    # Compute approximate target_price from the fire's score (placeholder)
-    # — Phase 1's full integration would pass through the persona plan
-    # target. For now, use a 0.5% target for CALL, -0.5% for PUT.
-    sign = 1 if fire.direction == 'CALL' else -1
-    target_pct = 0.005 * sign
-    # Approximate entry from the bar's close (the fire was triggered on this bar)
-    entry_price = None  # need bar context — populated at fire time
+    resolved = fire.exit_reason is not None
     insert_sql = text("""
         INSERT INTO signal_alerts (
             ticker, alert_ts, alert_date, direction,
             base_score, total_score, strength_label,
-            position_size, time_stop_minutes,
+            position_size, price_at_signal, target_price, time_stop_minutes,
             conditions_met, brief_alignment, level_state, opp_level_state,
             rvol_mod, run_kind, replay_id,
+            exit_ts, exit_reason, exit_price, exit_return_pct, is_open,
             inserted_at
         ) VALUES (
             :ticker, :alert_ts, :alert_date, :direction,
             :base_score, :total_score, :strength,
-            :size, :time_stop,
+            :size, :price_at_signal, :target_price, :time_stop,
             :conditions, :brief_alignment, :level_state, :opp_level_state,
             :rvol_mod, 'replay', :replay_id,
+            :exit_ts, :exit_reason, :exit_price, :exit_return_pct, :is_open,
             NOW()
         )
         ON CONFLICT DO NOTHING
@@ -620,15 +716,22 @@ def persist_fire_to_signal_alerts(fire: 'FireRecord', monitor, engine, replay_id
                 'direction': fire.direction,
                 'base_score': fire.base_score,
                 'total_score': fire.total_score,
-                'strength': 'replay-strong' if fire.total_score >= 5 else 'replay-medium' if fire.total_score >= 3 else 'replay-weak',
-                'size': 1.0,
-                'time_stop': fire.expected_hold_min or 60,
+                'strength': fire.strength,
+                'size': fire.position_size,
+                'price_at_signal': fire.price_at_signal,
+                'target_price': fire.target_price,
+                'time_stop': fire.time_stop_minutes,
                 'conditions': json.dumps(fire.conditions_met),
                 'brief_alignment': fire.brief_alignment,
                 'level_state': fire.level_state,
                 'opp_level_state': fire.opp_level_state,
                 'rvol_mod': fire.rvol_mod,
                 'replay_id': replay_id,
+                'exit_ts': fire.exit_ts.to_pydatetime() if resolved else None,
+                'exit_reason': fire.exit_reason,
+                'exit_price': fire.exit_price if resolved else None,
+                'exit_return_pct': fire.exit_return_pct if resolved else None,
+                'is_open': not resolved,
             })
     n = int(res.rowcount)
     if n == 0:
@@ -639,10 +742,40 @@ def persist_fire_to_signal_alerts(fire: 'FireRecord', monitor, engine, replay_id
     return n
 
 
+def capture_exits(captured: list[FireRecord], monitor) -> None:
+    """Replace the two outward calls an exit makes, `_fire_exit_alert`
+    (Discord) and `_persist_exit` (the database), with one adapter that
+    writes the exit onto the fire in `captured` that opened the position.
+
+    Nothing else of an exit is replaced: the decision, the running P&L and
+    the position list are SignalMonitor._check_exits' own code.
+    """
+    def _record(pos, exit_price, exit_reason, exit_ts):
+        for fire in reversed(captured):
+            if fire.position is pos:
+                _write_exit(fire, exit_ts, exit_reason, exit_price)
+                return
+        # INTERNAL: every position in a replay is one the capturing stub
+        # opened. An exit with no fire to carry it would be a lost exit.
+        raise LookupError(
+            f"replay: exit {exit_reason!r} for a {pos.get('ticker')} position "
+            f"opened at {pos.get('alert_ts')} that no captured fire holds")
+
+    monitor._fire_exit_alert = lambda pos, exit_price, exit_reason, elapsed_min, current_rsi: None
+    monitor._persist_exit = _record
+
+
 def make_capturing_fire_alert(captured: list[FireRecord], monitor):
     """Replace SignalMonitor.fire_alert with a callable that captures
     the fire into `captured` instead of posting to Discord / Cloud SQL.
+
+    The capture registers the fire's position with the monitor, so this also
+    installs the exit adapter on `monitor` (capture_exits): a registered
+    position whose exit still went to Discord and the database would not be
+    a hermetic replay.
     """
+    capture_exits(captured, monitor)
+
     def _capture(self, ticker, sig, total_score, strength, size, strat_bonus, latest):
         agreement = getattr(self, "_latest_agreement", None)
         tf_tag = getattr(self, "_latest_timeframe_tag", None)
@@ -692,7 +825,13 @@ def make_capturing_fire_alert(captured: list[FireRecord], monitor):
             f"{title_prefix}{sig['direction']} SIGNAL{tf_label}{brief_label} "
             f"@ ${latest.get('Close', 0):.2f}"
         )
-        captured.append(FireRecord(
+        # The entry terms production computes for this fire: the bar's price
+        # as fire_alert reads it, and the target and time stop of the one
+        # method fire_alert takes them from (as of the session's date, see
+        # replay_ticker).
+        price = self._bar_price(latest)
+        terms = self._exit_terms(ticker, sig["direction"], price)
+        fire = FireRecord(
             timestamp=pd.Timestamp(latest.get("Time", datetime.now())),
             ticker=ticker,
             direction=sig["direction"],
@@ -711,7 +850,22 @@ def make_capturing_fire_alert(captured: list[FireRecord], monitor):
             level_judged_ts=own_judged,
             opp_level_touched_ts=opp_touched,
             opp_level_judged_ts=opp_judged,
-        ))
+            price_at_signal=float(price),
+            target_price=float(terms[0]),
+            time_stop_minutes=int(terms[1]),
+            position_size=float(size),
+            strength=strength,
+        )
+        captured.append(fire)
+        # Production appends the open position at the end of
+        # _persist_signal_alert, which this stub never reaches; without it
+        # active_positions stays empty and _check_exits returns at its first
+        # line on every replayed bar. The same builder, the same values, and
+        # the bar's time (the monitor's clock in a replay) as alert_ts, the
+        # frame _check_exits ages the position in.
+        fire.position = self._open_position(
+            ticker, self._now(), sig["direction"], fire.price_at_signal,
+            fire.target_price, fire.time_stop_minutes, total_score, strength, size)
         # Production `fire_alert` increments the per-ticker fire counter at
         # this point — AFTER the level-gate early return above, so a
         # suppressed fire does not consume cap. Replacing fire_alert wholesale
@@ -725,6 +879,33 @@ def make_capturing_fire_alert(captured: list[FireRecord], monitor):
         # baseline for any shadow-control analysis.
         self.daily_trades[ticker] = self.daily_trades.get(ticker, 0) + 1
     return _capture
+
+
+def refuse_if_ticker_order_can_matter(monitor, tickers: list[str]) -> None:
+    """Exit when replaying one ticker after another could give different
+    fires than replaying the tickers' bars in time order.
+
+    The replay runs one ticker's whole window, then the next. With positions
+    registered, the only state that looks across tickers is the portfolio
+    bound of SignalMonitor._emergency_ceiling_block
+    (risk.emergency_max_portfolio_gross). While the most the watchlist can
+    hold open, tickers x max_daily_trades x the largest position size, cannot
+    exceed it, the bound never binds and ticker order gives the fires time
+    order gives. When it can, this replay cannot reproduce the bound, and
+    says so instead of replaying it wrongly.
+    """
+    fires = monitor.risk.max_daily_trades
+    size = monitor.max_position_size()
+    ceiling = monitor.risk.emergency_max_portfolio_gross
+    worst = len(tickers) * fires * size
+    if worst > ceiling:
+        raise SystemExit(
+            f"replay refused: {len(tickers)} tickers x {fires} fires a day "
+            f"(risk.max_daily_trades) x a largest position size of {size:.2f} "
+            f"= {worst:.2f}, which can exceed risk.emergency_max_portfolio_gross "
+            f"= {ceiling}. That bound looks across tickers, and this replay "
+            "runs one ticker's bars after another's, so it cannot reproduce "
+            "it. Replay fewer tickers at a time.")
 
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
@@ -823,7 +1004,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         monitor = SignalMonitor(strat_rule_version=args.strat_rule_version)
         monitor.webhook_url = ""           # disable Discord
         # Replace fire_alert with the capturing stub. Persist path is
-        # also bypassed since fire_alert calls _persist_signal_alert.
+        # also bypassed since fire_alert calls _persist_signal_alert. The
+        # stub registers each fire's position, and installing it replaces
+        # the exit's Discord post and database write with the exit capture.
         capture_fn = make_capturing_fire_alert(captured_fires, monitor)
         monitor.fire_alert = capture_fn.__get__(monitor, type(monitor))
 
@@ -841,6 +1024,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             replay_reanchors[ticker] = r
 
         monitor._persist_put_reanchor = _capture_reanchor
+
+        # Before a bar is loaded: ticker-by-ticker order must be able to
+        # stand in for time order.
+        refuse_if_ticker_order_can_matter(monitor, tickers)
 
         for ticker in tickers:
             bars = load_intraday_for_replay(engine, ticker, start, end)
@@ -905,6 +1092,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     dirs = Counter(f.direction for f in captured_fires)
     print(f"Direction:  CALL={dirs.get('CALL', 0)}  PUT={dirs.get('PUT', 0)}")
 
+    # Exits: the monitor's own exit check on the stored final bars, and the
+    # session close for what it left open. Not what the live monitor did.
+    exits = Counter(f.exit_reason or f"none ({f.exit_unresolved})"
+                    for f in captured_fires)
+    print("Exits:      "
+          + "  ".join(f"{k}={n}" for k, n in sorted(exits.items())))
+
     # Brief-alignment distribution (level-aware tag)
     aligns = Counter(f.brief_alignment for f in captured_fires)
     print("Brief alignment: "
@@ -953,6 +1147,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     print(f"\nSample fires (first 5):")
     for f in captured_fires[:5]:
         print(f"  {f.timestamp} {f.ticker} {f.direction} score={f.base_score} tf={f.timeframe_tag} | {f.embed_title!r}")
+        if f.exit_reason is not None:
+            print(f"    exit {f.exit_ts} {f.exit_reason} @ {f.exit_price:.2f} ({f.exit_return_pct:+.3f}%)")
+        else:
+            print(f"    no exit ({f.exit_unresolved})")
 
     if args.json:
         print()

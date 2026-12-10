@@ -11,8 +11,9 @@ The mode addresses two limitations of the existing hermetic replay:
 REPLAY_PERSIST=true / --persist:
   - Filters bars to RTH only (9:30-16:00 ET)
   - Persists captured fires to signal_alerts with run_kind='replay'
-    and replay_id=<UUID> per execution
-  - Adds basic exit simulation walking forward through subsequent bars
+    and replay_id=<UUID> per execution, each row with the entry terms
+    production computes and the replay's exit (FEAT-SIGNAL-001 replayable
+    signal exits; the separate simulate_exit walk is gone)
 
 Tests below verify each piece independently. Integration with Cloud SQL
 is mocked so the suite stays hermetic.
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 import sys
 from datetime import datetime, time, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
@@ -91,107 +92,6 @@ def test_filter_to_rth_handles_dst_transition():
     assert et_hour == time(9, 30)
 
 
-# ── simulate_exit — the per-fire exit-resolver pass ──────────────
-
-
-def _mock_engine_with_bars(bars_df):
-    """Build a SQLAlchemy engine mock that returns the given bars."""
-    engine = MagicMock()
-    with patch('pandas.read_sql', return_value=bars_df):
-        yield engine
-
-
-def test_simulate_exit_target_hit():
-    """Fire at $100 with target $102. Subsequent bar high reaches 102.5
-    → exit at target, +2% return."""
-    from scripts.replay_signal_monitor import simulate_exit, FireRecord
-    fire = FireRecord(
-        timestamp=pd.Timestamp('2026-05-06T14:00:00', tz='UTC'),
-        ticker='SPY', direction='CALL',
-        base_score=3, total_score=4.0,
-        timeframe_tag='30m', expected_hold_min=60,
-        strategy_agreement=None, conditions_met=['rsi_oversold'],
-        embed_title='test',
-    )
-    bars = pd.DataFrame({
-        'time': pd.to_datetime(['2026-05-06T14:01:00', '2026-05-06T14:02:00'], utc=True),
-        'open': [100.0, 100.5], 'high': [100.5, 102.5],
-        'low': [99.8, 100.2], 'close': [100.4, 102.3],
-    })
-    with patch('pandas.read_sql', return_value=bars):
-        result = simulate_exit(fire, MagicMock(), target_price=102.0,
-                              time_stop_minutes=60)
-    assert result['exit_reason'] == 'target'
-    assert result['exit_price'] == 102.0
-    # Entry filled at first bar's open ($100.0); target $102.0
-    # Return: (102.0 - 100.0) / 100.0 * 100 = +2.0%
-    assert result['exit_return_pct'] == pytest.approx(2.0)
-
-
-def test_simulate_exit_time_stop():
-    """Fire at $100, target $200 (never reached). Exits at last bar
-    via time_stop with the bar's close as exit_price."""
-    from scripts.replay_signal_monitor import simulate_exit, FireRecord
-    fire = FireRecord(
-        timestamp=pd.Timestamp('2026-05-06T14:00:00', tz='UTC'),
-        ticker='SPY', direction='CALL',
-        base_score=3, total_score=4.0,
-        timeframe_tag='30m', expected_hold_min=60,
-        strategy_agreement=None, conditions_met=['rsi_oversold'],
-        embed_title='test',
-    )
-    bars = pd.DataFrame({
-        'time': pd.to_datetime(['2026-05-06T14:01:00', '2026-05-06T14:02:00'], utc=True),
-        'open': [100.0, 100.5], 'high': [100.5, 100.7],
-        'low': [99.8, 100.2], 'close': [100.4, 100.6],
-    })
-    with patch('pandas.read_sql', return_value=bars):
-        result = simulate_exit(fire, MagicMock(), target_price=200.0)
-    assert result['exit_reason'] == 'time_stop'
-    assert result['exit_price'] == 100.6  # last close
-    # (100.6 - 100.0) / 100.0 * 100 = +0.6%
-    assert result['exit_return_pct'] == pytest.approx(0.6)
-
-
-def test_simulate_exit_short_inverts_sign():
-    """PUT fire: target hit when low <= target. Short return = -(exit - entry) / entry."""
-    from scripts.replay_signal_monitor import simulate_exit, FireRecord
-    fire = FireRecord(
-        timestamp=pd.Timestamp('2026-05-06T14:00:00', tz='UTC'),
-        ticker='SPY', direction='PUT',
-        base_score=3, total_score=4.0,
-        timeframe_tag='30m', expected_hold_min=60,
-        strategy_agreement=None, conditions_met=[],
-        embed_title='test',
-    )
-    bars = pd.DataFrame({
-        'time': pd.to_datetime(['2026-05-06T14:01:00'], utc=True),
-        'open': [100.0], 'high': [100.5], 'low': [97.5], 'close': [98.0],
-    })
-    with patch('pandas.read_sql', return_value=bars):
-        result = simulate_exit(fire, MagicMock(), target_price=98.0)
-    assert result['exit_reason'] == 'target'
-    # Entry $100, target $98 (PUT side); return = -(98-100)/100 * 100 = +2.0
-    assert result['exit_return_pct'] == pytest.approx(2.0)
-
-
-def test_simulate_exit_no_data_returns_safe_default():
-    from scripts.replay_signal_monitor import simulate_exit, FireRecord
-    fire = FireRecord(
-        timestamp=pd.Timestamp('2026-05-06T14:00:00', tz='UTC'),
-        ticker='SPY', direction='CALL',
-        base_score=3, total_score=4.0,
-        timeframe_tag='30m', expected_hold_min=60,
-        strategy_agreement=None, conditions_met=[],
-        embed_title='test',
-    )
-    with patch('pandas.read_sql', return_value=pd.DataFrame()):
-        result = simulate_exit(fire, MagicMock())
-    assert result['exit_reason'] == 'no_data'
-    assert result['exit_price'] is None
-    assert result['exit_return_pct'] == 0.0
-
-
 # ── persist_fire_to_signal_alerts — write-path integration ───────
 
 
@@ -222,11 +122,17 @@ def test_persist_fire_calls_insert_with_run_kind_replay():
     # The SQL string contains run_kind='replay' baked in (not a param)
 
 
-def test_persist_fire_strength_label_thresholds():
-    """Verify total_score → strength_label mapping."""
+def test_persist_fire_strength_label_is_the_fires_own_production_label():
+    """The stored strength_label is the label production gave the fire, for
+    scores on each side of the production thresholds (RiskConfig
+    score_thresholds 4, 5 and 6), never a 'replay-' label of the replay's
+    own."""
+    from lib.config import get_signal_strength_label, load_config
     from scripts.replay_signal_monitor import persist_fire_to_signal_alerts, FireRecord
-    cases = [(1.5, 'replay-weak'), (3.5, 'replay-medium'), (5.5, 'replay-strong')]
-    for score, expected in cases:
+    risk = load_config().risk
+    stored = {}
+    for score in (1.5, 4.0, 4.25, 5.0, 5.5, 6.0, 6.5):
+        label = get_signal_strength_label(score, risk)
         fire = FireRecord(
             timestamp=pd.Timestamp('2026-05-06T14:00:00', tz='UTC'),
             ticker='SPY', direction='CALL',
@@ -234,14 +140,142 @@ def test_persist_fire_strength_label_thresholds():
             timeframe_tag='30m', expected_hold_min=60,
             strategy_agreement=None, conditions_met=[],
             embed_title='test',
+            strength=label,
         )
         engine = MagicMock()
         conn = MagicMock()
         engine.begin.return_value.__enter__.return_value = conn
         persist_fire_to_signal_alerts(fire, MagicMock(), engine, 'test-id')
         params = conn.execute.call_args[0][1]
-        assert params['strength'] == expected, \
-            f"score {score} should map to {expected}, got {params['strength']}"
+        assert params['strength'] == label, \
+            f"score {score} is production's {label!r}, stored {params['strength']!r}"
+        stored[score] = params['strength']
+    assert stored == {1.5: 'weak', 4.0: 'weak', 4.25: 'medium', 5.0: 'medium',
+                      5.5: 'strong', 6.0: 'strong', 6.5: 'perfect'}
+
+
+# ── --persist writes the replay's real entry terms and its exit ──
+
+
+def _replay_main(monkeypatch, argv):
+    """`main` over one synthetic last hour of 2026-11-04 (quiet, bars to
+    15:50 ET), hermetic, with two scripted entries: a PUT of 15:10, which
+    reaches its 35 minute time stop on the 15:45 bar, and a CALL of 15:45,
+    still open when the bars stop ten minutes before the close. Returns the
+    engine `main` was handed, the fires it persisted and the bars."""
+    import requests
+
+    import gcp.database as database
+    import gcp.signal_monitor as signal_monitor_module
+    import scripts.replay_signal_monitor as rsm
+    from gcp.signal_monitor import SignalMonitor
+    from lib.strategies.catalyst_proximity import EMPTY_CONTEXT
+    from tests.lib.misprint_fixtures import to_monitor_frame
+    from tests.scripts.test_replay_exits import NO_BRIEF, quiet
+
+    frame = to_monitor_frame(quiet('2026-11-04', "14:30", "15:51"))
+    entries = {"15:10": "PUT", "15:45": "CALL"}
+
+    def _scripted(self, latest, last_price, ticker):
+        direction = entries.get(self._now(signal_monitor_module._ET).strftime('%H:%M'))
+        if direction is None:
+            return None, None
+        return {'direction': direction, 'base_score': 4,
+                'conditions_met': ['scripted_entry']}, None
+
+    def _no_post(*args, **kwargs):
+        raise AssertionError("requests.post called in a hermetic replay")
+
+    engine = MagicMock()
+    engine.begin.return_value.__enter__.return_value.execute.return_value = MagicMock(rowcount=1)
+    monkeypatch.delenv('REPLAY_PERSIST', raising=False)
+    monkeypatch.setenv('INSIGHT_GATE_MODE', 'disabled')
+    monkeypatch.setattr(requests, 'post', _no_post)
+    monkeypatch.setattr(database, 'get_engine', lambda: engine)
+    monkeypatch.setattr(rsm, 'load_intraday_for_replay',
+                        lambda engine, ticker, start, end: frame.copy())
+    monkeypatch.setattr(signal_monitor_module, 'get_catalyst_context',
+                        lambda ticker, as_of: EMPTY_CONTEXT.copy())
+    monkeypatch.setattr(SignalMonitor, '_resolve_brief_bias', lambda self, ticker: dict(NO_BRIEF))
+    monkeypatch.setattr(SignalMonitor, '_volume_baseline', lambda self, ticker: {})
+    monkeypatch.setattr(SignalMonitor, 'refresh_level_map', lambda self, ticker: None)
+    monkeypatch.setattr(SignalMonitor, '_evaluate_strategies_for_bar', _scripted)
+    persisted = []
+    persist = rsm.persist_fire_to_signal_alerts
+    monkeypatch.setattr(rsm, 'persist_fire_to_signal_alerts',
+                        lambda fire, *rest: (persisted.append(fire), persist(fire, *rest))[1])
+
+    assert rsm.main(['--date', '2026-11-04', '--tickers', 'SPY', *argv]) == 0
+    return engine, persisted, frame
+
+
+def test_persist_writes_the_entry_terms_production_computes_and_the_replays_exit(monkeypatch, capsys):
+    from lib.config import get_position_size, get_signal_strength_label, load_config
+    engine, persisted, frame = _replay_main(monkeypatch, ['--persist'])
+    capsys.readouterr()
+
+    conn = engine.begin.return_value.__enter__.return_value
+    assert conn.execute.call_count == len(persisted) == 2
+    sql_text = str(conn.execute.call_args_list[0][0][0])
+    for column in ('price_at_signal', 'target_price', 'time_stop_minutes', 'position_size',
+                   'strength_label', 'exit_ts', 'exit_reason', 'exit_price',
+                   'exit_return_pct', 'is_open'):
+        assert column in sql_text, f"{column} missing from the INSERT column list"
+    assert "'replay'" in sql_text
+
+    close_at = dict(zip(frame['Time'], frame['Close']))
+    risk, exit_cfg = load_config().risk, load_config().exit
+    rows = [call[0][1] for call in conn.execute.call_args_list]
+    for fire, row in zip(persisted, rows):
+        price = close_at[fire.timestamp]
+        assert row['alert_ts'] == fire.timestamp.to_pydatetime()
+        # The entry terms production computes: the fire bar's close, the
+        # target and time stop of SignalMonitor._exit_terms (the configured
+        # terms of the direction; no override row is readable here), the
+        # production size and label of the fire's score.
+        assert row['price_at_signal'] == price
+        if fire.direction == 'CALL':
+            assert row['target_price'] == price * (1 + exit_cfg.call_target)
+            assert row['time_stop'] == exit_cfg.call_time_stop == 30
+        else:
+            assert row['target_price'] == price * (1 - exit_cfg.put_target)
+            assert row['time_stop'] == exit_cfg.put_time_stop == 35
+        assert row['size'] == get_position_size(fire.total_score, risk)
+        assert row['strength'] == get_signal_strength_label(fire.total_score, risk)
+        # None of the placeholders the replay wrote before: the 0.5 percent
+        # target, the 'replay-' label, the size of 1.0.
+        assert abs(row['target_price'] / price - 1) != pytest.approx(0.005)
+        assert not str(row['strength']).startswith('replay-')
+        assert row['size'] != 1.0
+
+    resolved, unresolved = rows
+    # Nor expected_hold_min standing in for the time stop: the PUT's stop is
+    # its 35 minutes, where the placeholder was the timeframe's hold.
+    assert persisted[0].expected_hold_min is not None
+    assert resolved['time_stop'] != persisted[0].expected_hold_min
+    stop_bar = pd.Timestamp('2026-11-04 15:45', tz='America/New_York').tz_convert('UTC')
+    assert resolved['exit_ts'] == stop_bar.to_pydatetime()
+    assert resolved['exit_reason'] == 'time_stop'
+    assert resolved['exit_price'] == close_at[stop_bar]
+    assert resolved['exit_return_pct'] == pytest.approx(
+        (resolved['price_at_signal'] - close_at[stop_bar]) / resolved['price_at_signal'] * 100.0)
+    assert resolved['exit_return_pct'] != 0.0
+    assert resolved['is_open'] is False
+    assert (persisted[0].exit_reason, persisted[0].exit_unresolved) == ('time_stop', None)
+
+    assert [unresolved[k] for k in ('exit_ts', 'exit_reason', 'exit_price', 'exit_return_pct')] == [None] * 4
+    assert unresolved['is_open'] is True
+    assert (persisted[1].exit_reason, persisted[1].exit_unresolved) == (None, 'bars_stop_early')
+
+
+def test_without_persist_no_statement_reaches_the_engine(monkeypatch, capsys):
+    engine, persisted, _ = _replay_main(monkeypatch, [])
+    out = capsys.readouterr().out
+    assert persisted == []
+    assert engine.mock_calls == [], "a replay without --persist touched the engine"
+    # The same two fires were replayed; only the write is gone.
+    assert "SPY     81        2" in out
+    assert "time_stop=1" in out and "none (bars_stop_early)=1" in out
 
 
 # ── --persist CLI flag + REPLAY_PERSIST env var ─────────────────
