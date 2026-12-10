@@ -101,12 +101,21 @@ def nothing_left_the_process(outward_calls):
     assert eco.as_of() is None, "a replay left the overrides as-of date set"
 
 
+def production_monitor_class():
+    """The SignalMonitor class as the module holds it now, which is the one
+    `scripts.replay_signal_monitor.main` imports. Another test file reloads
+    gcp.signal_monitor (tests/gcp/test_signal_monitor_momentum_instrumentation
+    .py), after which the name imported at the top of this file is the class
+    of before the reload: the same source, another object."""
+    return signal_monitor_module.SignalMonitor
+
+
 def hermetic_monitor(tickers=STORED_TICKERS) -> SignalMonitor:
     """A real monitor whose reads on the way to a fire are answered here: no
     brief, no level map, no volume baseline, the insight gate off. Each is the
     answer the monitor itself degrades to when that read finds nothing."""
     with patch("gcp.fetchers._watchlist.load_watchlist", return_value=list(tickers)):
-        m = SignalMonitor()
+        m = production_monitor_class()()
     m.webhook_url = ""
     m.insight_gate_mode = 'disabled'
     m._resolve_brief_bias = lambda ticker: dict(NO_BRIEF)
@@ -388,7 +397,7 @@ def test_the_registered_position_is_the_record_production_holds():
             'size': f.position_size,
         }
     assert len(opened) == 2
-    assert SignalMonitor._open_position is type(run.monitor)._open_position
+    assert production_monitor_class()._open_position is type(run.monitor)._open_position
     assert '_open_position' not in vars(run.monitor)
 
 
@@ -413,7 +422,7 @@ def test_exits_are_decided_by_the_unmodified_exit_check_on_a_later_bar_at_its_st
     decided = 0
     for name, (day, run) in sessions.items():
         m = run.monitor
-        assert type(m)._check_exits is SignalMonitor._check_exits, name
+        assert type(m)._check_exits is production_monitor_class()._check_exits, name
         assert '_check_exits' not in vars(m), name
         bar_times = set(run.frame["Time"])
         for f in _monitor_exits(run):
@@ -840,7 +849,7 @@ def test_replay_refuses_a_watchlist_the_portfolio_ceiling_can_bind(monkeypatch, 
     assert loads == [], "a bar was loaded before the replay refused"
 
     # The same three tickers under a larger size: 3 x 5 x 1.25 = 18.75.
-    monkeypatch.setattr(SignalMonitor, "max_position_size", lambda self: 1.25)
+    monkeypatch.setattr(production_monitor_class(), "max_position_size", lambda self: 1.25)
     with pytest.raises(SystemExit) as refused:
         rsm.main(["--date", STORED_DAY, "--tickers", "SPY,QQQ,IWM"])
     assert "3 tickers" in str(refused.value.code) and "1.25" in str(refused.value.code)
