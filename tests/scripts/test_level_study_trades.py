@@ -2862,6 +2862,40 @@ def test_variants_reconcile_on_the_committed_sessions():
     assert dict(e3_unlisted) == FIXTURE_E3_UNLISTED
 
 
+# The count of sides per part and cause set over the pinned 2017-2026 maps and bars (the files
+# section 8's comment names by hash), written from the run of 2026-12-12. A count that moves fails
+# the gated test as an unexplained row does.
+VARIANT_CAUSE_COUNTS = {
+    "E3 nearest-any-v1": {EQUAL: 14014},
+    "E3 nearest-any-floored-v1": {EQUAL: 13992},
+    "E3 nearest-structural-v1": {EQUAL: 13286},
+    "E3 brief-trigger-v1": {EQUAL: 13432},
+    "E13 nearest-first-v1": {
+        EQUAL: 4098, "flagged_bar": 18, "half_day_after_close": 4, "half_day_after_close+flagged_bar": 1,
+        "structural_floor": 6, "bar_index_entry_minute": 1},
+    "E13 brief-plus-guides-v1": {
+        EQUAL: 4006, "ladder_from_put_trigger": 68, "flagged_bar": 34, "half_day_after_close": 11,
+        "half_day_after_close+flagged_bar": 2, "structural_floor": 6, "bar_index_entry_minute": 1},
+    "E13 brief-plus-mids-v1": {
+        EQUAL: 2134, "ladder_from_put_trigger": 1956, "flagged_bar": 15, "flagged_bar+ladder_from_put_trigger": 8,
+        "half_day_after_close": 3, "half_day_after_close+ladder_from_put_trigger": 3,
+        "half_day_after_close+flagged_bar": 1, "half_day_after_close+flagged_bar+ladder_from_put_trigger": 1,
+        "structural_floor": 3, "structural_floor+ladder_from_put_trigger": 3, "bar_index_entry_minute": 1},
+    E8_SECOND: {EQUAL: 105, "flagged_bar": 3},
+    E8_NO_SECOND: {EQUAL: 4019, "flagged_bar": 1},
+}
+# The sides of the 7,008 sessions the record's E3 does not list, by rule and the rule's reason. A
+# nearest-level rule that gives one side no trigger gives the other no stop (its stop is the
+# opposite trigger); under brief-trigger-v1 seven sides have a map trigger and no map stop.
+E3_UNLISTED = {
+    ("nearest-any-v1", "no_trigger"): 1, ("nearest-any-v1", "no_stop"): 1,
+    ("nearest-any-floored-v1", "no_trigger"): 12, ("nearest-any-floored-v1", "no_stop"): 12,
+    ("nearest-structural-v1", "no_trigger"): 365, ("nearest-structural-v1", "no_stop"): 365,
+    ("brief-trigger-v1", "no_trigger"): 577, ("brief-trigger-v1", "no_stop"): 7,
+}
+PINNED_SESSIONS = 7008
+
+
 @pytest.mark.skipif(not (os.environ.get("LEVEL_STUDY_MAPS") and os.environ.get("LEVEL_STUDY_BARS")),
                     reason="the pinned 2017-2026 maps and bars are not committed: set LEVEL_STUDY_MAPS and "
                            "LEVEL_STUDY_BARS to run the reconciliation of the new rules with the record")
@@ -2875,3 +2909,10 @@ def test_variants_reconcile_with_record(tmp_path):
     print("\n" + "\n".join(line for line in text.splitlines() if line.startswith(("E3 ", "E13 ", "E8 ")))
           + "\n" + "\n".join(variant_lines(entries, explained=False)))
     _assert_variants_explained(entries, e3_unlisted)
+    assert variant_counts(entries) == VARIANT_CAUSE_COUNTS
+    assert {part: sum(by_label.values()) for part, by_label in VARIANT_CAUSE_COUNTS.items()} == {
+        **{f"E3 {rule}": rows for rule, rows in RECORD_E3_ROWS.items()},
+        **{f"E13 {rule}": rows for rule, rows in RECORD_E13_ROWS.items()}, E8_SECOND: 108, E8_NO_SECOND: 4128 - 108}
+    assert dict(e3_unlisted) == E3_UNLISTED
+    for rule, listed in RECORD_E3_ROWS.items():   # every side of every session is listed or has the rule's reason
+        assert listed + sum(n for (name, _why), n in E3_UNLISTED.items() if name == rule) == 2 * PINNED_SESSIONS
