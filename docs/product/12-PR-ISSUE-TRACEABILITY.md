@@ -565,6 +565,7 @@ Live registry continuation: [#1599](https://github.com/TeneikaAskew/stocks/pull/
 - [#2180](https://github.com/TeneikaAskew/stocks/pull/2180) *evolution*: the level study rules as versioned functions (`lib/playbook_rules.py`) and the `trades` and `aggregate` study commands, reconciled with the record ([spec](../superpowers/specs/2026-11-30-feat-strat-001-level-study-rules-r2.md))
 - [#2227](https://github.com/TeneikaAskew/stocks/pull/2227) *evolution*: the level study on clean bars (`--touch touch-extremes-v1`), the entry variant `confirmed-close-any-open-v1`, the ladder variant `guides-on-blank-v1`, and `aggregate --decide` for the three frozen decision rules ([spec](../superpowers/specs/2026-12-02-feat-strat-001-level-study-variants.md))
 - [#2228](https://github.com/TeneikaAskew/stocks/pull/2228) *evolution*: the level study's `ten_minute` and `clusters` study commands, the ten-minute readings and the prior-month 50% cluster mornings rerun under frozen decision rules ([spec](../superpowers/specs/2026-12-02-feat-strat-001-level-study-trackers.md)); closes #2216
+- [#2239](https://github.com/TeneikaAskew/stocks/pull/2239) *evolution*: the level study's trigger rules, level sets, longer ladders and second attempt on the trades command, and `aggregate --compare`; the record's alternative triggers, re-entry and denser ladders rerun under production's rules against the clean baseline by a comparison frozen before any run ([spec](../superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md))
 
 ### FEAT-OPS-001 — Operations / reliability (11 open)
 

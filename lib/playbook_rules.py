@@ -3,7 +3,10 @@
 
 Spec: docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-rules.md
 (Design 1); the any-open entry and the ladders are the variants spec's
-(Design 2 and 3). Each rule is a pure function over one side's regular-session bars
+(Design 2 and 3); the level set, the trigger rules and the longer ladders
+and the second attempt's entry are the reruns spec's
+(docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md,
+Design 1 to 4). Each rule is a pure function over one side's regular-session bars
 and the side's map values, named by a string version it records on its
 result. Nothing here reads a database, a clock or a file; nothing in
 production imports this module (the study command under
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Callable, Optional, Sequence
+from typing import Callable, Iterable, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -40,8 +43,22 @@ STOP_FIVE_MINUTE_FLOORED = "five-minute-floored-v1"
 EXIT_T1_OR_LOSS = "t1-or-loss-v1"
 EXIT_RATCHET = "ratchet-v1"
 EXIT_HOLD = "hold-v1"
+TRIGGER_BRIEF = "brief-trigger-v1"
+TRIGGER_NEAREST_ANY = "nearest-any-v1"
+TRIGGER_NEAREST_ANY_FLOORED = "nearest-any-floored-v1"
+TRIGGER_NEAREST_STRUCTURAL = "nearest-structural-v1"
 LADDER_BRIEF = "brief-v1"
 LADDER_GUIDES_ON_BLANK = "guides-on-blank-v1"
+LADDER_FULL = "full-v1"
+LADDER_NEAREST_FIRST = "nearest-first-v1"
+LADDER_BRIEF_PLUS_GUIDES = "brief-plus-guides-v1"
+LADDER_BRIEF_PLUS_MIDS = "brief-plus-mids-v1"
+LADDER_BUILDER_UNSPACED = "builder-unspaced-v1"
+# The gates of a second attempt: which first attempts are followed by one.
+REENTRY_NONE = "none"
+REENTRY_AFTER_STOP = "after-stop-v1"
+REENTRY_AFTER_LOSING_RATCHET = "after-losing-ratchet-v1"
+REENTRY_RULES = (REENTRY_NONE, REENTRY_AFTER_STOP, REENTRY_AFTER_LOSING_RATCHET)
 
 # Every parameter a rule reads. A changed value is a new rule version.
 PARAMS = {
@@ -51,7 +68,14 @@ PARAMS = {
     "flat_range_atr": 0.5,       # ... with the range so far under this many ATR is late_and_flat
     "min_risk_atr": 0.10,        # five-minute stop: at least this far from the fill
     "ladder_max_rungs": 3,       # guides-on-blank: at most this many guides on a blank side
+    "trigger_min_atr": 0.10,     # nearest-any-floored: a level must be more than this far from the reference
 }
+
+# A price tolerance, not a parameter. A level is strictly beyond a price p by
+# a distance d when sign * (level - p) > d + LEVEL_TOLERANCE. Prices are
+# floats: 250.33 - 250.00 is 0.3300000000000125, so without the tolerance a
+# level exactly on a line in decimal would fall on its far side in binary.
+LEVEL_TOLERANCE = 1e-9
 
 SESSION_OPEN_MINUTE = 9 * 60 + 30
 
@@ -150,9 +174,13 @@ def opens_through(bars: SideBars, side: str, trigger: float) -> bool:
     return bool(direction_sign(side) * (bars.open[0] - trigger) >= 0)
 
 
-def _confirmed_close(bars: SideBars, side: str, trigger: float, *, rule: str, opening_gap: bool) -> Entry:
+def _confirmed_close(bars: SideBars, side: str, trigger: float, *, rule: str, opening_gap: bool,
+                     from_close_bar: int = 0) -> Entry:
     """The group scan the confirmed-close entries share; *opening_gap* is the
-    first-bar check, the one thing the two rules differ in."""
+    first-bar check, the one thing the two rules differ in. A group whose
+    closing bar's index is below *from_close_bar* is passed over: a second
+    attempt's scan starts at the first attempt's exit bar. With the default
+    every group is read."""
     if trigger is None or not math.isfinite(trigger):
         raise ValueError("trigger must be a finite price")
     sign = direction_sign(side)
@@ -163,6 +191,8 @@ def _confirmed_close(bars: SideBars, side: str, trigger: float, *, rule: str, op
     size = PARAMS["group_bars"]
     n = len(bars)
     for close_bar in range(size - 1, n, size):
+        if close_bar < from_close_bar:
+            continue
         fill_bar = close_bar + 1
         if sign * (bars.close[close_bar] - trigger) <= 0:
             continue
@@ -203,6 +233,49 @@ def entry_confirmed_close_any_open(bars: SideBars, side: str, trigger: float) ->
     inside the trigger the two rules return the same entry.
     """
     return _confirmed_close(bars, side, trigger, rule=ENTRY_CONFIRMED_CLOSE_ANY_OPEN, opening_gap=False)
+
+
+def second_entry(bars: SideBars, side: str, *, trigger: float, gate: str, first_exit: "Exit",
+                 entry_rule: str) -> Optional[Entry]:
+    """The entry of a side's second attempt, or None when *gate* does not
+    name the first attempt.
+
+    *first_exit* is the first attempt's ratchet-v1 exit, which both gates
+    read. ``none`` names no first attempt. ``after-stop-v1`` names one whose
+    exit reason is ``stop``: it ended at its original stop.
+    ``after-losing-ratchet-v1`` names one whose R is below zero, which also
+    takes a first attempt that touched T1 and then lost at the moved stop.
+
+    For a first attempt the gate names, the entry is the confirmed-close
+    scan from the exit bar on: the first complete five-minute group whose
+    closing bar is at or after the first attempt's exit bar and whose close
+    is strictly beyond the trigger, filled at the next bar's open. No close
+    before the exit bar is read. The status is ``entered``, ``no_cross``
+    (no such group with a bar after it) or ``late_cross`` (the second fill
+    is after PARAMS['entry_cutoff_minute']). There is no opening-gap check
+    on a second pass: the first attempt already entered. The entry records
+    *entry_rule*, the rule of the first attempt, as its own.
+    """
+    if gate not in REENTRY_RULES:
+        raise ValueError(f"unknown re-entry gate {gate!r}; the gates are {list(REENTRY_RULES)}")
+    if first_exit.rule != EXIT_RATCHET:
+        raise ValueError(f"a re-entry gate reads the first attempt's {EXIT_RATCHET} exit, got {first_exit.rule!r}")
+    if entry_rule not in (ENTRY_CONFIRMED_CLOSE, ENTRY_CONFIRMED_CLOSE_ANY_OPEN):
+        raise ValueError(f"a second attempt is a confirmed-close scan; entry rule {entry_rule!r} is not one")
+    if not 0 <= first_exit.exit_bar < len(bars):
+        raise ValueError(f"the first attempt's exit bar {first_exit.exit_bar} is outside the session")
+    if not math.isfinite(first_exit.r):
+        raise ValueError("the first attempt's exit has no finite R to judge")
+    if gate == REENTRY_NONE:
+        return None
+    if gate == REENTRY_AFTER_STOP:
+        named = first_exit.exit_reason == "stop"
+    else:
+        named = first_exit.r < 0
+    if not named:
+        return None
+    return _confirmed_close(bars, side, trigger, rule=entry_rule, opening_gap=False,
+                            from_close_bar=first_exit.exit_bar)
 
 
 # ─── Filter ───────────────────────────────────────────────────────────────
@@ -287,13 +360,172 @@ def stop_five_minute_floored(side: str, fill: float, group_extreme: float, atr: 
     return _stop_result(STOP_FIVE_MINUTE_FLOORED, side, fill, stop, atr)
 
 
+# --- The level set and the trigger rules -----------------------------------
+
+@dataclass(frozen=True)
+class LevelSet:
+    """The named prices a session's rules may read, merged at the cent.
+
+    ``levels`` is a tuple of ``(price, names)``, lowest price first: each
+    price is at the cent and ``names`` is the sorted tuple of the distinct
+    names at that cent. A session whose guides the map does not give in both
+    directions has no level set: ``LEVELS_UNAVAILABLE``, status
+    ``guides_unavailable`` and no level (CLAUDE.md 3.7: never a set built
+    without the guides).
+    """
+    status: str                 # ok | guides_unavailable
+    levels: tuple               # ((price, (name, ...)), ...), lowest price first
+
+    def __post_init__(self) -> None:
+        if self.status not in ("ok", "guides_unavailable"):
+            raise ValueError(f"a level set is ok or guides_unavailable, got {self.status!r}")
+        if self.status != "ok" and self.levels:
+            raise ValueError("an unavailable level set holds no level")
+
+
+LEVELS_UNAVAILABLE = LevelSet("guides_unavailable", ())
+
+
+def level_set(pairs: Iterable[tuple]) -> LevelSet:
+    """An ok ``LevelSet`` from ``(name, price)`` pairs: each price rounded to
+    the cent, the pairs at one cent merged into one level that keeps every
+    name. A price that is not finite or a name that is empty is refused."""
+    by_cent: dict = {}
+    for name, price in pairs:
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"a level needs a name, got {name!r}")
+        if price is None or isinstance(price, bool):
+            raise ValueError(f"level {name!r} has no finite price: {price!r}")
+        value = float(price)
+        if not math.isfinite(value):
+            raise ValueError(f"level {name!r} has no finite price: {price!r}")
+        by_cent.setdefault(round(value, 2), set()).add(name)
+    return LevelSet("ok", tuple((cent, tuple(sorted(names))) for cent, names in sorted(by_cent.items())))
+
+
+@dataclass(frozen=True)
+class Trigger:
+    rule: str
+    status: str                 # ok | no_trigger | no_stop | guides_unavailable
+    trigger: Optional[float]    # a nearest-level rule: None when it has no trigger for the side.
+                                # brief-trigger-v1: the map's own value, passed through unchanged
+                                # under every status (no_trigger included), so that a default
+                                # run's row holds what the map holds
+    stop: Optional[float]       # a nearest-level rule: None when it has no stop for the side.
+                                # brief-trigger-v1: the map's own value, unchanged
+    names: tuple                # the names at the trigger's cent; empty under brief-trigger-v1
+
+
+def _strictly_beyond(sign: int, level: float, price: float, distance: float = 0.0) -> bool:
+    """Whether *level* is more than *distance* beyond *price* in the direction
+    of *sign*, by the price tolerance."""
+    return sign * (level - price) > distance + LEVEL_TOLERANCE
+
+
+def _nearest_beyond(levels: Sequence[tuple], sign: int, price: float, distance: float = 0.0) -> Optional[tuple]:
+    """The ``(price, names)`` level nearest *price* among those strictly more
+    than *distance* beyond it in the direction of *sign*; None when there is
+    none."""
+    beyond = [level for level in levels if _strictly_beyond(sign, level[0], price, distance)]
+    if not beyond:
+        return None
+    return min(beyond, key=lambda level: sign * (level[0] - price))
+
+
+def _is_structural(name: str) -> bool:
+    """A prior day, week, month, quarter or year high, low or close: a name
+    that begins P and ends H, L or C, the premarket pair (PMK_H, PMK_L)
+    excluded."""
+    return name.startswith("P") and not name.startswith("PMK") and name.endswith(("H", "L", "C"))
+
+
+def _trigger_nearest(rule: str, side: str, *, reference: Optional[float], atr: Optional[float],
+                     levels: Optional[LevelSet], min_atr: float, structural_only: bool) -> Trigger:
+    """The scan the nearest-level triggers share. The trigger is the level
+    nearest the reference among those strictly more than *min_atr* ATR beyond
+    it in the side's direction; the stop is the same on the other side of the
+    reference, so a CALL's stop is the PUT's trigger under the same rule.
+    With *structural_only* both are taken from the levels that carry at least
+    one structural name."""
+    sign = direction_sign(side)
+    if levels is None:
+        raise ValueError(f"{rule} needs a level set")
+    if levels.status != "ok":
+        return Trigger(rule, "guides_unavailable", None, None, ())
+    if reference is None or not math.isfinite(reference):
+        raise ValueError("reference must be a finite price")
+    if atr is None or not math.isfinite(atr) or atr <= 0:
+        raise ValueError("atr must be a positive finite value")
+    candidates = [level for level in levels.levels
+                  if not structural_only or any(_is_structural(name) for name in level[1])]
+    distance = min_atr * atr
+    ahead = _nearest_beyond(candidates, sign, reference, distance)
+    behind = _nearest_beyond(candidates, -sign, reference, distance)
+    stop = None if behind is None else behind[0]
+    if ahead is None:
+        return Trigger(rule, "no_trigger", None, stop, ())
+    if behind is None:
+        return Trigger(rule, "no_stop", ahead[0], None, ahead[1])
+    return Trigger(rule, "ok", ahead[0], stop, ahead[1])
+
+
+def trigger_brief(side: str, *, reference: Optional[float], atr: Optional[float], levels: Optional[LevelSet],
+                  map_trigger: Optional[float], map_stop: Optional[float]) -> Trigger:
+    """Rule brief-trigger-v1: the map's trigger and stop, unchanged and not
+    rounded. ``no_trigger`` when the map gives the side no trigger. A map
+    with a trigger and no stop is ``ok`` with the stop None: the stop rule is
+    where such a side is skipped. The level set, the reference and the ATR
+    are never read."""
+    direction_sign(side)
+    if map_trigger is None or not math.isfinite(map_trigger):
+        return Trigger(TRIGGER_BRIEF, "no_trigger", map_trigger, map_stop, ())
+    return Trigger(TRIGGER_BRIEF, "ok", map_trigger, map_stop, ())
+
+
+def trigger_nearest_any(side: str, *, reference: Optional[float], atr: Optional[float],
+                        levels: Optional[LevelSet], map_trigger: Optional[float],
+                        map_stop: Optional[float]) -> Trigger:
+    """Rule nearest-any-v1: the trigger is the level nearest the reference
+    strictly beyond it in the trade's direction, the stop the level nearest
+    the reference strictly on the other side. ``no_trigger`` with no level
+    beyond the reference (the stop, when there is one, is still returned),
+    ``no_stop`` with a trigger and no level on the other side,
+    ``guides_unavailable`` when the level set is given as unavailable. The
+    map's own trigger and stop are never read."""
+    return _trigger_nearest(TRIGGER_NEAREST_ANY, side, reference=reference, atr=atr, levels=levels,
+                            min_atr=0.0, structural_only=False)
+
+
+def trigger_nearest_any_floored(side: str, *, reference: Optional[float], atr: Optional[float],
+                                levels: Optional[LevelSet], map_trigger: Optional[float],
+                                map_stop: Optional[float]) -> Trigger:
+    """Rule nearest-any-floored-v1: nearest-any-v1 among the levels strictly
+    more than PARAMS['trigger_min_atr'] ATR from the reference, on both
+    sides of it."""
+    return _trigger_nearest(TRIGGER_NEAREST_ANY_FLOORED, side, reference=reference, atr=atr, levels=levels,
+                            min_atr=PARAMS["trigger_min_atr"], structural_only=False)
+
+
+def trigger_nearest_structural(side: str, *, reference: Optional[float], atr: Optional[float],
+                               levels: Optional[LevelSet], map_trigger: Optional[float],
+                               map_stop: Optional[float]) -> Trigger:
+    """Rule nearest-structural-v1: nearest-any-v1 over the levels that carry
+    a prior-period high, low or close name. A cent such a name shares with
+    another name counts, and the trigger's names are every name at its
+    cent."""
+    return _trigger_nearest(TRIGGER_NEAREST_STRUCTURAL, side, reference=reference, atr=atr, levels=levels,
+                            min_atr=0.0, structural_only=True)
+
+
 # ─── Ladders ──────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
 class Ladder:
     rule: str
     status: str                 # ok | no_targets | guides_unavailable
-    source: Optional[str]       # brief | guides; None when the side has no ladder
+    source: Optional[str]       # brief | guides | levels | levels-on-blank | nearest-first |
+                                # brief+guides | brief+mids | unspaced | unspaced-on-blank;
+                                # None when the side has no ladder
     targets: tuple              # the prices the exits walk, in ladder order
 
 
@@ -305,9 +537,12 @@ def _finite_prices(prices: Sequence[float], what: str) -> tuple:
 
 
 def ladder_brief(side: str, *, trigger: float, targets: Sequence[float],
-                 guides: Optional[Sequence[float]]) -> Ladder:
+                 guides: Optional[Sequence[float]], levels: Optional[LevelSet] = None,
+                 ranges: Optional[Sequence[tuple]] = None,
+                 unspaced: Optional[Sequence[float]] = None) -> Ladder:
     """Rule brief-v1: the side's map targets, in the map's order. A side the
-    map gives no target is ``no_targets``. The guides are never read."""
+    map gives no target is ``no_targets``. The guides are never read, nor
+    are *levels*, *ranges* and *unspaced*, the inputs of the other ladders."""
     direction_sign(side)
     if trigger is None or not math.isfinite(trigger):
         raise ValueError("trigger must be a finite price")
@@ -318,7 +553,9 @@ def ladder_brief(side: str, *, trigger: float, targets: Sequence[float],
 
 
 def ladder_guides_on_blank(side: str, *, trigger: float, targets: Sequence[float],
-                           guides: Optional[Sequence[float]]) -> Ladder:
+                           guides: Optional[Sequence[float]], levels: Optional[LevelSet] = None,
+                           ranges: Optional[Sequence[tuple]] = None,
+                           unspaced: Optional[Sequence[float]] = None) -> Ladder:
     """Rule guides-on-blank-v1: a side with map targets keeps them (source
     ``brief``). A side with none takes the map's ATR guides strictly beyond
     its trigger in the trade's direction, nearest first, at most
@@ -326,6 +563,8 @@ def ladder_guides_on_blank(side: str, *, trigger: float, targets: Sequence[float
     guide lies beyond the trigger. *guides* is None when the map does not
     give the side's guides: such a blank side cannot be judged and is
     ``guides_unavailable`` (CLAUDE.md 3.7: not "no guide beyond the trigger").
+    *levels*, *ranges* and *unspaced* are the other ladders' inputs and are
+    never read.
     """
     sign = direction_sign(side)
     if trigger is None or not math.isfinite(trigger):
@@ -341,6 +580,158 @@ def ladder_guides_on_blank(side: str, *, trigger: float, targets: Sequence[float
     if not beyond:
         return Ladder(rule, "no_targets", None, ())
     return Ladder(rule, "ok", "guides", tuple(beyond[:PARAMS["ladder_max_rungs"]]))
+
+
+def ladder_full(side: str, *, trigger: float, targets: Sequence[float],
+                guides: Optional[Sequence[float]], levels: Optional[LevelSet] = None,
+                ranges: Optional[Sequence[tuple]] = None,
+                unspaced: Optional[Sequence[float]] = None) -> Ladder:
+    """Rule full-v1: every level of the set strictly beyond the trigger in
+    the trade's direction, nearest first, with no cap on rungs. A side the
+    map gives no target is traded too when a level lies beyond its trigger:
+    the source says which (``levels`` with map targets, ``levels-on-blank``
+    without). ``no_targets`` when no level lies beyond the trigger;
+    ``guides_unavailable`` when the level set is given as unavailable
+    (CLAUDE.md 3.7: the map's own targets never stand in for it). A call
+    without a level set is refused. The map's targets are read only for the
+    source, and the guides only as members of the level set."""
+    sign = direction_sign(side)
+    if trigger is None or not math.isfinite(trigger):
+        raise ValueError("trigger must be a finite price")
+    rule = LADDER_FULL
+    given = _finite_prices(targets, "target")
+    if levels is None:
+        raise ValueError(f"{rule} needs a level set")
+    if levels.status != "ok":
+        return Ladder(rule, "guides_unavailable", None, ())
+    beyond = sorted((price for price, _names in levels.levels if _strictly_beyond(sign, price, trigger)),
+                    key=lambda price: sign * (price - trigger))
+    if not beyond:
+        return Ladder(rule, "no_targets", None, ())
+    return Ladder(rule, "ok", "levels" if given else "levels-on-blank", tuple(beyond))
+
+
+def ladder_nearest_first(side: str, *, trigger: float, targets: Sequence[float],
+                         guides: Optional[Sequence[float]], levels: Optional[LevelSet] = None,
+                         ranges: Optional[Sequence[tuple]] = None,
+                         unspaced: Optional[Sequence[float]] = None) -> Ladder:
+    """Rule nearest-first-v1: the nearest level of the set strictly beyond
+    the trigger, then the map's targets strictly beyond that rung, in the
+    map's order and at the map's prices. When no level lies beyond the
+    trigger the ladder is the map's targets unchanged. A side the map gives
+    no target is ``no_targets``. A side with targets needs the level set:
+    ``guides_unavailable`` when it is given as unavailable, and a call
+    without one is refused."""
+    sign = direction_sign(side)
+    if trigger is None or not math.isfinite(trigger):
+        raise ValueError("trigger must be a finite price")
+    rule = LADDER_NEAREST_FIRST
+    given = _finite_prices(targets, "target")
+    if not given:
+        return Ladder(rule, "no_targets", None, ())
+    if levels is None:
+        raise ValueError(f"{rule} needs a level set")
+    if levels.status != "ok":
+        return Ladder(rule, "guides_unavailable", None, ())
+    nearest = _nearest_beyond(levels.levels, sign, trigger)
+    if nearest is None:
+        return Ladder(rule, "ok", "nearest-first", given)
+    first = nearest[0]
+    return Ladder(rule, "ok", "nearest-first",
+                  (first,) + tuple(t for t in given if _strictly_beyond(sign, t, first)))
+
+
+def _merged_at_the_cent(sign: int, trigger: float, targets: tuple, added: Sequence[float]) -> tuple:
+    """The map's targets at the map's prices, with each *added* price at its
+    cent when that cent is strictly beyond the trigger and no map target or
+    earlier added price holds it; ordered by distance beyond the trigger,
+    nearest first, with no cap."""
+    held = {round(target, 2) for target in targets}
+    extra = []
+    for price in added:
+        cent = round(price, 2)
+        if cent in held or not _strictly_beyond(sign, cent, trigger):
+            continue
+        held.add(cent)
+        extra.append(cent)
+    return tuple(sorted(targets + tuple(extra), key=lambda price: sign * (price - trigger)))
+
+
+def ladder_brief_plus_guides(side: str, *, trigger: float, targets: Sequence[float],
+                             guides: Optional[Sequence[float]], levels: Optional[LevelSet] = None,
+                             ranges: Optional[Sequence[tuple]] = None,
+                             unspaced: Optional[Sequence[float]] = None) -> Ladder:
+    """Rule brief-plus-guides-v1: the map's targets and the map's ATR guides
+    beyond the trigger, merged at the cent, nearest first, with no cap. A
+    guide at a map target's cent is not a second rung and the map's price is
+    kept. A side the map gives no target is ``no_targets``. *guides* is None
+    when the map does not give the side's guides: ``guides_unavailable``
+    (CLAUDE.md 3.7: the map's own ladder does not stand in for the merged
+    one). The level set is never read."""
+    sign = direction_sign(side)
+    if trigger is None or not math.isfinite(trigger):
+        raise ValueError("trigger must be a finite price")
+    rule = LADDER_BRIEF_PLUS_GUIDES
+    given = _finite_prices(targets, "target")
+    if not given:
+        return Ladder(rule, "no_targets", None, ())
+    if guides is None:
+        return Ladder(rule, "guides_unavailable", None, ())
+    return Ladder(rule, "ok", "brief+guides",
+                  _merged_at_the_cent(sign, trigger, given, _finite_prices(guides, "guide")))
+
+
+def ladder_brief_plus_mids(side: str, *, trigger: float, targets: Sequence[float],
+                           guides: Optional[Sequence[float]], levels: Optional[LevelSet] = None,
+                           ranges: Optional[Sequence[tuple]] = None,
+                           unspaced: Optional[Sequence[float]] = None) -> Ladder:
+    """Rule brief-plus-mids-v1: the map's targets and the midpoints of the
+    ranges given (the prior day, week and month and the premarket range)
+    beyond the trigger, at the cent, nearest first, with no cap. *ranges* is
+    a sequence of ``(label, top, bottom)``; a range with either end None has
+    no midpoint and is left out, never estimated (the caller counts it). A
+    side the map gives no target is ``no_targets``. A call without *ranges*
+    is refused. Neither the guides nor the level set is read."""
+    sign = direction_sign(side)
+    if trigger is None or not math.isfinite(trigger):
+        raise ValueError("trigger must be a finite price")
+    rule = LADDER_BRIEF_PLUS_MIDS
+    given = _finite_prices(targets, "target")
+    if not given:
+        return Ladder(rule, "no_targets", None, ())
+    if ranges is None:
+        raise ValueError(f"{rule} needs the range ends")
+    mids = []
+    for label, top, bottom in ranges:
+        if top is None or bottom is None:
+            continue
+        ends = _finite_prices((top, bottom), f"end of the {label} range")
+        mids.append((ends[0] + ends[1]) / 2)
+    return Ladder(rule, "ok", "brief+mids", _merged_at_the_cent(sign, trigger, given, mids))
+
+
+def ladder_builder_unspaced(side: str, *, trigger: float, targets: Sequence[float],
+                            guides: Optional[Sequence[float]], levels: Optional[LevelSet] = None,
+                            ranges: Optional[Sequence[tuple]] = None,
+                            unspaced: Optional[Sequence[float]] = None) -> Ladder:
+    """Rule builder-unspaced-v1: the map's ``targets_unspaced`` (the
+    builder's own ladder at spacing 0), in the map's order and at the map's
+    prices, with no cap. A side the map gives no target is traded too when
+    the unspaced ladder holds a rung: the source says which (``unspaced``
+    with map targets, ``unspaced-on-blank`` without). ``no_targets`` when it
+    is empty. A map that does not carry the key is refused by name. Neither
+    the guides nor the level set is read."""
+    direction_sign(side)
+    if trigger is None or not math.isfinite(trigger):
+        raise ValueError("trigger must be a finite price")
+    rule = LADDER_BUILDER_UNSPACED
+    given = _finite_prices(targets, "target")
+    if unspaced is None:
+        raise ValueError("builder-unspaced-v1 needs the map's targets_unspaced, which this map does not carry")
+    ladder = _finite_prices(unspaced, "unspaced target")
+    if not ladder:
+        return Ladder(rule, "no_targets", None, ())
+    return Ladder(rule, "ok", "unspaced" if given else "unspaced-on-blank", ladder)
 
 
 # ─── Exits ────────────────────────────────────────────────────────────────
@@ -449,4 +840,17 @@ ENTRY_RULES = {ENTRY_CONFIRMED_CLOSE: entry_confirmed_close,
                ENTRY_CONFIRMED_CLOSE_ANY_OPEN: entry_confirmed_close_any_open}
 FILTER_RULES = {FILTER_DAY_TYPE: filter_day_type}
 STOP_RULES = {STOP_STRUCTURAL: stop_structural, STOP_FIVE_MINUTE_FLOORED: stop_five_minute_floored}
-LADDER_RULES = {LADDER_BRIEF: ladder_brief, LADDER_GUIDES_ON_BLANK: ladder_guides_on_blank}
+LADDER_RULES = {LADDER_BRIEF: ladder_brief, LADDER_GUIDES_ON_BLANK: ladder_guides_on_blank,
+                LADDER_FULL: ladder_full, LADDER_NEAREST_FIRST: ladder_nearest_first,
+                LADDER_BRIEF_PLUS_GUIDES: ladder_brief_plus_guides,
+                LADDER_BRIEF_PLUS_MIDS: ladder_brief_plus_mids,
+                LADDER_BUILDER_UNSPACED: ladder_builder_unspaced}
+
+TriggerRule = Callable[..., Trigger]
+
+TRIGGER_RULES: dict[str, TriggerRule] = {
+    TRIGGER_BRIEF: trigger_brief,
+    TRIGGER_NEAREST_ANY: trigger_nearest_any,
+    TRIGGER_NEAREST_ANY_FLOORED: trigger_nearest_any_floored,
+    TRIGGER_NEAREST_STRUCTURAL: trigger_nearest_structural,
+}
