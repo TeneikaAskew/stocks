@@ -40,11 +40,15 @@ LEDGER_COLUMNS = [
 
 
 def _run_trades(out: Path, maps=FIXTURES / "maps", bars=FIXTURES / "bars", touch="raw", stop="structural-v1",
-                entry="confirmed-close-v1", ladder=None):
+                entry="confirmed-close-v1", ladder=None, trigger=None, levels=None):
     argv = ["--maps", str(maps), "--bars-dir", str(bars), "--entry", entry,
             "--filter", "day-type-v1", "--stop", stop, "--exits", EXITS, "--touch", touch, "--out", str(out)]
     if ladder is not None:
         argv += ["--ladder", ladder]
+    if trigger is not None:
+        argv += ["--trigger", trigger]
+    if levels is not None:
+        argv += ["--levels", levels]
     assert trades.main(argv) == 0
     return pd.read_csv(out / "trades.csv"), json.loads((out / "manifest.json").read_text())
 
@@ -203,6 +207,8 @@ MAIN_COLUMNS = (
     "ratchet_max_rung,ratchet_mfe_r,hold_exit_bar,hold_exit_price,hold_exit_reason,hold_r,hold_max_rung,hold_mfe_r"
 ).split(",")
 NEW_COLUMNS = ["opened_through", "ladder_rule", "ladder_source"]
+# The reruns spec's columns, after those (its plan's open point 2).
+RERUN_COLUMNS = ["trigger_rule", "level_set", "trigger_names", "ladder_rungs", "attempt", "reentry_rule"]
 CLEAN = "touch-extremes-v1"
 SESSION_MINUTES = 390
 
@@ -400,7 +406,7 @@ def test_opened_through_column(tmp_path):
     maps, bars = _write_inputs(tmp_path / "in", sessions, records)
     for entry in ("confirmed-close-v1", "confirmed-close-any-open-v1"):
         ledger, manifest = _run_trades(tmp_path / entry, maps=maps, bars=bars, entry=entry)
-        assert list(ledger.columns) == MAIN_COLUMNS + NEW_COLUMNS
+        assert list(ledger.columns) == MAIN_COLUMNS + NEW_COLUMNS + RERUN_COLUMNS
         assert manifest["rules"]["entry"] == entry and set(ledger.entry_rule) == {entry}
         rows = _rows(ledger)
         assert rows[("2026-11-17", "CALL")].opened_through is True
@@ -451,7 +457,7 @@ def test_ladder_brief_is_the_default_and_skips_a_blank_side(tmp_path):
     brief, brief_manifest = _run_trades(tmp_path / "brief", maps=maps, bars=bars, ladder="brief-v1")
     pd.testing.assert_frame_equal(default, brief)
     assert default_manifest["ladder"] == brief_manifest["ladder"] == "brief-v1"
-    assert list(default.columns) == MAIN_COLUMNS + NEW_COLUMNS and set(default.ladder_rule) == {"brief-v1"}
+    assert list(default.columns) == MAIN_COLUMNS + NEW_COLUMNS + RERUN_COLUMNS and set(default.ladder_rule) == {"brief-v1"}
     rows = _rows(default)
     call, put = rows[("2026-11-17", "CALL")], rows[("2026-11-18", "PUT")]
     assert call.traded and call.ladder_source == "brief" and call.T1 == 102.0
@@ -521,7 +527,7 @@ def test_ladder_guides_on_blank_skips_a_side_with_no_guide_beyond_its_trigger(tm
 
 def test_a_default_run_keeps_mains_columns_and_adds_the_three_after_them(tmp_path):
     ledger, manifest = _run_trades(tmp_path)
-    assert list(ledger.columns) == MAIN_COLUMNS + NEW_COLUMNS
+    assert list(ledger.columns) == MAIN_COLUMNS + NEW_COLUMNS + RERUN_COLUMNS
     assert manifest["ladder"] == "brief-v1"
     assert list(ledger.opened_through) == [False, False] and set(ledger.ladder_rule) == {"brief-v1"}
     assert ledger.ladder_source.isna().all()   # neither side of the fixture reaches the ladder
@@ -565,6 +571,309 @@ def test_a_tradable_day_with_no_bar_file_still_raises(tmp_path):
     ledger, manifest = _run_trades(tmp_path / "out4", maps=maps, bars=bars)
     assert len(ledger) == 4 and list(ledger[ledger.day == "2026-12-01"].skip_reason) == ["session_bars_unavailable"] * 2
     assert sorted(Path(key).name for key in manifest["inputs"]) == ["ABC-2026-11.parquet", "ABC.jsonl"]
+
+
+# --- 7c. The reruns: the trigger rules and the level set ------------------
+#
+# Spec: docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md (Design 1 and 2).
+# The level set of the maps below, lowest first: 97.0 (a guide), 99.4 (PDL), 100.0 (PDC, at the
+# reference), 100.5 (PDH and PWC, one cent), 102.0 (PMH), 103.0 (a guide). From the reference
+# 100.0 the nearest level up is 100.5 and the nearest down is 99.4; the brief's own triggers
+# (101.5 and 98.0) are further out.
+
+RERUN_LEVELS = (("PDH", 100.5), ("PWC", 100.5), ("PDL", 99.4), ("PDC", 100.0), ("PMH", 102.0))
+RERUN_GUIDES = {"up": [103.0], "down": [97.0]}
+FAR_CALL = {"trigger": 101.5, "stop": 99.5, "targets": [102.0, 103.0]}
+FAR_PUT = {"trigger": 98.0, "stop": 100.0, "targets": [97.0]}
+RERUN_DAY = "2026-11-17"
+NEAREST = "nearest-any-v1"
+
+
+def _named(pairs) -> list[dict]:
+    return [{"name": name, "price": price} for name, price in pairs]
+
+
+def _rerun_map(day: str = RERUN_DAY, call: dict = FAR_CALL, put: dict = FAR_PUT, levels=RERUN_LEVELS,
+               guides=RERUN_GUIDES, reference: float = 100.0, **extra) -> dict:
+    record = _map("ABC", day, call, put, reference=reference, levels=_named(levels), **extra)
+    if guides is not None:
+        record["guides"] = guides
+    return record
+
+
+def _rerun_inputs(root: Path, rows: list, record: Optional[dict] = None) -> tuple[Path, Path]:
+    return _write_inputs(root, {("ABC", RERUN_DAY): rows}, [record if record is not None else _rerun_map()])
+
+
+def test_default_run_reads_no_level_set_and_writes_the_new_columns_with_their_defaults(tmp_path, monkeypatch):
+    """A default run is main's run: it builds no level set (this map has no levels, no extra, no
+    reference and unavailable guides), and the six new columns hold their defaults."""
+    record = _map("ABC", RERUN_DAY, CALL_SIDE, PUT_SIDE, guides={"status": "params_unavailable", "up": [], "down": []})
+    assert not {"levels", "extra", "reference"} & set(record)
+    maps, bars = _rerun_inputs(tmp_path / "in", _steps((5, 100.0), (385, 100.7)), record)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a default run builds no level set")
+    monkeypatch.setattr(trades, "_level_set", refuse)
+    default, _ = _run_trades(tmp_path / "default", maps=maps, bars=bars)
+    named, _ = _run_trades(tmp_path / "named", maps=maps, bars=bars, trigger="brief-trigger-v1", levels="map")
+    pd.testing.assert_frame_equal(default, named)
+    # The unchanged positional call: main's signature, with no new keyword.
+    trades.run(maps, bars, CHOICES, "raw", tmp_path / "positional", None, lambda text: None)
+    pd.testing.assert_frame_equal(default, pd.read_csv(tmp_path / "positional" / "trades.csv"))
+    assert list(default.columns) == MAIN_COLUMNS + NEW_COLUMNS + RERUN_COLUMNS
+    assert set(default.trigger_rule) == {"brief-trigger-v1"} and set(default.level_set) == {"map"}
+    assert default.trigger_names.isna().all() and set(default.attempt) == {1} and set(default.reentry_rule) == {"none"}
+    call = _rows(default)[(RERUN_DAY, "CALL")]
+    assert call.traded and (call.trigger, call.brief_stop, call.fill, call.stop) == (100.5, 99.5, 100.7, 99.5)
+    # run_side through its positional signature writes the same row.
+    side_bars, flagged = _side_bars(trades.read_session_bars(bars, "ABC", RERUN_DAY))
+    row = trades.run_side(side_bars, "CALL", record, CHOICES, "raw", flagged)
+    assert row["traded"] and (row["trigger"], row["brief_stop"], row["fill"], row["stop"]) == (100.5, 99.5, 100.7, 99.5)
+    assert (row["trigger_rule"], row["level_set"], row["trigger_names"], row["attempt"], row["reentry_rule"]) == (
+        "brief-trigger-v1", "map", "", 1, "none")
+    assert list(row) == MAIN_COLUMNS + NEW_COLUMNS + RERUN_COLUMNS
+
+
+def test_nearest_trigger_moves_the_entry_the_opened_through_flag_and_the_stop(tmp_path):
+    """Bars 6-10 close at 100.7: above the nearest level up (100.5) and under the brief's trigger
+    (101.5). The brief's CALL never enters; the nearest-level CALL fills at the 09:40 open with the
+    rule's stop, the nearest level down, as its structural stop."""
+    maps, bars = _rerun_inputs(tmp_path / "in", _steps((5, 100.0), (385, 100.7)))
+    default, _ = _run_trades(tmp_path / "default", maps=maps, bars=bars)
+    brief_call = _rows(default)[(RERUN_DAY, "CALL")]
+    assert brief_call.skip_reason == "no_cross" and (brief_call.trigger, brief_call.brief_stop) == (101.5, 99.5)
+    assert brief_call.opened_through is False and (brief_call.T1, brief_call.T2) == (102.0, 103.0)
+
+    ledger, _ = _run_trades(tmp_path / "nearest", maps=maps, bars=bars, trigger=NEAREST, ladder="full-v1")
+    assert set(ledger.trigger_rule) == {NEAREST} and set(ledger.level_set) == {"map"}
+    call, put = _rows(ledger)[(RERUN_DAY, "CALL")], _rows(ledger)[(RERUN_DAY, "PUT")]
+    assert call.entry_status == "entered" and call.traded and call.opened_through is False
+    assert (call.trigger, call.brief_stop) == (100.5, 99.4)       # the rule's prices, not the map's
+    assert call.trigger_names == "PDH|PWC"                        # both names of the shared cent
+    assert (call.confirm_bar, call.entry_min, call.fill) == (9, 10, 100.7)
+    assert call.stop == call.brief_stop == 99.4 and call.risk_atr == pytest.approx((100.7 - 99.4) / 2.0)
+    assert call.ladder_source == "levels" and (call.T1, call.T2) == (102.0, 103.0) and np.isnan(call.T3)
+    assert call.ratchet_exit_reason == "close" and call.ratchet_r == pytest.approx(0.0) and call.hold_max_rung == 0
+    assert np.isnan(call.opposite_first_touch_bar)                # 99.4 never printed
+    # The PUT under the same rule: its trigger is the CALL's stop and its stop the CALL's trigger.
+    assert (put.trigger, put.brief_stop, put.trigger_names) == (99.4, 100.5, "PDL")
+    assert put.skip_reason == "no_cross" and put.opened_through is False
+    assert np.isnan(put.T1)   # a nearest-level side that never reaches the ladder has no target
+
+
+def test_opened_through_is_measured_against_the_rules_trigger(tmp_path):
+    """The session opens at 100.7: beyond the nearest level (100.5), inside the brief's trigger
+    (101.5)."""
+    maps, bars = _rerun_inputs(tmp_path / "in", _steps((390, 100.7)))
+    default, _ = _run_trades(tmp_path / "default", maps=maps, bars=bars)
+    brief_call = _rows(default)[(RERUN_DAY, "CALL")]
+    assert brief_call.opened_through is False and brief_call.skip_reason == "no_cross"
+    ledger, _ = _run_trades(tmp_path / "nearest", maps=maps, bars=bars, trigger=NEAREST, ladder="full-v1")
+    call = _rows(ledger)[(RERUN_DAY, "CALL")]
+    assert call.opened_through is True and call.entry_status == "opened_through"
+    assert call.skip_reason == "opened_through" and not call.traded and call.trigger == 100.5
+
+
+def test_the_filter_reads_the_opposite_sides_trigger_under_the_same_rule(tmp_path):
+    """The 09:32 bar prints 99.3: through the PUT's nearest level (99.4), far from the brief's PUT
+    trigger (98.0). On a map whose CALL trigger is 100.5 under both rules, the brief's CALL trades
+    and the nearest-level CALL is skipped: the opposite trigger it is judged against printed
+    first."""
+    rows = _steps((5, 100.0), (385, 100.7))
+    rows[2] = (100.0, 100.02, 99.3, 100.0)
+    maps, bars = _rerun_inputs(tmp_path / "in", rows, _rerun_map(call=dict(FAR_CALL, trigger=100.5)))
+    default, _ = _run_trades(tmp_path / "default", maps=maps, bars=bars)
+    brief_call = _rows(default)[(RERUN_DAY, "CALL")]
+    assert brief_call.traded and np.isnan(brief_call.opposite_first_touch_bar)
+    ledger, _ = _run_trades(tmp_path / "nearest", maps=maps, bars=bars, trigger=NEAREST, ladder="full-v1")
+    call = _rows(ledger)[(RERUN_DAY, "CALL")]
+    assert call.entry_status == "entered" and call.skip_reason == "opposite_printed_first" and not call.traded
+    assert call.opposite_first_touch_bar == 2 and (call.trigger, call.fill) == (100.5, 100.7)
+
+
+def test_a_fill_at_or_beyond_the_rules_stop_is_fill_beyond_stop(tmp_path):
+    """The group closes above 100.5 and the next bar opens at 99.4, the rule's stop: no trade."""
+    rows = _steps((5, 100.0), (385, 100.7))
+    rows[10] = (99.4, 99.42, 99.38, 99.4)
+    maps, bars = _rerun_inputs(tmp_path / "in", rows)
+    ledger, _ = _run_trades(tmp_path / "nearest", maps=maps, bars=bars, trigger=NEAREST, ladder="full-v1")
+    call = _rows(ledger)[(RERUN_DAY, "CALL")]
+    assert call.entry_status == "entered" and call.fill == 99.4 and call.brief_stop == 99.4
+    assert call.skip_reason == "fill_beyond_stop" and not call.traded
+    assert call.stop == 99.4 and np.isnan(call.risk_atr) and np.isnan(call.ratchet_r)
+    # The brief's own stop (99.5) is not what the fill was judged against: under the brief's trigger
+    # this side never enters at all.
+    default, _ = _run_trades(tmp_path / "default", maps=maps, bars=bars)
+    assert _rows(default)[(RERUN_DAY, "CALL")].skip_reason == "no_cross"
+
+
+def test_trigger_status_is_the_skip_reason(tmp_path):
+    """A side the trigger rule gives no trigger, no stop or no level set is skipped before the
+    entry, with the rule's status as its reason; it stays a row of a measured day (n_bars)."""
+    one_sided = _rerun_map(levels=(("PDL", 99.4), ("PDH", 99.8)), guides={"up": [], "down": [97.0]})
+    no_guides = _rerun_map(day="2026-11-18", guides=None)
+    sessions = {("ABC", RERUN_DAY): _steps((390, 100.0)), ("ABC", "2026-11-18"): _steps((390, 100.0))}
+    maps, bars = _write_inputs(tmp_path / "in", sessions, [one_sided, no_guides])
+    ledger, _ = _run_trades(tmp_path / "out", maps=maps, bars=bars, trigger=NEAREST, ladder="full-v1")
+    rows = _rows(ledger)
+    assert set(ledger.entry_status) == {"not_run"} and set(ledger.n_bars) == {390} and not ledger.traded.any()
+    assert ledger.fill.isna().all() and ledger.stop.isna().all() and ledger.T1.isna().all()
+    # No level above the reference: the CALL has no trigger (its stop, 99.8, is still on the row).
+    call = rows[(RERUN_DAY, "CALL")]
+    assert call.skip_reason == "no_trigger" and np.isnan(call.trigger) and call.brief_stop == 99.8
+    assert pd.isna(call.opened_through) and pd.isna(call.trigger_names)
+    # ... so the PUT, whose trigger is 99.8, has no stop.
+    put = rows[(RERUN_DAY, "PUT")]
+    assert put.skip_reason == "no_stop" and put.trigger == 99.8 and np.isnan(put.brief_stop)
+    assert put.trigger_names == "PDH" and put.opened_through is False
+    # No guides on the record: no level set, and never the map's own trigger (101.5 and 98.0).
+    for side in ("CALL", "PUT"):
+        row = rows[("2026-11-18", side)]
+        assert row.skip_reason == "guides_unavailable" and np.isnan(row.trigger) and np.isnan(row.brief_stop), side
+        assert pd.isna(row.opened_through) and pd.isna(row.trigger_names), side
+
+
+@pytest.mark.parametrize("guides, available", [
+    (RERUN_GUIDES, True),                                                     # a census record: no status
+    ({"status": "ok", "up_status": "ok", "down_status": "ok", "up": _rungs([103.0]), "down": _rungs([97.0])}, True),
+    ({"status": "ok", "up_status": "insufficient_history", "down_status": "ok", "up": [], "down": _rungs([97.0])},
+     False),
+    ({"status": "ok", "up_status": "ok", "down_status": "insufficient_history", "up": _rungs([103.0]), "down": []},
+     False),
+    ({"status": "params_unavailable", "up": [], "down": []}, False),
+    (None, False),                                                            # no guides on the record
+])
+def test_level_set_is_unavailable_when_either_direction_of_guides_is_not_ok(tmp_path, guides, available):
+    """Review focus 3: guides not ok in one direction only make the whole level set unavailable,
+    for both sides (CLAUDE.md 3.7: never a set built from the direction that is given)."""
+    record = _rerun_map(guides=guides)
+    levels = trades._level_set(record, "map")
+    if available:
+        assert levels.status == "ok" and [price for price, _ in levels.levels] == [97.0, 99.4, 100.0, 100.5, 102.0, 103.0]
+        names = dict(levels.levels)
+        assert names[100.5] == ("PDH", "PWC")
+        # A guide is named by its rung's name when it has one, and "ATR guide" otherwise.
+        assert names[97.0] == (("rung0",) if isinstance(guides["down"][0], dict) else ("ATR guide",))
+    else:
+        assert levels == rules.LEVELS_UNAVAILABLE
+    triggers, built = trades.side_triggers(record, NEAREST, "map")
+    assert built == levels
+    assert {side: trigger.status for side, trigger in triggers.items()} == (
+        {"CALL": "ok", "PUT": "ok"} if available else {"CALL": "guides_unavailable", "PUT": "guides_unavailable"})
+    maps, bars = _rerun_inputs(tmp_path / "in", _steps((5, 100.0), (385, 100.7)), record)
+    ledger, manifest = _run_trades(tmp_path / "out", maps=maps, bars=bars, trigger=NEAREST, ladder="full-v1")
+    assert manifest["guides_unavailable_sessions"] == (0 if available else 1)
+    if available:
+        assert _rows(ledger)[(RERUN_DAY, "CALL")].traded
+    else:
+        assert set(ledger.skip_reason) == {"guides_unavailable"} and ledger.trigger.isna().all()
+
+
+def test_side_triggers_builds_a_level_set_only_when_a_rule_reads_it():
+    record = _rerun_map()
+    triggers, built = trades.side_triggers(record, "brief-trigger-v1", "map")
+    assert built is None
+    assert (triggers["CALL"].trigger, triggers["CALL"].stop, triggers["CALL"].names) == (101.5, 99.5, ())
+    for ladder in ("full-v1", "nearest-first-v1"):
+        assert trades.side_triggers(record, "brief-trigger-v1", "map", ladder)[1] == trades._level_set(record, "map")
+    for ladder in ("brief-v1", "guides-on-blank-v1", "brief-plus-guides-v1", "brief-plus-mids-v1",
+                   "builder-unspaced-v1"):
+        assert trades.side_triggers(record, "brief-trigger-v1", "map", ladder)[1] is None, ladder
+    with pytest.raises(ValueError, match="nearest-any-v2"):
+        trades.side_triggers(record, "nearest-any-v2", "map")
+    with pytest.raises(ValueError, match="map-and-more"):
+        trades.side_triggers(record, NEAREST, "map-and-more")
+    # An ok map without a reference cannot be judged by a nearest-level rule: refused by day.
+    with pytest.raises(ValueError, match=f"ABC {RERUN_DAY}.*reference"):
+        trades.side_triggers(_rerun_map(reference=None), NEAREST, "map")
+
+
+def test_levels_map_and_extra_reads_the_extra_entries_and_map_does_not(tmp_path):
+    """An extra level at 100.3 is nearer the reference than any of the map's levels. Bars 6-10
+    close at 100.4: above it, under 100.5."""
+    record = _rerun_map(extra=_named([("CWH", 100.3), ("PDO", 99.4)]))
+    maps, bars = _rerun_inputs(tmp_path / "in", _steps((5, 100.0), (385, 100.4)), record)
+    plain, plain_manifest = _run_trades(tmp_path / "map", maps=maps, bars=bars, trigger=NEAREST, ladder="full-v1",
+                                        levels="map")
+    extra, extra_manifest = _run_trades(tmp_path / "extra", maps=maps, bars=bars, trigger=NEAREST, ladder="full-v1",
+                                        levels="map-and-extra")
+    assert set(plain.level_set) == {"map"} and set(extra.level_set) == {"map-and-extra"}
+    assert plain_manifest["levels"] == "map" and extra_manifest["levels"] == "map-and-extra"
+    a, b = _rows(plain)[(RERUN_DAY, "CALL")], _rows(extra)[(RERUN_DAY, "CALL")]
+    assert (a.trigger, a.trigger_names, a.skip_reason) == (100.5, "PDH|PWC", "no_cross")
+    assert (b.trigger, b.trigger_names) == (100.3, "CWH") and b.traded and b.fill == 100.4
+    assert b.T1 == 100.5   # the map's own level is the first rung beyond the extra trigger
+    # An extra entry at a map level's cent is one level with both names.
+    assert _rows(extra)[(RERUN_DAY, "PUT")].trigger_names == "PDL|PDO"
+    assert _rows(plain)[(RERUN_DAY, "PUT")].trigger_names == "PDL"
+
+
+@pytest.mark.parametrize("options", [
+    {},                                              # refused even when no rule would read the set
+    {"trigger": NEAREST, "ladder": "full-v1"},
+])
+def test_map_and_extra_refuses_a_map_without_extra_by_name(tmp_path, options):
+    maps, bars = _rerun_inputs(tmp_path / "in", _steps((5, 100.0), (385, 100.7)))
+    with pytest.raises(ValueError, match=f"ABC {RERUN_DAY}.*extra"):
+        _run_trades(tmp_path / "out", maps=maps, bars=bars, levels="map-and-extra", **options)
+    assert not (tmp_path / "out" / "trades.csv").exists()
+    with pytest.raises(ValueError, match=f"ABC {RERUN_DAY}.*extra"):
+        trades._level_set(_rerun_map(), "map-and-extra")
+    with pytest.raises(SystemExit):
+        _run_trades(tmp_path / "unknown", maps=maps, bars=bars, levels="map-and-more")
+
+
+@pytest.mark.parametrize("ladder", sorted(set(rules.LADDER_RULES) - {"full-v1"}))
+def test_a_nearest_trigger_refuses_any_ladder_but_full_by_name(tmp_path, ladder):
+    assert len(rules.LADDER_RULES) == 7
+    maps, bars = _rerun_inputs(tmp_path / "in", _steps((5, 100.0), (385, 100.7)))
+    for trigger in ("nearest-any-v1", "nearest-any-floored-v1", "nearest-structural-v1"):
+        with pytest.raises(ValueError, match=f"{trigger}.*{ladder}"):
+            _run_trades(tmp_path / trigger, maps=maps, bars=bars, trigger=trigger, ladder=ladder)
+        assert not (tmp_path / trigger / "trades.csv").exists()
+    side_bars, flagged = _side_bars(trades.read_session_bars(bars, "ABC", RERUN_DAY))
+    with pytest.raises(ValueError, match=f"{NEAREST}.*{ladder}"):
+        trades.run_side(side_bars, "CALL", _rerun_map(), CHOICES, "raw", flagged, ladder, trigger=NEAREST)
+    with pytest.raises(SystemExit):
+        _run_trades(tmp_path / "unknown", maps=maps, bars=bars, trigger="nearest-any-v2", ladder="full-v1")
+
+
+def test_manifest_names_the_trigger_the_level_set_and_the_unavailable_sessions(tmp_path):
+    sessions = {("ABC", RERUN_DAY): _steps((5, 100.0), (385, 100.7)),
+                ("ABC", "2026-11-18"): _steps((5, 100.0), (385, 100.7))}
+    records = [_rerun_map(), _rerun_map(day="2026-11-18", guides={"status": "params_unavailable", "up": [], "down": []}),
+               _rerun_map(day="2026-11-19", guides=None),                          # no stored bar that day
+               _rerun_map(day="2026-11-20", guides=None, status="stale_daily")]    # no map to trade
+    maps, bars = _write_inputs(tmp_path / "in", sessions, records)
+    rule_names = {"entry": "confirmed-close-v1", "filter": "day-type-v1", "stop": "structural-v1",
+                  "exits": EXITS.split(",")}
+    _, default = _run_trades(tmp_path / "default", maps=maps, bars=bars)
+    assert (default["trigger"], default["levels"], default["ladder"]) == ("brief-trigger-v1", "map", "brief-v1")
+    assert default["guides_unavailable_sessions"] is None    # the run built no level set
+    assert default["rules"] == rule_names
+    ledger, nearest = _run_trades(tmp_path / "nearest", maps=maps, bars=bars, trigger=NEAREST, ladder="full-v1")
+    assert (nearest["trigger"], nearest["levels"], nearest["ladder"]) == (NEAREST, "map", "full-v1")
+    assert nearest["guides_unavailable_sessions"] == 1      # sessions with bars only
+    assert nearest["rules"] == rule_names and nearest["params"]["trigger_min_atr"] == 0.10
+    rows = _rows(ledger)
+    # A day the trigger rule did not run on holds no trigger under a nearest-level rule.
+    for day, reason in (("2026-11-19", "no_bars"), ("2026-11-20", "stale_daily")):
+        row = rows[(day, "CALL")]
+        assert row.skip_reason == reason and np.isnan(row.trigger) and np.isnan(row.brief_stop) and np.isnan(row.T1)
+        assert row.trigger_rule == NEAREST and row.attempt == 1
+    # The full ladder under the brief's trigger reads the level set too.
+    _, full = _run_trades(tmp_path / "full", maps=maps, bars=bars, ladder="full-v1")
+    assert (full["trigger"], full["guides_unavailable_sessions"]) == ("brief-trigger-v1", 1)
+
+
+def test_guide_name_matches_the_clusters_commands():
+    """trades names an unnamed guide as the clusters command does; trades cannot import clusters,
+    which imports trades."""
+    from scripts.analysis.level_study import clusters
+
+    assert trades.GUIDE_NAME == clusters.GUIDE == "ATR guide"
+    assert trades.LEVEL_CHOICES == ("map", "map-and-extra")
 
 
 # ─── 7b. aggregate ────────────────────────────────────────────────────────

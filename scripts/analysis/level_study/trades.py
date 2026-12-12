@@ -2,7 +2,10 @@
 
 Spec: docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-rules.md
 (Design 2); the clean-bar touch source, the any-open entry, the ladders and
-the ``opened_through`` column are the variants spec's (Design 1, 2, 3 and 5).
+the ``opened_through`` column are the variants spec's (Design 1, 2, 3 and 5);
+the trigger rules and the level set are the reruns spec's
+(docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md,
+Design 1 and 2).
 Runs the versioned rules of ``lib.playbook_rules`` per side per
 session over a maps ledger and stored 1-minute bars, and writes one CSV row
 per side per session plus a manifest. This command only assembles inputs
@@ -14,7 +17,7 @@ Usage::
     python -m scripts.analysis.level_study.trades --maps <dir|file> --bars-dir <dir> \\
         --entry confirmed-close-v1 --filter day-type-v1 --stop structural-v1 \\
         --exits t1-or-loss-v1,ratchet-v1,hold-v1 --touch raw --out <dir> \\
-        [--ladder brief-v1]
+        [--ladder brief-v1] [--trigger brief-trigger-v1] [--levels map]
 
 Inputs
 ------
@@ -66,6 +69,38 @@ first bar opens at or beyond the side's trigger, under either entry rule
 ``ladder_source`` which ladder a side that reached it walked (``brief``,
 ``guides``, or empty). A value a side does not have is NaN, never 0. No
 costs, no slippage, no sizing: R only.
+
+``--trigger``: the rule that gives each side its trigger and its stop.
+``brief-trigger-v1`` (the default) is the map's own. A nearest-level rule
+(``nearest-any-v1``, ``nearest-any-floored-v1``, ``nearest-structural-v1``)
+reads them from the session's level set around the map's ``reference``: the
+entry and ``opened_through`` read the rule's trigger, the day-type filter the
+opposite side's trigger under the same rule, and ``structural-v1`` the rule's
+stop. A side the rule gives no trigger, no stop or no level set is skipped
+before the entry with that status as its reason (no_trigger, no_stop,
+guides_unavailable). A nearest-level rule runs with ``--ladder full-v1`` only:
+any other ladder is refused by name, because the map's targets were built
+from the brief's trigger.
+
+``--levels``: which levels the level set holds. ``map`` (the default): the
+map's ``levels`` (the parent-bar pair included) and its guides in both
+directions, each guide under its rung's name or ``ATR guide``.
+``map-and-extra``: the map's ``extra`` entries too; a map with an ok record
+that has no ``extra`` is refused by name. The set is built once a session
+with bars, and only when a rule reads it (a nearest-level trigger, or the
+``full-v1`` or ``nearest-first-v1`` ladder): a default run builds none. A
+session whose map gives no guides, or marks them or either direction as not
+ok, has no level set.
+
+The reruns spec's columns follow ``ladder_source``: ``trigger_rule`` and
+``level_set`` (the two options), ``trigger_names`` (the names at the
+trigger's cent, joined by ``|``; empty under ``brief-trigger-v1`` and on a
+side with no trigger), ``ladder_rungs``, ``attempt`` (1) and
+``reentry_rule`` (``none``). ``trigger`` and ``brief_stop`` hold what the
+trigger rule returned. Under a nearest-level rule a row the rule did not run
+on (a day with no map to trade or no bars) holds no trigger, and a row that
+never reaches the ladder no target: the map's own were built from another
+trigger.
 """
 from __future__ import annotations
 
@@ -97,6 +132,18 @@ _BAR_COLUMNS = ("ts", "open", "high", "low", "close")
 _SESSION_OPEN_MINUTE = 9 * 60 + 30
 
 NOT_RUN = "not_run"
+
+LEVELS_MAP = "map"
+LEVELS_MAP_AND_EXTRA = "map-and-extra"
+LEVEL_CHOICES = (LEVELS_MAP, LEVELS_MAP_AND_EXTRA)
+# The name of a guide whose rung carries none. Equal to the clusters command's GUIDE, which this
+# module cannot import (clusters imports trades); a test holds the two together.
+GUIDE_NAME = "ATR guide"
+# The ladders that read the session's level set.
+_LEVEL_SET_LADDERS = (rules.LADDER_FULL, rules.LADDER_NEAREST_FIRST)
+_NO_REENTRY = "none"
+# The reruns spec's columns, in ledger order, after ``ladder_source``.
+RERUN_COLUMNS = ("trigger_rule", "level_set", "trigger_names", "ladder_rungs", "attempt", "reentry_rule")
 
 
 # ─── Maps ─────────────────────────────────────────────────────────────────
@@ -279,6 +326,13 @@ def _targets(record_side: dict) -> list[float]:
     return [float(t["price"]) for t in record_side["targets"][:MAX_TARGETS]]
 
 
+def _guide_price(guide, where: str) -> float:
+    price = guide.get("price") if isinstance(guide, dict) else guide
+    if isinstance(price, bool) or not isinstance(price, (int, float)) or not math.isfinite(price):
+        raise ValueError(f"{where}: guide {guide!r} is not a price or a rung with a finite price")
+    return float(price)
+
+
 def _guides(record: dict, side: str) -> Optional[list[float]]:
     """The map's ATR guides as prices, ``up`` and ``down`` together (the
     ladder rule keeps those beyond the trigger). None when the map does not
@@ -297,19 +351,110 @@ def _guides(record: dict, side: str) -> Optional[list[float]]:
     for key in ("status", own):
         if key in guides and guides[key] != MAP_OK:
             return None
-    prices = []
+    return [_guide_price(guide, where) for guide in list(guides["up"]) + list(guides["down"])]
+
+
+def _reads_level_set(trigger_rule: str, ladder: str) -> bool:
+    """Whether a rule of the run reads the session's level set: a
+    nearest-level trigger, or one of the two ladders built from it."""
+    return trigger_rule != rules.TRIGGER_BRIEF or ladder in _LEVEL_SET_LADDERS
+
+
+def _check_options(trigger_rule: str, level_choice: str, ladder: Optional[str] = None) -> None:
+    """Refuse, by name, a trigger rule or a level choice the command does not
+    have and, when *ladder* is given, a nearest-level trigger with any ladder
+    but full-v1: every other ladder is built from the map's targets, which the
+    builder made from the brief's trigger."""
+    if trigger_rule not in rules.TRIGGER_RULES:
+        raise ValueError(f"unknown trigger rule {trigger_rule!r}; the rules are {sorted(rules.TRIGGER_RULES)}")
+    if level_choice not in LEVEL_CHOICES:
+        raise ValueError(f"unknown level set {level_choice!r}; the choices are {list(LEVEL_CHOICES)}")
+    if ladder is not None and trigger_rule != rules.TRIGGER_BRIEF and ladder != rules.LADDER_FULL:
+        raise ValueError(f"trigger rule {trigger_rule} is refused with ladder {ladder}: a nearest-level trigger "
+                         f"runs with {rules.LADDER_FULL} only, because the map's targets were built from the "
+                         "brief's trigger")
+
+
+def _no_extra(where: str) -> str:
+    return (f"{where}: --levels {LEVELS_MAP_AND_EXTRA} reads the map's 'extra' levels, which this map record "
+            "does not carry")
+
+
+def _level_set(record: dict, level_choice: str) -> rules.LevelSet:
+    """One session's level set: every entry of the record's ``levels`` (the
+    parent-bar pair included), every entry of ``extra`` under
+    ``map-and-extra``, and the guides of both directions, each named by its
+    rung's ``name`` when it has one and ``ATR guide`` otherwise.
+    ``LEVELS_UNAVAILABLE`` when the record has no ``guides``, or when their
+    ``status``, ``up_status`` or ``down_status`` is present and not ok: one
+    direction not ok leaves no set for either side (CLAUDE.md 3.7: never a
+    set built without the guides). A census record carries no status and its
+    guides are given. Raises on a record without ``levels``, on
+    ``map-and-extra`` without ``extra``, and on an entry that is not a named
+    finite price."""
+    where = f"{record['symbol']} {record['day']}"
+    if level_choice not in LEVEL_CHOICES:
+        raise ValueError(f"unknown level set {level_choice!r}; the choices are {list(LEVEL_CHOICES)}")
+    if level_choice == LEVELS_MAP_AND_EXTRA and "extra" not in record:
+        raise ValueError(_no_extra(where))
+    guides = record.get("guides")
+    if guides is None:
+        return rules.LEVELS_UNAVAILABLE
+    if not isinstance(guides, dict) or "up" not in guides or "down" not in guides:
+        raise ValueError(f"{where}: the map's guides are not a record with 'up' and 'down'")
+    for key in ("status", "up_status", "down_status"):
+        if key in guides and guides[key] != MAP_OK:
+            return rules.LEVELS_UNAVAILABLE
+    if "levels" not in record:
+        raise ValueError(f"{where}: map record lacks 'levels', which the level set is built from")
+    named = list(record["levels"])
+    if level_choice == LEVELS_MAP_AND_EXTRA:
+        named += list(record["extra"])
+    pairs = []
+    for item in named:
+        if not isinstance(item, dict) or "name" not in item or "price" not in item:
+            raise ValueError(f"{where}: level {item!r} is not a record with 'name' and 'price'")
+        pairs.append((item["name"], item["price"]))
     for guide in list(guides["up"]) + list(guides["down"]):
-        price = guide.get("price") if isinstance(guide, dict) else guide
-        if isinstance(price, bool) or not isinstance(price, (int, float)) or not math.isfinite(price):
-            raise ValueError(f"{where}: guide {guide!r} is not a price or a rung with a finite price")
-        prices.append(float(price))
-    return prices
+        name = (guide.get("name") or GUIDE_NAME) if isinstance(guide, dict) else GUIDE_NAME
+        pairs.append((name, _guide_price(guide, where)))
+    try:
+        return rules.level_set(pairs)
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from exc
+
+
+def side_triggers(record: dict, trigger_rule: str, level_choice: str,
+                  ladder: str = rules.LADDER_BRIEF) -> tuple[dict[str, rules.Trigger], Optional[rules.LevelSet]]:
+    """Both sides' ``Trigger`` under *trigger_rule* for one ok map record, and
+    the session's level set, or None when nothing reads it (the brief's
+    trigger with a *ladder* that is not built from the level set). The rule
+    is given the map's ``reference`` and ``atr``, the level set and the
+    side's own map trigger and stop. A rule that cannot judge the record (a
+    nearest-level rule on a map without a reference) raises, by day."""
+    _check_options(trigger_rule, level_choice)
+    levels = _level_set(record, level_choice) if _reads_level_set(trigger_rule, ladder) else None
+    rule = rules.TRIGGER_RULES[trigger_rule]
+    triggers = {}
+    for side in SIDES:
+        record_side = record["sides"][side]
+        try:
+            triggers[side] = rule(side, reference=record.get("reference"), atr=record.get("atr"), levels=levels,
+                                  map_trigger=record_side["trigger"], map_stop=record_side["stop"])
+        except ValueError as exc:
+            raise ValueError(f"{record['symbol']} {record['day']} {side}: {trigger_rule}: {exc}") from exc
+    return triggers, levels
 
 
 def _empty_row(symbol: str, day: str, side: str, record: dict, choices: dict, touch_source: str,
-               touch_flagged: Optional[int], n_bars: Optional[int], ladder: str = rules.LADDER_BRIEF) -> dict:
+               touch_flagged: Optional[int], n_bars: Optional[int], ladder: str = rules.LADDER_BRIEF,
+               trigger_rule: str = rules.TRIGGER_BRIEF, level_choice: str = LEVELS_MAP) -> dict:
     # A day whose map status is not ok may carry no atr and no sides: those values are NaN.
     record_side = (record.get("sides") or {}).get(side) or {"trigger": None, "stop": None, "targets": []}
+    if trigger_rule != rules.TRIGGER_BRIEF:
+        # The map's trigger, stop and targets are the brief's. Under another trigger rule the row
+        # holds what that rule returns (run_side fills it) and the ladder it walks, or nothing.
+        record_side = {"trigger": None, "stop": None, "targets": []}
     targets = _targets(record_side)
     row = {
         "symbol": symbol, "day": day, "side": side, "atr": _price_or_nan(record.get("atr")),
@@ -331,6 +476,9 @@ def _empty_row(symbol: str, day: str, side: str, record: dict, choices: dict, to
                     f"{slug}_r": np.nan, f"{slug}_max_rung": np.nan, f"{slug}_mfe_r": np.nan})
     # The variants spec's columns, after main's so that main's keep their order.
     row.update({"opened_through": np.nan, "ladder_rule": ladder, "ladder_source": ""})
+    # The reruns spec's columns (RERUN_COLUMNS), after those.
+    row.update({"trigger_rule": trigger_rule, "level_set": level_choice, "trigger_names": "",
+                "ladder_rungs": np.nan, "attempt": 1, "reentry_rule": _NO_REENTRY})
     return row
 
 
@@ -339,20 +487,38 @@ def _price_or_nan(value) -> float:
 
 
 def run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touch_source: str,
-             touch_flagged: int, ladder: str = rules.LADDER_BRIEF) -> dict:
-    """One ledger row: the rules named in *choices* and the *ladder* rule run
-    in order (entry, filter, stop, ladder, exits) over one side; the first
-    reason not to trade is the row's ``skip_reason`` and the rules after it
-    do not run."""
+             touch_flagged: int, ladder: str = rules.LADDER_BRIEF, *, trigger: str = rules.TRIGGER_BRIEF,
+             levels: str = LEVELS_MAP) -> dict:
+    """One ledger row: the *trigger* rule, the rules named in *choices* and
+    the *ladder* rule run in order (trigger, entry, filter, stop, ladder,
+    exits) over one side; the first reason not to trade is the row's
+    ``skip_reason`` and the rules after it do not run. *levels* says which
+    levels the level set holds, when a rule reads it."""
+    _check_options(trigger, levels, ladder)
+    triggers, level_set = side_triggers(record, trigger, levels, ladder)
+    return _run_side(bars, side, record, choices, touch_source, touch_flagged, ladder, trigger, levels, triggers,
+                     level_set)
+
+
+def _run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touch_source: str, touch_flagged: int,
+              ladder: str, trigger_rule: str, level_choice: str, triggers: dict[str, rules.Trigger],
+              level_set: Optional[rules.LevelSet]) -> dict:
+    """``run_side`` with the session's triggers and level set already built
+    (``side_triggers``), so that a run builds them once a session."""
     row = _empty_row(record["symbol"], record["day"], side, record, choices, touch_source, touch_flagged, len(bars),
-                     ladder)
+                     ladder, trigger_rule, level_choice)
     record_side = record["sides"][side]
     opposite = "PUT" if side == "CALL" else "CALL"
-    trigger = record_side["trigger"]
-    if trigger is None or not math.isfinite(trigger):
-        row["skip_reason"] = "no_trigger"
+    own = triggers[side]
+    # What the trigger rule returned: under brief-trigger-v1 the map's own values, unchanged.
+    row.update(trigger=_price_or_nan(own.trigger), brief_stop=_price_or_nan(own.stop),
+               trigger_names="|".join(own.names))
+    if own.trigger is not None and math.isfinite(own.trigger):
+        row["opened_through"] = rules.opens_through(bars, side, float(own.trigger))
+    if own.status != "ok":
+        row["skip_reason"] = own.status   # no_trigger | no_stop | guides_unavailable
         return row
-    row["opened_through"] = rules.opens_through(bars, side, float(trigger))
+    trigger = own.trigger
 
     entry = rules.ENTRY_RULES[choices["entry"]](bars, side, trigger=float(trigger))
     row["entry_status"] = entry.status
@@ -361,7 +527,7 @@ def run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touch
         return row
     row.update(entry_min=entry.entry_min, fill=entry.fill, confirm_bar=entry.confirm_bar)
 
-    opposite_trigger = record["sides"][opposite]["trigger"]
+    opposite_trigger = triggers[opposite].trigger
     verdict = rules.FILTER_RULES[choices["filter"]](
         bars, side, fill_bar=entry.fill_bar,
         opposite_trigger=float(opposite_trigger) if opposite_trigger is not None else None,
@@ -374,7 +540,7 @@ def run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touch
         return row
 
     if choices["stop"] == rules.STOP_STRUCTURAL:
-        brief_stop = record_side["stop"]
+        brief_stop = own.stop
         if brief_stop is None or not math.isfinite(brief_stop):
             row["skip_reason"] = "no_stop"
             return row
@@ -391,7 +557,8 @@ def run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touch
 
     # brief-v1 never reads the guides, so a default run does not parse them.
     guides = _guides(record, side) if ladder != rules.LADDER_BRIEF else None
-    rungs = rules.LADDER_RULES[ladder](side, trigger=float(trigger), targets=_targets(record_side), guides=guides)
+    rungs = rules.LADDER_RULES[ladder](side, trigger=float(trigger), targets=_targets(record_side), guides=guides,
+                                       levels=level_set)
     if rungs.status != "ok":
         row["skip_reason"] = rungs.status
         return row
@@ -431,10 +598,28 @@ def _git_commit() -> dict:
     return {"git_commit": head.stdout.strip()}
 
 
+def _check_maps(maps: dict[str, dict[str, dict]], level_choice: str) -> None:
+    """The refusals a run makes of its maps before it writes any row:
+    ``map-and-extra`` on a map with an ok record that has no ``extra``."""
+    if level_choice != LEVELS_MAP_AND_EXTRA:
+        return
+    lacking = [(symbol, day) for symbol in sorted(maps) for day in sorted(maps[symbol])
+               if map_status(maps[symbol][day]) == MAP_OK and "extra" not in maps[symbol][day]]
+    if lacking:
+        symbol, day = lacking[0]
+        raise ValueError(_no_extra(f"{symbol} {day}") + f" ({len(lacking)} ok record(s) of this map lack it)")
+
+
 def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_dir: Path,
-        argv: Optional[list[str]] = None, log=print, ladder: str = rules.LADDER_BRIEF) -> pd.DataFrame:
+        argv: Optional[list[str]] = None, log=print, ladder: str = rules.LADDER_BRIEF, *,
+        trigger: str = rules.TRIGGER_BRIEF, levels: str = LEVELS_MAP) -> pd.DataFrame:
     started = time.monotonic()
+    _check_options(trigger, levels, ladder)
     maps = read_maps(maps_path)
+    _check_maps(maps, levels)
+    # Sessions with bars whose level set a rule asked for and the map could not give.
+    reads_level_set = _reads_level_set(trigger, ladder)
+    guides_unavailable = 0
     inputs: dict[str, str] = {}
     maps_files = sorted(Path(maps_path).glob("*.jsonl")) if Path(maps_path).is_dir() else [Path(maps_path)]
     for file in maps_files:
@@ -462,13 +647,15 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
             status = map_status(record)
             if status != MAP_OK:
                 for side in SIDES:
-                    row = _empty_row(symbol, day, side, record, choices, touch_source, None, None, ladder)
+                    row = _empty_row(symbol, day, side, record, choices, touch_source, None, None, ladder,
+                                     trigger, levels)
                     row["skip_reason"] = status
                     rows.append(row)
                 continue
             if day not in sessions:
                 for side in SIDES:
-                    row = _empty_row(symbol, day, side, record, choices, touch_source, None, None, ladder)
+                    row = _empty_row(symbol, day, side, record, choices, touch_source, None, None, ladder,
+                                     trigger, levels)
                     row["skip_reason"] = "no_bars"
                     rows.append(row)
                 continue
@@ -477,8 +664,12 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
             except ValueError as exc:  # the touch source refuses the session: name it
                 raise ValueError(f"{symbol} {day}: {exc}") from exc
             side_bars = rules.SideBars.from_frame(touched)
+            triggers, level_set = side_triggers(record, trigger, levels, ladder)
+            if level_set is not None and level_set.status != "ok":
+                guides_unavailable += 1
             for side in SIDES:
-                rows.append(run_side(side_bars, side, record, choices, touch_source, flagged, ladder))
+                rows.append(_run_side(side_bars, side, record, choices, touch_source, flagged, ladder, trigger,
+                                      levels, triggers, level_set))
     ledger = pd.DataFrame(rows)
     out_dir.mkdir(parents=True, exist_ok=True)
     ledger.to_csv(out_dir / "trades.csv", index=False)
@@ -486,7 +677,9 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
     manifest = {
         "command": argv, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         **_git_commit(),
-        "rules": choices, "ladder": ladder, "params": rules.PARAMS, "touch": touch_source,
+        "rules": choices, "ladder": ladder, "trigger": trigger, "levels": levels,
+        "guides_unavailable_sessions": guides_unavailable if reads_level_set else None,
+        "params": rules.PARAMS, "touch": touch_source,
         "inputs": inputs, "rows": int(len(ledger)), "traded_rows": int(ledger["traded"].sum()) if len(ledger) else 0,
         "wall_clock_s": round(elapsed, 3),
     }
@@ -574,6 +767,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--touch", required=True, choices=TOUCH_SOURCES)
     p.add_argument("--ladder", default=rules.LADDER_BRIEF, choices=sorted(rules.LADDER_RULES),
                    help="the ladder the exits walk (default: the map's targets)")
+    p.add_argument("--trigger", default=rules.TRIGGER_BRIEF, choices=sorted(rules.TRIGGER_RULES),
+                   help="the rule that gives each side its trigger and stop (default: the map's own)")
+    p.add_argument("--levels", default=LEVELS_MAP, choices=LEVEL_CHOICES,
+                   help="the levels a rule may read: the map's levels and guides, or its extra entries too")
     p.add_argument("--out", required=True, type=Path, help="output directory for trades.csv and manifest.json")
     return p
 
@@ -588,7 +785,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         _parser().error("--exits names a rule twice")
     choices = {"entry": args.entry, "filter": args.filter, "stop": args.stop, "exits": exits}
     run(args.maps, args.bars_dir, choices, args.touch, args.out, argv=list(argv) if argv is not None else sys.argv[1:],
-        ladder=args.ladder)
+        ladder=args.ladder, trigger=args.trigger, levels=args.levels)
     return 0
 
 
