@@ -278,6 +278,182 @@ def _compare_with_the_deviation(maps_path: Path, bars_dir: Path, record_rows_onl
     return checked
 
 
+# --- 1b-2. The second attempt's entry ---------------------------------------
+# Spec: docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md (Design 4).
+
+def _first_exit(reason: str = "stop", r: float = -1.0, exit_bar: int = 11, rule: str = "ratchet-v1") -> rules.Exit:
+    """A first attempt's exit, written by hand so that a test can place it on any bar."""
+    return rules.Exit(rule=rule, exit_bar=exit_bar, exit_price=99.5, exit_reason=reason, max_rung=0, mfe=101.0, r=r)
+
+
+def _second(rows, side: str = "CALL", *, trigger: float = 100.5, gate: str = "after-stop-v1",
+            first_exit: rules.Exit, entry_rule: str = "confirmed-close-v1"):
+    return rules.second_entry(_side(_frame(rows)), side, trigger=trigger, gate=gate, first_exit=first_exit,
+                              entry_rule=entry_rule)
+
+
+# A CALL at 100.5 that fills at bar 10 (101.0), then closes beyond the trigger again on bar 14.
+# Bars 11 to 13 are what each test writes: how the first attempt ends.
+def _reentry_session(bar_10, bar_11) -> list:
+    return (_flat(5, 100.0) + _flat(5, 101.0) + [bar_10, bar_11]
+            + [(100.0, 100.2, 99.9, 100.1), (100.1, 100.9, 100.0, 100.8), (100.8, 101.1, 100.7, 101.0)]
+            + [(101.2, 101.3, 101.1, 101.2)] + _flat(4, 101.2))
+
+
+# The first attempt is stopped at its original stop (99.5) on bar 11.
+STOPPED = _reentry_session((101.0, 101.1, 100.9, 101.0), (101.0, 101.0, 99.4, 99.6))
+# The first attempt touches T1 (101.5) on bar 10, so its stop moves to the fill (101.0); bar 11
+# opens under the fill at 100.85 and the trade ends there, a little below zero.
+TOUCHED_THEN_LOST = _reentry_session((101.0, 101.6, 100.9, 101.5), (100.85, 100.9, 100.7, 100.8))
+
+
+def _first_attempt(rows, targets=(101.5, 103.0)) -> tuple[rules.Entry, rules.Exit]:
+    bars = _side(_frame(rows))
+    entry = rules.entry_confirmed_close(bars, "CALL", trigger=100.5)
+    assert entry.status == "entered" and entry.fill_bar == 10 and entry.fill == pytest.approx(101.0)
+    return entry, rules.exit_ratchet(bars, "CALL", fill_bar=entry.fill_bar, fill=entry.fill, stop=99.5,
+                                     targets=list(targets))
+
+
+class TestSecondEntry:
+    def test_rule_names(self):
+        assert rules.REENTRY_NONE == "none"
+        assert rules.REENTRY_AFTER_STOP == "after-stop-v1"
+        assert rules.REENTRY_AFTER_LOSING_RATCHET == "after-losing-ratchet-v1"
+        assert rules.REENTRY_RULES == ("none", "after-stop-v1", "after-losing-ratchet-v1")
+
+    def test_after_stop_names_a_first_attempt_stopped_at_its_original_stop_only(self):
+        _entry, first = _first_attempt(STOPPED)
+        assert first.exit_reason == "stop" and first.exit_bar == 11 and first.r == pytest.approx(-1.0)
+        second = _second(STOPPED, gate="after-stop-v1", first_exit=first)
+        # Bars 11 to 15 of the session close on bar 14 at 101.0, beyond the trigger: the fill is
+        # bar 15's open. The group's extreme on the losing side is its own (bar 11's 99.4).
+        assert second.status == "entered" and second.rule == "confirmed-close-v1"
+        assert second.confirm_bar == 14 and second.fill_bar == 15 and second.entry_min == 15
+        assert second.fill == pytest.approx(101.2) and second.group_extreme == pytest.approx(99.4)
+        # A first attempt that touched T1 and then lost at the moved stop is not named.
+        _entry, moved = _first_attempt(TOUCHED_THEN_LOST)
+        assert moved.exit_reason == "ratchet_stop" and moved.max_rung == 1 and moved.exit_bar == 11
+        assert moved.r == pytest.approx(-0.1)
+        assert _second(TOUCHED_THEN_LOST, gate="after-stop-v1", first_exit=moved) is None
+        # Nor is one held to the close, whatever it lost, nor a ratchet stop at or above zero.
+        assert _second(STOPPED, gate="after-stop-v1", first_exit=_first_exit("close", -0.4, exit_bar=19)) is None
+        assert _second(STOPPED, gate="after-stop-v1", first_exit=_first_exit("ratchet_stop", 0.0)) is None
+        assert _second(STOPPED, gate="after-stop-v1", first_exit=_first_exit("ratchet_stop", 1.0)) is None
+
+    def test_after_losing_ratchet_names_any_first_attempt_below_zero(self):
+        _entry, moved = _first_attempt(TOUCHED_THEN_LOST)
+        assert moved.exit_reason == "ratchet_stop" and moved.r == pytest.approx(-0.1)
+        second = _second(TOUCHED_THEN_LOST, gate="after-losing-ratchet-v1", first_exit=moved)
+        assert second.status == "entered" and second.confirm_bar == 14 and second.fill_bar == 15
+        assert second.fill == pytest.approx(101.2)
+        # The original stop is below zero too.
+        _entry, stopped = _first_attempt(STOPPED)
+        second = _second(STOPPED, gate="after-losing-ratchet-v1", first_exit=stopped)
+        assert second.status == "entered" and second.fill_bar == 15
+        # Exactly zero is not below zero, and a winner is not named.
+        for r in (0.0, 0.5):
+            assert _second(STOPPED, gate="after-losing-ratchet-v1", first_exit=_first_exit("ratchet_stop", r)) is None
+        # A first attempt held to the close below zero is named; it ended on the session's last
+        # bar, so no group is left to confirm.
+        last = _second(STOPPED, gate="after-losing-ratchet-v1", first_exit=_first_exit("close", -0.4, exit_bar=19))
+        assert last is not None and last.status == "no_cross" and last.fill_bar is None
+
+    def test_none_never_enters(self):
+        _entry, stopped = _first_attempt(STOPPED)
+        _entry, moved = _first_attempt(TOUCHED_THEN_LOST)
+        assert _second(STOPPED, gate="none", first_exit=stopped) is None
+        assert _second(TOUCHED_THEN_LOST, gate="none", first_exit=moved) is None
+        assert _second(STOPPED, gate="none", first_exit=_first_exit("close", -0.4, exit_bar=19)) is None
+
+    # Groups close on bars 4, 9, 14, 19, 24. The closes on 14 and 24 are beyond 100.5; 19's is not.
+    GROUPS = (_flat(10, 100.0) + _flat(5, 101.0) + [(100.9, 100.9, 100.0, 100.0)] + _flat(4, 100.0)
+              + _flat(5, 101.0) + _flat(2, 101.3))
+
+    def test_the_group_holding_the_exit_bar_counts_when_its_closing_bar_is_the_exit_bar_or_later(self):
+        # An exit inside the group (bars 10 to 13) or on its closing bar (14): the close of bar 14
+        # is read at or after the exit, so the group confirms and bar 15's open fills.
+        for exit_bar in (10, 12, 13, 14):
+            second = _second(self.GROUPS, first_exit=_first_exit(exit_bar=exit_bar))
+            assert second.status == "entered", exit_bar
+            assert (second.confirm_bar, second.fill_bar, second.entry_min) == (14, 15, 15), exit_bar
+            assert second.fill == pytest.approx(100.9), exit_bar
+        # A PUT mirrors it.
+        rows = _flat(10, 100.0) + _flat(5, 99.0) + [(99.1, 99.2, 99.0, 99.1)] + _flat(4, 99.1)
+        second = _second(rows, "PUT", trigger=99.5, first_exit=_first_exit(exit_bar=12))
+        assert second.status == "entered" and (second.confirm_bar, second.fill_bar) == (14, 15)
+        assert second.fill == pytest.approx(99.1) and second.group_extreme == pytest.approx(99.0)
+
+    def test_a_group_that_closed_before_the_exit_bar_is_passed_over(self):
+        # Exit on bar 15: bar 14's close came before it and cannot confirm. The next group closes
+        # inside the trigger (bar 19); the one after confirms (bar 24) and bar 25's open fills.
+        second = _second(self.GROUPS, first_exit=_first_exit(exit_bar=15))
+        assert second.status == "entered" and (second.confirm_bar, second.fill_bar) == (24, 25)
+        assert second.fill == pytest.approx(101.3)
+        # With no later close beyond the trigger there is no second entry: the earlier close is
+        # never used.
+        rows = self.GROUPS[:20] + _flat(7, 100.0)
+        for exit_bar in (15, 19, 20):
+            second = _second(rows, first_exit=_first_exit(exit_bar=exit_bar))
+            assert second.status == "no_cross" and second.fill_bar is None, exit_bar
+        # The first pass of the same bars does read bar 14's close: only the second pass skips it.
+        assert rules.entry_confirmed_close(_side(_frame(rows)), "CALL", trigger=100.5).confirm_bar == 14
+
+    def test_an_exit_on_the_sessions_last_bar_has_no_second_entry(self):
+        # The first attempt is stopped on bar 19, the session's last, which is also a group's
+        # closing bar and closes beyond the trigger: there is no next bar to fill at.
+        rows = _flat(5, 100.0) + _flat(5, 101.0) + _flat(9, 101.0) + [(101.0, 101.0, 99.0, 101.0)]
+        _entry, first = _first_attempt(rows)
+        assert first.exit_reason == "stop" and first.exit_bar == 19 == len(rows) - 1
+        for gate in ("after-stop-v1", "after-losing-ratchet-v1"):
+            second = _second(rows, gate=gate, first_exit=first)
+            assert second.status == "no_cross" and second.fill_bar is None and math.isnan(second.fill)
+        # An exit on the last bar of a session that ends inside a group.
+        second = _second(rows + _flat(2, 101.0), first_exit=_first_exit(exit_bar=21))
+        assert second.status == "no_cross"
+
+    def test_a_second_fill_after_the_cutoff_is_late_cross(self):
+        # Exit on bar 117. Bars 116 to 120 close beyond the trigger on bar 119: the fill is bar
+        # 120, minute 120 (11:30 ET), the last minute allowed.
+        rows = _flat(115, 100.0) + _flat(15, 101.0)
+        second = _second(rows, first_exit=_first_exit(exit_bar=117))
+        assert second.status == "entered" and second.fill_bar == 120 and second.entry_min == 120
+        # The same exit when the first close beyond the trigger is bar 124: the fill would be
+        # minute 125, after the cutoff.
+        rows = _flat(120, 100.0) + _flat(10, 101.0)
+        second = _second(rows, first_exit=_first_exit(exit_bar=117))
+        assert second.status == "late_cross" and second.fill_bar is None and math.isnan(second.fill)
+        assert second.entry_min is None and second.confirm_bar is None
+
+    def test_the_second_pass_makes_no_opening_gap_check(self):
+        # The session opens beyond the trigger. A second pass is a later close beyond the trigger
+        # under either entry rule: it is never opened_through, and it records the rule it was given.
+        rows = [(101.0, 101.0, 100.9, 101.0)] + STOPPED[1:]
+        assert rules.opens_through(_side(_frame(rows)), "CALL", 100.5) is True
+        for entry_rule in ("confirmed-close-v1", "confirmed-close-any-open-v1"):
+            second = _second(rows, first_exit=_first_exit(exit_bar=11), entry_rule=entry_rule)
+            assert second.status == "entered" and second.rule == entry_rule
+            assert (second.confirm_bar, second.fill_bar) == (14, 15)
+
+    def test_refuses_an_unknown_gate_and_an_exit_that_is_not_the_ratchets(self):
+        with pytest.raises(ValueError, match="after-stop-v2"):
+            _second(STOPPED, gate="after-stop-v2", first_exit=_first_exit())
+        # Both gates read the ratchet's exit: another rule's exit is refused under every gate.
+        for gate in rules.REENTRY_RULES:
+            with pytest.raises(ValueError, match="ratchet-v1"):
+                _second(STOPPED, gate=gate, first_exit=_first_exit(rule="hold-v1"))
+        with pytest.raises(ValueError, match="entry rule"):
+            _second(STOPPED, first_exit=_first_exit(), entry_rule="touch-v1")
+        # An exit that names no bar of the session, or carries no R, cannot be judged.
+        for exit_bar in (-1, len(STOPPED)):
+            with pytest.raises(ValueError, match="exit bar"):
+                _second(STOPPED, first_exit=_first_exit(exit_bar=exit_bar))
+        with pytest.raises(ValueError, match="R"):
+            _second(STOPPED, gate="after-losing-ratchet-v1", first_exit=_first_exit("ratchet_stop", math.nan))
+        with pytest.raises(ValueError):
+            _second(STOPPED, trigger=math.nan, first_exit=_first_exit())
+
+
 # ─── 1c. Ladders: brief-v1 and guides-on-blank-v1 ──────────────────────────
 
 def _ladder(rule: str, side: str, *, trigger: float, targets, guides=None, **keywords) -> rules.Ladder:

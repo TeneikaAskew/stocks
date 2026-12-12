@@ -4,9 +4,9 @@
 Spec: docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-rules.md
 (Design 1); the any-open entry and the ladders are the variants spec's
 (Design 2 and 3); the level set, the trigger rules and the longer ladders
-are the reruns spec's
+and the second attempt's entry are the reruns spec's
 (docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md,
-Design 1 to 3). Each rule is a pure function over one side's regular-session bars
+Design 1 to 4). Each rule is a pure function over one side's regular-session bars
 and the side's map values, named by a string version it records on its
 result. Nothing here reads a database, a clock or a file; nothing in
 production imports this module (the study command under
@@ -54,6 +54,11 @@ LADDER_NEAREST_FIRST = "nearest-first-v1"
 LADDER_BRIEF_PLUS_GUIDES = "brief-plus-guides-v1"
 LADDER_BRIEF_PLUS_MIDS = "brief-plus-mids-v1"
 LADDER_BUILDER_UNSPACED = "builder-unspaced-v1"
+# The gates of a second attempt: which first attempts are followed by one.
+REENTRY_NONE = "none"
+REENTRY_AFTER_STOP = "after-stop-v1"
+REENTRY_AFTER_LOSING_RATCHET = "after-losing-ratchet-v1"
+REENTRY_RULES = (REENTRY_NONE, REENTRY_AFTER_STOP, REENTRY_AFTER_LOSING_RATCHET)
 
 # Every parameter a rule reads. A changed value is a new rule version.
 PARAMS = {
@@ -169,9 +174,13 @@ def opens_through(bars: SideBars, side: str, trigger: float) -> bool:
     return bool(direction_sign(side) * (bars.open[0] - trigger) >= 0)
 
 
-def _confirmed_close(bars: SideBars, side: str, trigger: float, *, rule: str, opening_gap: bool) -> Entry:
+def _confirmed_close(bars: SideBars, side: str, trigger: float, *, rule: str, opening_gap: bool,
+                     from_close_bar: int = 0) -> Entry:
     """The group scan the confirmed-close entries share; *opening_gap* is the
-    first-bar check, the one thing the two rules differ in."""
+    first-bar check, the one thing the two rules differ in. A group whose
+    closing bar's index is below *from_close_bar* is passed over: a second
+    attempt's scan starts at the first attempt's exit bar. With the default
+    every group is read."""
     if trigger is None or not math.isfinite(trigger):
         raise ValueError("trigger must be a finite price")
     sign = direction_sign(side)
@@ -182,6 +191,8 @@ def _confirmed_close(bars: SideBars, side: str, trigger: float, *, rule: str, op
     size = PARAMS["group_bars"]
     n = len(bars)
     for close_bar in range(size - 1, n, size):
+        if close_bar < from_close_bar:
+            continue
         fill_bar = close_bar + 1
         if sign * (bars.close[close_bar] - trigger) <= 0:
             continue
@@ -222,6 +233,49 @@ def entry_confirmed_close_any_open(bars: SideBars, side: str, trigger: float) ->
     inside the trigger the two rules return the same entry.
     """
     return _confirmed_close(bars, side, trigger, rule=ENTRY_CONFIRMED_CLOSE_ANY_OPEN, opening_gap=False)
+
+
+def second_entry(bars: SideBars, side: str, *, trigger: float, gate: str, first_exit: "Exit",
+                 entry_rule: str) -> Optional[Entry]:
+    """The entry of a side's second attempt, or None when *gate* does not
+    name the first attempt.
+
+    *first_exit* is the first attempt's ratchet-v1 exit, which both gates
+    read. ``none`` names no first attempt. ``after-stop-v1`` names one whose
+    exit reason is ``stop``: it ended at its original stop.
+    ``after-losing-ratchet-v1`` names one whose R is below zero, which also
+    takes a first attempt that touched T1 and then lost at the moved stop.
+
+    For a first attempt the gate names, the entry is the confirmed-close
+    scan from the exit bar on: the first complete five-minute group whose
+    closing bar is at or after the first attempt's exit bar and whose close
+    is strictly beyond the trigger, filled at the next bar's open. No close
+    before the exit bar is read. The status is ``entered``, ``no_cross``
+    (no such group with a bar after it) or ``late_cross`` (the second fill
+    is after PARAMS['entry_cutoff_minute']). There is no opening-gap check
+    on a second pass: the first attempt already entered. The entry records
+    *entry_rule*, the rule of the first attempt, as its own.
+    """
+    if gate not in REENTRY_RULES:
+        raise ValueError(f"unknown re-entry gate {gate!r}; the gates are {list(REENTRY_RULES)}")
+    if first_exit.rule != EXIT_RATCHET:
+        raise ValueError(f"a re-entry gate reads the first attempt's {EXIT_RATCHET} exit, got {first_exit.rule!r}")
+    if entry_rule not in (ENTRY_CONFIRMED_CLOSE, ENTRY_CONFIRMED_CLOSE_ANY_OPEN):
+        raise ValueError(f"a second attempt is a confirmed-close scan; entry rule {entry_rule!r} is not one")
+    if not 0 <= first_exit.exit_bar < len(bars):
+        raise ValueError(f"the first attempt's exit bar {first_exit.exit_bar} is outside the session")
+    if not math.isfinite(first_exit.r):
+        raise ValueError("the first attempt's exit has no finite R to judge")
+    if gate == REENTRY_NONE:
+        return None
+    if gate == REENTRY_AFTER_STOP:
+        named = first_exit.exit_reason == "stop"
+    else:
+        named = first_exit.r < 0
+    if not named:
+        return None
+    return _confirmed_close(bars, side, trigger, rule=entry_rule, opening_gap=False,
+                            from_close_bar=first_exit.exit_bar)
 
 
 # ─── Filter ───────────────────────────────────────────────────────────────
