@@ -40,15 +40,17 @@ LEDGER_COLUMNS = [
 
 
 def _run_trades(out: Path, maps=FIXTURES / "maps", bars=FIXTURES / "bars", touch="raw", stop="structural-v1",
-                entry="confirmed-close-v1", ladder=None, trigger=None, levels=None):
+                entry="confirmed-close-v1", ladder=None, trigger=None, levels=None, reentry=None, exits=EXITS):
     argv = ["--maps", str(maps), "--bars-dir", str(bars), "--entry", entry,
-            "--filter", "day-type-v1", "--stop", stop, "--exits", EXITS, "--touch", touch, "--out", str(out)]
+            "--filter", "day-type-v1", "--stop", stop, "--exits", exits, "--touch", touch, "--out", str(out)]
     if ladder is not None:
         argv += ["--ladder", ladder]
     if trigger is not None:
         argv += ["--trigger", trigger]
     if levels is not None:
         argv += ["--levels", levels]
+    if reentry is not None:
+        argv += ["--reentry", reentry]
     assert trades.main(argv) == 0
     return pd.read_csv(out / "trades.csv"), json.loads((out / "manifest.json").read_text())
 
@@ -1135,6 +1137,341 @@ def test_default_ladder_rungs_counts_the_maps_targets(tmp_path):
     guides, _ = _run_trades(tmp_path / "guides", maps=maps, bars=bars, ladder="guides-on-blank-v1")
     put = _rows(guides)[(BLANK_DAY, "PUT")]
     assert put.traded and put.ladder_source == "guides" and put.ladder_rungs == 1 and put.T1 == 97.0
+
+
+# --- 7e. The reruns: the second attempt -----------------------------------
+#
+# Spec: the reruns spec, Design 4. One ticker and one session a fixture: the CALL of CALL_SIDE
+# (trigger 100.5, stop 99.5, targets 102.0 and 103.0) against the PUT of PUT_SIDE (trigger 99.0),
+# ATR 2.0. In every session the 09:35-09:39 group closes at 100.7, so the first attempt fills at
+# 09:40 (minute 10) at 100.7, 1.2 from the structural stop.
+
+AFTER_STOP, AFTER_LOSING = "after-stop-v1", "after-losing-ratchet-v1"
+GATES = (AFTER_STOP, AFTER_LOSING)
+STOP_PRINT = (100.7, 100.72, 99.45, 100.6)    # a bar that opens above the stop 99.5 and trades through it
+T1_PRINT = (100.7, 102.05, 100.68, 100.7)     # a bar that touches T1 102.0 and comes back
+
+
+def _stopped_then_back() -> list:
+    """The 09:50 bar (minute 20) trades through the stop: the first attempt is out at 99.5,
+    -1.0 R under all three exits. Its group (09:50-09:54) closes at 100.6, beyond the trigger, so
+    a second attempt fills at 09:55 at 100.8, the open of the bar after the group. The tape then
+    touches 102.0 at 10:30 and holds 102.1 to the close."""
+    rows = _steps((5, 100.0), (15, 100.7), (1, 100.7), (4, 100.6), (35, 100.8), (330, 102.1))
+    rows[20] = STOP_PRINT
+    return rows
+
+
+def _touched_t1_then_lost() -> list:
+    """The 09:50 bar touches T1, which moves the ratchet's stop to the fill 100.7; the 09:51 bar
+    opens at 100.6, under it: the ratchet is out at 100.6 (ratchet_stop, -0.1/1.2 R). The original
+    stop is never touched. The 09:50-09:54 group closes at 100.6, so a second attempt would fill
+    at 09:55 at 100.8; the tape holds 101.45 from 10:30."""
+    rows = _steps((5, 100.0), (15, 100.7), (1, 100.7), (4, 100.6), (35, 100.8), (330, 101.45))
+    rows[20] = T1_PRINT
+    return rows
+
+
+def _stopped_then_back_at(minute: int) -> list:
+    """Stopped at 09:50 like _stopped_then_back, then 100.0 until *minute* (a multiple of five),
+    from which the tape holds 100.7: the group closing at minute + 4 is the first to close beyond
+    the trigger after the exit, and a second attempt would fill at minute + 5."""
+    rows = _steps((5, 100.0), (15, 100.7), (1, 100.7), (minute - 21, 100.0), (SESSION_MINUTES - minute, 100.7))
+    rows[20] = STOP_PRINT
+    return rows
+
+
+def _reentry_inputs(root: Path, rows: list, extra_records: tuple = ()) -> tuple[Path, Path]:
+    records = [_map("ABC", RERUN_DAY, CALL_SIDE, PUT_SIDE), *extra_records]
+    return _write_inputs(root, {("ABC", RERUN_DAY): rows}, records)
+
+
+def _attempts(ledger: pd.DataFrame) -> dict:
+    return {(row.side, row.attempt): row for row in ledger.itertuples()}
+
+
+def _first_rows(ledger: pd.DataFrame) -> pd.DataFrame:
+    """The attempt 1 rows without the one column a re-entry run writes differently."""
+    return ledger[ledger.attempt == 1].drop(columns=["reentry_rule"]).reset_index(drop=True)
+
+
+def test_reentry_none_writes_the_ledger_of_a_run_without_the_option(tmp_path):
+    sessions = {("ABC", RERUN_DAY): _stopped_then_back(), ("ABC", "2026-11-18"): _touched_t1_then_lost()}
+    records = [_map("ABC", RERUN_DAY, CALL_SIDE, PUT_SIDE), _map("ABC", "2026-11-18", CALL_SIDE, PUT_SIDE)]
+    maps, bars = _write_inputs(tmp_path / "in", sessions, records)
+    for stop in ("structural-v1", "five-minute-floored-v1"):
+        plain, plain_manifest = _run_trades(tmp_path / f"plain-{stop}", maps=maps, bars=bars, stop=stop)
+        none, none_manifest = _run_trades(tmp_path / f"none-{stop}", maps=maps, bars=bars, stop=stop, reentry="none")
+        pd.testing.assert_frame_equal(plain, none)     # every column, the dtypes with them
+        assert (tmp_path / f"plain-{stop}" / "trades.csv").read_bytes() == \
+            (tmp_path / f"none-{stop}" / "trades.csv").read_bytes()
+        assert list(none.columns) == MAIN_COLUMNS + NEW_COLUMNS + RERUN_COLUMNS
+        assert len(none) == 4 and set(none.attempt) == {1} and set(none.reentry_rule) == {"none"}
+        for manifest in (plain_manifest, none_manifest):
+            assert manifest["reentry"] == "none" and manifest["second_attempts"] is None
+            assert manifest["rows"] == 4 and manifest["traded_rows"] == 2
+
+
+def test_a_first_attempt_stopped_at_its_original_stop_gets_a_second_row_under_both_gates(tmp_path):
+    maps, bars = _reentry_inputs(tmp_path / "in", _stopped_then_back())
+    none, _ = _run_trades(tmp_path / "none", maps=maps, bars=bars)
+    side_bars, flagged = _side_bars(trades.read_session_bars(bars, "ABC", RERUN_DAY))
+    record = _map("ABC", RERUN_DAY, CALL_SIDE, PUT_SIDE)
+    for gate in GATES:
+        ledger, manifest = _run_trades(tmp_path / gate, maps=maps, bars=bars, reentry=gate)
+        # One more row, straight after the first attempt's.
+        assert list(zip(ledger.side, ledger.attempt)) == [("CALL", 1), ("CALL", 2), ("PUT", 1)], gate
+        assert set(ledger.reentry_rule) == {gate}
+        assert list(ledger.columns) == MAIN_COLUMNS + NEW_COLUMNS + RERUN_COLUMNS
+        # The first attempt's row, and the idle PUT's, are the rows of a run without the option.
+        pd.testing.assert_frame_equal(_first_rows(ledger), _first_rows(none))
+        first, second = _attempts(ledger)[("CALL", 1)], _attempts(ledger)[("CALL", 2)]
+        assert first.traded and (first.entry_min, first.fill, first.stop) == (10, 100.7, 99.5)
+        assert (first.ratchet_exit_bar, first.ratchet_exit_reason) == (20, "stop")
+        assert first.t1_or_loss_r == first.ratchet_r == first.hold_r == pytest.approx(-1.0)
+        # The second attempt: the 09:50-09:54 group confirms, the fill is the 09:55 open.
+        assert second.traded and second.entry_status == "entered" and pd.isna(second.skip_reason)
+        assert (second.confirm_bar, second.entry_min, second.fill) == (24, 25, 100.8)
+        # Its side columns are the first row's.
+        for column in ("symbol", "day", "side", "atr", "trigger", "brief_stop", "n_bars", "entry_rule", "filter_rule",
+                       "stop_rule", "exit_rules", "touch_source", "touch_flagged", "opened_through", "ladder_rule",
+                       "trigger_rule", "level_set"):
+            assert getattr(second, column) == getattr(first, column), column
+        # Its own filter reading, stop, ladder and exits, computed as a first attempt's are.
+        assert second.range_so_far_atr == pytest.approx((100.72 - 99.45) / 2.0)
+        assert second.stop == 99.5 and second.risk_atr == pytest.approx(1.3 / 2.0)
+        assert (second.T1, second.T2, second.ladder_rungs, second.ladder_source) == (102.0, 103.0, 2, "brief")
+        assert (second.t1_or_loss_exit_bar, second.t1_or_loss_exit_reason) == (60, "target")
+        assert second.t1_or_loss_r == pytest.approx(1.2 / 1.3)
+        assert (second.ratchet_exit_bar, second.ratchet_exit_reason, second.ratchet_max_rung) == (389, "close", 1)
+        assert second.ratchet_r == pytest.approx(1.0) and second.hold_r == pytest.approx(1.0)
+        assert second.ratchet_mfe_r == pytest.approx((102.12 - 100.8) / 1.3)
+        assert manifest["reentry"] == gate
+        assert manifest["second_attempts"] == {"gated": 1, "written": 1, "refused": {}}
+        assert manifest["rows"] == 3 and manifest["traded_rows"] == 2
+        # The function the run calls: one or two rows and no refusal.
+        rows, refusal = trades.run_side_attempts(side_bars, "CALL", record, CHOICES, "raw", flagged, reentry=gate)
+        assert [row["attempt"] for row in rows] == [1, 2] and refusal is None
+        assert rows[1]["fill"] == 100.8 and rows[1]["reentry_rule"] == gate
+        rows, refusal = trades.run_side_attempts(side_bars, "PUT", record, CHOICES, "raw", flagged, reentry=gate)
+        assert [row["attempt"] for row in rows] == [1] and refusal is None and rows[0]["skip_reason"] == "no_cross"
+    # run_side still returns the first attempt's row.
+    alone = trades.run_side(side_bars, "CALL", record, CHOICES, "raw", flagged)
+    assert alone["attempt"] == 1 and alone["fill"] == 100.7 and alone["reentry_rule"] == "none"
+    rows, refusal = trades.run_side_attempts(side_bars, "CALL", record, CHOICES, "raw", flagged)
+    assert rows == [alone] and refusal is None
+
+
+def test_a_first_attempt_that_touched_t1_and_lost_at_the_moved_stop_gets_one_only_under_after_losing_ratchet(tmp_path):
+    maps, bars = _reentry_inputs(tmp_path / "in", _touched_t1_then_lost())
+    none, _ = _run_trades(tmp_path / "none", maps=maps, bars=bars)
+    stop_gate, stop_manifest = _run_trades(tmp_path / "stop", maps=maps, bars=bars, reentry=AFTER_STOP)
+    first = _attempts(stop_gate)[("CALL", 1)]
+    assert (first.ratchet_exit_bar, first.ratchet_exit_reason, first.ratchet_max_rung) == (21, "ratchet_stop", 1)
+    assert first.ratchet_r == pytest.approx(-0.1 / 1.2) and first.ratchet_r < 0
+    # after-stop-v1: the first attempt did not end at its original stop. No second row, nothing gated.
+    assert list(zip(stop_gate.side, stop_gate.attempt)) == [("CALL", 1), ("PUT", 1)]
+    assert stop_manifest["second_attempts"] == {"gated": 0, "written": 0, "refused": {}}
+    pd.testing.assert_frame_equal(_first_rows(stop_gate), _first_rows(none))
+    # after-losing-ratchet-v1: its ratchet R is below zero.
+    losing, losing_manifest = _run_trades(tmp_path / "losing", maps=maps, bars=bars, reentry=AFTER_LOSING)
+    assert list(zip(losing.side, losing.attempt)) == [("CALL", 1), ("CALL", 2), ("PUT", 1)]
+    assert losing_manifest["second_attempts"] == {"gated": 1, "written": 1, "refused": {}}
+    pd.testing.assert_frame_equal(_first_rows(losing), _first_rows(none))
+    second = _attempts(losing)[("CALL", 2)]
+    assert second.traded and (second.confirm_bar, second.entry_min, second.fill, second.stop) == (24, 25, 100.8, 99.5)
+    assert (second.ratchet_exit_reason, second.ratchet_max_rung) == ("close", 0)
+    assert second.ratchet_r == pytest.approx((101.45 - 100.8) / 1.3)
+
+
+def test_a_second_close_after_the_cutoff_writes_no_row(tmp_path):
+    """The first close beyond the trigger after the exit is the 11:30-11:34 group's: the second
+    fill would be at 11:35, minute 125, after the cutoff (120). One group earlier it is at 11:30,
+    on the cutoff, and is a row."""
+    maps, bars = _reentry_inputs(tmp_path / "late", _stopped_then_back_at(120))
+    none, _ = _run_trades(tmp_path / "none", maps=maps, bars=bars)
+    side_bars, flagged = _side_bars(trades.read_session_bars(bars, "ABC", RERUN_DAY))
+    for gate in GATES:
+        ledger, manifest = _run_trades(tmp_path / gate, maps=maps, bars=bars, reentry=gate)
+        assert list(zip(ledger.side, ledger.attempt)) == [("CALL", 1), ("PUT", 1)], gate
+        pd.testing.assert_frame_equal(_first_rows(ledger), _first_rows(none))
+        assert manifest["second_attempts"] == {"gated": 1, "written": 0, "refused": {"late_cross": 1}}
+        assert manifest["rows"] == 2 and manifest["traded_rows"] == 1
+        rows, refusal = trades.run_side_attempts(side_bars, "CALL", _map("ABC", RERUN_DAY, CALL_SIDE, PUT_SIDE),
+                                                 CHOICES, "raw", flagged, reentry=gate)
+        assert [row["attempt"] for row in rows] == [1] and refusal == "late_cross"
+    maps, bars = _reentry_inputs(tmp_path / "on-time", _stopped_then_back_at(115))
+    ledger, manifest = _run_trades(tmp_path / "on-time-out", maps=maps, bars=bars, reentry=AFTER_STOP)
+    second = _attempts(ledger)[("CALL", 2)]
+    assert second.traded and (second.confirm_bar, second.entry_min, second.fill) == (119, 120, 100.7)
+    assert manifest["second_attempts"] == {"gated": 1, "written": 1, "refused": {}}
+
+
+def test_a_second_close_that_never_comes_is_counted_as_no_cross(tmp_path):
+    """Stopped at 09:50 and no later group closes beyond the trigger: no row, and the manifest
+    says why (the plan's open point 15: every refusal is counted under its own reason)."""
+    rows = _steps((5, 100.0), (15, 100.7), (370, 100.0))
+    rows[20] = STOP_PRINT
+    maps, bars = _reentry_inputs(tmp_path / "in", rows)
+    ledger, manifest = _run_trades(tmp_path / "out", maps=maps, bars=bars, reentry=AFTER_STOP)
+    assert list(zip(ledger.side, ledger.attempt)) == [("CALL", 1), ("PUT", 1)]
+    assert manifest["second_attempts"] == {"gated": 1, "written": 0, "refused": {"no_cross": 1}}
+
+
+def test_a_second_fill_at_or_beyond_the_stop_is_counted_and_writes_no_row(tmp_path):
+    """The 09:50-09:54 group confirms at 100.6 and the 09:55 bar opens at 99.4, under the stop
+    99.5: the stop rule refuses the second attempt as it would a first (fill_beyond_stop)."""
+    rows = _steps((5, 100.0), (15, 100.7), (1, 100.7), (4, 100.6), (1, 99.4), (364, 100.0))
+    rows[20] = STOP_PRINT
+    maps, bars = _reentry_inputs(tmp_path / "in", rows)
+    none, _ = _run_trades(tmp_path / "none", maps=maps, bars=bars)
+    for gate in GATES:
+        ledger, manifest = _run_trades(tmp_path / gate, maps=maps, bars=bars, reentry=gate)
+        assert list(zip(ledger.side, ledger.attempt)) == [("CALL", 1), ("PUT", 1)], gate
+        pd.testing.assert_frame_equal(_first_rows(ledger), _first_rows(none))
+        assert manifest["second_attempts"] == {"gated": 1, "written": 0, "refused": {"fill_beyond_stop": 1}}
+
+
+def test_a_second_fill_after_the_opposite_trigger_printed_writes_no_row(tmp_path):
+    """Stopped at 09:50; the 10:00 bar prints 98.95, under the PUT trigger 99.0; the 10:10-10:14
+    group closes at 100.7, so the second fill would be at 10:15, after that print."""
+    rows = _steps((5, 100.0), (15, 100.7), (1, 100.7), (19, 100.0), (350, 100.7))
+    rows[20] = STOP_PRINT
+    rows[30] = (100.0, 100.02, 98.95, 100.0)
+    maps, bars = _reentry_inputs(tmp_path / "in", rows)
+    none, _ = _run_trades(tmp_path / "none", maps=maps, bars=bars)
+    for gate in GATES:
+        ledger, manifest = _run_trades(tmp_path / gate, maps=maps, bars=bars, reentry=gate)
+        assert list(zip(ledger.side, ledger.attempt)) == [("CALL", 1), ("PUT", 1)], gate
+        pd.testing.assert_frame_equal(_first_rows(ledger), _first_rows(none))
+        # The first attempt filled at 09:40, before the print, and traded.
+        assert _attempts(ledger)[("CALL", 1)].traded
+        assert manifest["second_attempts"] == {"gated": 1, "written": 0, "refused": {"opposite_printed_first": 1}}
+
+
+def test_never_a_third_row(tmp_path):
+    """The second attempt (09:55 at 100.7) is stopped at 10:10 at its original stop too, and the
+    10:10-10:14 group closes beyond the trigger again. There is no third attempt."""
+    rows = _steps((5, 100.0), (15, 100.7), (1, 100.7), (4, 100.6), (15, 100.7), (1, 100.7), (4, 100.6), (345, 100.7))
+    rows[20] = rows[40] = STOP_PRINT
+    maps, bars = _reentry_inputs(tmp_path / "in", rows)
+    side_bars, flagged = _side_bars(trades.read_session_bars(bars, "ABC", RERUN_DAY))
+    # What a third pass would enter: the rule's own scan from the second attempt's exit bar.
+    stopped_again = rules.Exit("ratchet-v1", 40, 99.5, "stop", 0, 100.72, -1.0)
+    third = rules.second_entry(side_bars, "CALL", trigger=100.5, gate=AFTER_STOP, first_exit=stopped_again,
+                               entry_rule="confirmed-close-v1")
+    assert (third.status, third.fill_bar) == ("entered", 45)
+    for gate in GATES:
+        ledger, manifest = _run_trades(tmp_path / gate, maps=maps, bars=bars, reentry=gate)
+        assert list(zip(ledger.side, ledger.attempt)) == [("CALL", 1), ("CALL", 2), ("PUT", 1)], gate
+        second = _attempts(ledger)[("CALL", 2)]
+        assert (second.entry_min, second.fill, second.ratchet_exit_bar, second.ratchet_exit_reason) == \
+            (25, 100.7, 40, "stop")
+        assert second.ratchet_r == pytest.approx(-1.0)
+        assert manifest["second_attempts"] == {"gated": 1, "written": 1, "refused": {}}
+        rows_, refusal = trades.run_side_attempts(side_bars, "CALL", _map("ABC", RERUN_DAY, CALL_SIDE, PUT_SIDE),
+                                                  CHOICES, "raw", flagged, reentry=gate)
+        assert [row["attempt"] for row in rows_] == [1, 2] and refusal is None
+
+
+def test_attempt_is_one_on_every_other_row(tmp_path):
+    """A day with no map to trade, a day with no bars, an idle side and the first attempt all
+    hold attempt 1; the option is on every row."""
+    extra = (_map("ABC", "2026-11-19", CALL_SIDE, PUT_SIDE),                          # no stored bar that day
+             _map("ABC", "2026-11-20", CALL_SIDE, PUT_SIDE, status="stale_daily"))    # no map to trade
+    maps, bars = _reentry_inputs(tmp_path / "in", _stopped_then_back(), extra)
+    for gate in GATES:
+        ledger, _ = _run_trades(tmp_path / gate, maps=maps, bars=bars, reentry=gate)
+        assert list(zip(ledger.day, ledger.side, ledger.attempt)) == [
+            (RERUN_DAY, "CALL", 1), (RERUN_DAY, "CALL", 2), (RERUN_DAY, "PUT", 1),
+            ("2026-11-19", "CALL", 1), ("2026-11-19", "PUT", 1), ("2026-11-20", "CALL", 1), ("2026-11-20", "PUT", 1)]
+        assert ledger.skip_reason.fillna("").tolist() == ["", "", "no_cross", "no_bars", "no_bars", "stale_daily",
+                                                           "stale_daily"]
+        assert set(ledger.reentry_rule) == {gate}
+        # Every attempt 2 row is a trade.
+        assert ledger[ledger.attempt == 2].traded.all()
+    none, _ = _run_trades(tmp_path / "none", maps=maps, bars=bars, reentry="none")
+    assert len(none) == 6 and set(none.attempt) == {1} and set(none.reentry_rule) == {"none"}
+
+
+def test_reentry_refuses_exits_without_the_ratchet_by_name(tmp_path):
+    maps, bars = _reentry_inputs(tmp_path / "in", _stopped_then_back())
+    side_bars, flagged = _side_bars(trades.read_session_bars(bars, "ABC", RERUN_DAY))
+    record = _map("ABC", RERUN_DAY, CALL_SIDE, PUT_SIDE)
+    without = "t1-or-loss-v1,hold-v1"
+    for gate in GATES:
+        with pytest.raises(ValueError, match=f"{gate}.*ratchet-v1"):
+            _run_trades(tmp_path / gate, maps=maps, bars=bars, reentry=gate, exits=without)
+        assert not (tmp_path / gate).exists()      # refused before any row
+        with pytest.raises(ValueError, match="ratchet-v1"):
+            trades.run_side_attempts(side_bars, "CALL", record, dict(CHOICES, exits=without.split(",")), "raw",
+                                     flagged, reentry=gate)
+    # Without re-entry, main's run with those exits is still a run.
+    ledger, manifest = _run_trades(tmp_path / "none", maps=maps, bars=bars, reentry="none", exits=without)
+    assert len(ledger) == 2 and "ratchet_r" not in ledger.columns and manifest["second_attempts"] is None
+    # A gate the rules do not have: refused by name by the run, and by the parser.
+    with pytest.raises(ValueError, match="after-stop-v2"):
+        trades.run(maps, bars, CHOICES, "raw", tmp_path / "unknown", reentry="after-stop-v2")
+    assert not (tmp_path / "unknown").exists()
+    with pytest.raises(ValueError, match="after-stop-v2"):
+        trades.run_side_attempts(side_bars, "CALL", record, CHOICES, "raw", flagged, reentry="after-stop-v2")
+    with pytest.raises(SystemExit):
+        _run_trades(tmp_path / "parser", maps=maps, bars=bars, reentry="after-stop-v2")
+    assert trades._parser().parse_args(["--maps", "m", "--bars-dir", "b", "--entry", "confirmed-close-v1",
+                                        "--filter", "day-type-v1", "--stop", "structural-v1", "--exits", EXITS,
+                                        "--touch", "raw", "--out", "o"]).reentry == "none"
+
+
+def test_a_second_attempt_under_the_five_minute_stop_takes_its_own_groups_extreme(tmp_path):
+    """Under five-minute-floored-v1 the first attempt's stop is its confirming group's low, 100.3
+    (the 09:36 bar), and the 09:50 bar trades through it. The 09:50-09:54 group closes at 100.4,
+    inside the trigger; the 09:55-09:59 group closes at 100.8 and its low is 100.1 (the 09:56
+    bar). The second attempt fills at 10:00 at 100.8 with its stop at 100.1: its own group's
+    extreme, not the first attempt's and not the map's."""
+    rows = _steps((5, 100.0), (15, 100.7), (1, 100.7), (4, 100.4), (35, 100.8), (330, 101.5))
+    rows[6] = (100.7, 100.72, 100.3, 100.7)
+    rows[20] = (100.7, 100.72, 100.25, 100.4)
+    rows[26] = (100.8, 100.82, 100.1, 100.8)
+    maps, bars = _reentry_inputs(tmp_path / "in", rows)
+    none, _ = _run_trades(tmp_path / "none", maps=maps, bars=bars, stop="five-minute-floored-v1")
+    for gate in GATES:
+        ledger, manifest = _run_trades(tmp_path / gate, maps=maps, bars=bars, stop="five-minute-floored-v1",
+                                       reentry=gate)
+        assert list(zip(ledger.side, ledger.attempt)) == [("CALL", 1), ("CALL", 2), ("PUT", 1)], gate
+        pd.testing.assert_frame_equal(_first_rows(ledger), _first_rows(none))
+        first, second = _attempts(ledger)[("CALL", 1)], _attempts(ledger)[("CALL", 2)]
+        assert first.stop == pytest.approx(100.3) and first.risk_atr == pytest.approx(0.2)
+        assert (first.ratchet_exit_bar, first.ratchet_exit_reason) == (20, "stop")
+        assert first.ratchet_r == pytest.approx(-1.0)
+        assert (second.confirm_bar, second.entry_min, second.fill) == (29, 30, 100.8)
+        assert second.stop == pytest.approx(100.1) and second.risk_atr == pytest.approx(0.35)
+        assert second.brief_stop == 99.5 and second.stop_rule == "five-minute-floored-v1"
+        assert (second.ratchet_exit_reason, second.ratchet_max_rung) == ("close", 0)
+        assert second.ratchet_r == pytest.approx(1.0)
+        assert manifest["second_attempts"] == {"gated": 1, "written": 1, "refused": {}}
+
+
+def test_ten_minute_refuses_a_ledger_with_a_second_attempt_by_name(tmp_path):
+    """ten_minute describes a side's first ten minutes: a ledger with an attempt 2 row is
+    refused, naming the ledger, the column and the gate that wrote the row."""
+    from scripts.analysis.level_study import ten_minute
+    maps, bars = _reentry_inputs(tmp_path / "in", _stopped_then_back())
+    ledger, _ = _run_trades(tmp_path / "out", maps=maps, bars=bars, reentry=AFTER_STOP)
+    assert (ledger.attempt == 2).sum() == 1
+    path = tmp_path / "out" / "trades.csv"
+    with pytest.raises(ValueError, match="attempt") as refused:
+        ten_minute.run(path, bars, "raw", tmp_path / "ten")
+    assert str(path) in str(refused.value) and AFTER_STOP in str(refused.value)
+    assert not (tmp_path / "ten").exists()
+    with pytest.raises(ValueError, match="attempt"):
+        ten_minute.main(["--trades", str(path), "--bars-dir", str(bars), "--touch", "raw", "--out",
+                         str(tmp_path / "ten")])
+    # The refusal reads the attempt column, not the option: a re-entry run that wrote no second
+    # row holds the rows of a run without the option, and is not refused for its attempts.
+    maps, bars = _reentry_inputs(tmp_path / "late", _stopped_then_back_at(120))
+    ledger, _ = _run_trades(tmp_path / "late-out", maps=maps, bars=bars, reentry=AFTER_STOP)
+    assert set(ledger.attempt) == {1}
+    ten_minute.check_first_attempts(ledger, tmp_path / "late-out" / "trades.csv")
 
 
 # ─── 7b. aggregate ────────────────────────────────────────────────────────

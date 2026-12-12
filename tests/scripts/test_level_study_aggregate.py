@@ -206,6 +206,31 @@ def test_r_per_day_counts_a_measured_day_with_no_trade_as_zero_and_leaves_out_an
     _strict_json(tmp_path / "t" / "summary.json")
 
 
+def test_a_second_attempt_is_a_trade_of_its_day(tmp_path):
+    """A re-entry ledger holds two traded rows for one side of one ticker-day (attempt 1 and
+    attempt 2). Both are trades of that day: the day's R is their sum, over one measured
+    ticker-day, and the traded-row count is 2 (the reruns spec, Design 4)."""
+    first, idle = _trade("IWM", "2026-03-02", -1.0)
+    second = dict(first, t1_or_loss_r=0.4, ratchet_r=1.5, hold_r=2.0, ratchet_max_rung=1, hold_max_rung=1)
+    rows = [dict(first, attempt=1), dict(second, attempt=2), dict(idle, attempt=1)]
+    rows += [dict(row, attempt=1) for row in _idle("IWM", "2026-03-03")]
+    rows = [dict(row, reentry_rule="after-stop-v1") for row in rows]
+    trades_csv = _write(tmp_path / "trades.csv", rows)
+    assert aggregate.main(["--trades", str(trades_csv), "--out", str(tmp_path / "t"),
+                           "--periods", "2017-2022,2023-2025,2026"]) == 0
+    by = pd.read_csv(tmp_path / "t" / "r_per_day.csv").set_index(["exit_rule", "period", "symbol"])
+    for slug, total in (("t1_or_loss", -0.6), ("ratchet", 0.5), ("hold", 1.0)):
+        for symbol in ("IWM", "ALL"):
+            row = by.loc[(slug, LAST, symbol)]
+            assert row.traded_rows == 2 and row.sum_r == pytest.approx(total), (slug, symbol)
+            # Two ticker-days were measured: the day with both attempts counts once.
+            assert row.measured_sessions == 2 and row.r_per_day == pytest.approx(total / 2), (slug, symbol)
+    assert len(aggregate.traded_rows(pd.read_csv(trades_csv))) == 2
+    assert len(aggregate.sessions(pd.read_csv(trades_csv))) == 2
+    mean_r = pd.read_csv(tmp_path / "t" / "mean_r_by_period.csv")
+    assert set(mean_r[mean_r.period == LAST].n) == {2}
+
+
 def test_r_per_day_refuses_a_ticker_day_it_cannot_place(tmp_path):
     """A traded row on a day the ledger says had no bars is a ledger that contradicts itself."""
     rows = _trade("IWM", "2026-03-02", 1.5)

@@ -3,12 +3,14 @@
 Spec: docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-rules.md
 (Design 2); the clean-bar touch source, the any-open entry, the ladders and
 the ``opened_through`` column are the variants spec's (Design 1, 2, 3 and 5);
-the trigger rules, the level set and the longer ladders are the reruns spec's
+the trigger rules, the level set, the longer ladders and the second attempt
+are the reruns spec's
 (docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md,
-Design 1, 2 and 3).
+Design 1 to 4).
 Runs the versioned rules of ``lib.playbook_rules`` per side per
 session over a maps ledger and stored 1-minute bars, and writes one CSV row
-per side per session plus a manifest. This command only assembles inputs
+per side per session (and, under ``--reentry``, one more for a side's second
+attempt) plus a manifest. This command only assembles inputs
 and writes the ledger: every rule lives in ``lib.playbook_rules``
 (REQ-REPLAY-001: no bar loop here).
 
@@ -17,7 +19,8 @@ Usage::
     python -m scripts.analysis.level_study.trades --maps <dir|file> --bars-dir <dir> \\
         --entry confirmed-close-v1 --filter day-type-v1 --stop structural-v1 \\
         --exits t1-or-loss-v1,ratchet-v1,hold-v1 --touch raw --out <dir> \\
-        [--ladder brief-v1] [--trigger brief-trigger-v1] [--levels map]
+        [--ladder brief-v1] [--trigger brief-trigger-v1] [--levels map] \\
+        [--reentry none]
 
 Inputs
 ------
@@ -114,12 +117,40 @@ The reruns spec's columns follow ``ladder_source``: ``trigger_rule`` and
 ``level_set`` (the two options), ``trigger_names`` (the names at the
 trigger's cent, joined by ``|``; empty under ``brief-trigger-v1`` and on a
 side with no trigger), ``ladder_rungs`` (the rungs of the ladder the exits
-walked; empty on a row that did not reach an ok ladder), ``attempt`` (1) and
-``reentry_rule`` (``none``). ``trigger`` and ``brief_stop`` hold what the
+walked; empty on a row that did not reach an ok ladder), ``attempt`` (1, or 2
+on a second attempt's row) and ``reentry_rule`` (the ``--reentry`` option, on
+every row). ``trigger`` and ``brief_stop`` hold what the
 trigger rule returned. Under a nearest-level rule a row the rule did not run
 on (a day with no map to trade or no bars) holds no trigger, and a row that
 never reaches the ladder no target: the map's own were built from another
 trigger.
+
+``--reentry``: whether a side may trade a second time. ``none`` (the
+default): one attempt a side, the ledger of a run without the option.
+``after-stop-v1``: a side whose first attempt traded and whose ratchet-v1
+exit is ``stop`` (it ended at its original stop). ``after-losing-ratchet-v1``:
+a side whose first attempt traded and whose ratchet-v1 R is below zero, which
+also takes one that touched T1 and then lost at the moved stop. Both gates
+read the first attempt's ratchet-v1 exit, so a gate without ``ratchet-v1`` in
+``--exits`` is refused by name. The second attempt is
+``lib.playbook_rules.second_entry``: the first complete five-minute group
+whose closing bar is at or after that exit bar and whose close is strictly
+beyond the same trigger, filled at the next bar's open, with the entry cutoff
+at that fill. It then runs as a first attempt does, from its own fill: the
+day-type filter at the second fill bar, the same stop rule (under
+five-minute-floored-v1 from the second group's extreme), the same ladder and
+the same exits. A second attempt that trades is one more row, straight after
+the side's first: the first row's side columns, its own entry, filter, stop,
+target and exit columns, and ``attempt`` 2. A second attempt that any stage
+refuses (no later confirming close, the cutoff, the day-type filter, a fill at
+or beyond the stop, a ladder that is not ok) writes no row and is counted by
+its reason in the manifest, so every attempt 2 row is a trade. There is never
+a third attempt. Every other row holds ``attempt`` 1 and, but for
+``reentry_rule``, is the row a run without the option writes. The manifest
+holds ``reentry`` (the option) and ``second_attempts``: ``gated`` (the first
+attempts the gate named), ``written`` (the attempt 2 rows) and ``refused``
+(a count by reason), with gated = written + the refused counts; null under
+``none``.
 """
 from __future__ import annotations
 
@@ -165,7 +196,6 @@ PREMARKET_MIDPOINT = "premarket 50%"
 TARGET_COLUMNS = ("T1", "T2", "T3")
 # The ladders that read the session's level set.
 _LEVEL_SET_LADDERS = (rules.LADDER_FULL, rules.LADDER_NEAREST_FIRST)
-_NO_REENTRY = "none"
 # The reruns spec's columns, in ledger order, after ``ladder_source``.
 RERUN_COLUMNS = ("trigger_rule", "level_set", "trigger_names", "ladder_rungs", "attempt", "reentry_rule")
 
@@ -423,6 +453,17 @@ def _check_options(trigger_rule: str, level_choice: str, ladder: Optional[str] =
                          "brief's trigger")
 
 
+def _check_reentry(reentry: str, choices: dict) -> None:
+    """Refuse, by name, a re-entry gate the rules do not have, and a gate
+    other than none in a run whose exits lack ratchet-v1: both gates read the
+    first attempt's ratchet exit."""
+    if reentry not in rules.REENTRY_RULES:
+        raise ValueError(f"unknown re-entry gate {reentry!r}; the gates are {list(rules.REENTRY_RULES)}")
+    if reentry != rules.REENTRY_NONE and rules.EXIT_RATCHET not in choices["exits"]:
+        raise ValueError(f"--reentry {reentry} is refused with --exits {','.join(choices['exits'])}: the gate reads "
+                         f"the first attempt's {rules.EXIT_RATCHET} exit, which this run does not compute")
+
+
 def _no_extra(where: str) -> str:
     return (f"{where}: --levels {LEVELS_MAP_AND_EXTRA} reads the map's 'extra' levels, which this map record "
             "does not carry")
@@ -496,7 +537,8 @@ def side_triggers(record: dict, trigger_rule: str, level_choice: str,
 
 def _empty_row(symbol: str, day: str, side: str, record: dict, choices: dict, touch_source: str,
                touch_flagged: Optional[int], n_bars: Optional[int], ladder: str = rules.LADDER_BRIEF,
-               trigger_rule: str = rules.TRIGGER_BRIEF, level_choice: str = LEVELS_MAP) -> dict:
+               trigger_rule: str = rules.TRIGGER_BRIEF, level_choice: str = LEVELS_MAP,
+               reentry: str = rules.REENTRY_NONE) -> dict:
     # A day whose map status is not ok may carry no atr and no sides: those values are NaN.
     record_side = (record.get("sides") or {}).get(side) or {"trigger": None, "stop": None, "targets": []}
     if trigger_rule != rules.TRIGGER_BRIEF:
@@ -526,7 +568,7 @@ def _empty_row(symbol: str, day: str, side: str, record: dict, choices: dict, to
     row.update({"opened_through": np.nan, "ladder_rule": ladder, "ladder_source": ""})
     # The reruns spec's columns (RERUN_COLUMNS), after those.
     row.update({"trigger_rule": trigger_rule, "level_set": level_choice, "trigger_names": "",
-                "ladder_rungs": np.nan, "attempt": 1, "reentry_rule": _NO_REENTRY})
+                "ladder_rungs": np.nan, "attempt": 1, "reentry_rule": reentry})
     return row
 
 
@@ -537,42 +579,108 @@ def _price_or_nan(value) -> float:
 def run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touch_source: str,
              touch_flagged: int, ladder: str = rules.LADDER_BRIEF, *, trigger: str = rules.TRIGGER_BRIEF,
              levels: str = LEVELS_MAP) -> dict:
-    """One ledger row: the *trigger* rule, the rules named in *choices* and
-    the *ladder* rule run in order (trigger, entry, filter, stop, ladder,
-    exits) over one side; the first reason not to trade is the row's
-    ``skip_reason`` and the rules after it do not run. *levels* says which
-    levels the level set holds, when a rule reads it."""
+    """One ledger row, the side's first attempt: the *trigger* rule, the rules
+    named in *choices* and the *ladder* rule run in order (trigger, entry,
+    filter, stop, ladder, exits) over one side; the first reason not to trade
+    is the row's ``skip_reason`` and the rules after it do not run. *levels*
+    says which levels the level set holds, when a rule reads it."""
+    rows, _refusal = run_side_attempts(bars, side, record, choices, touch_source, touch_flagged, ladder,
+                                       trigger=trigger, levels=levels)
+    return rows[0]
+
+
+def run_side_attempts(bars: rules.SideBars, side: str, record: dict, choices: dict, touch_source: str,
+                      touch_flagged: int, ladder: str = rules.LADDER_BRIEF, *, trigger: str = rules.TRIGGER_BRIEF,
+                      levels: str = LEVELS_MAP,
+                      reentry: str = rules.REENTRY_NONE) -> tuple[list[dict], Optional[str]]:
+    """A side's ledger rows under the *reentry* gate, and the reason a second
+    attempt the gate named wrote no row.
+
+    The first row is ``run_side``'s. A second row (``attempt`` 2) follows it
+    when the first attempt traded, the gate names its ratchet exit and the
+    second attempt trades: ``rules.second_entry`` from that exit bar, then the
+    filter at the second fill, the same stop rule, ladder and exits. The
+    reason is None when the gate named no first attempt or the second row was
+    written; otherwise it is the status or skip reason of the stage that
+    refused the second attempt (no_cross, late_cross, a filter reason,
+    fill_beyond_stop, a ladder status). Never a third row."""
     _check_options(trigger, levels, ladder)
+    _check_reentry(reentry, choices)
     triggers, level_set = side_triggers(record, trigger, levels, ladder)
-    return _run_side(bars, side, record, choices, touch_source, touch_flagged, ladder, trigger, levels, triggers,
-                     level_set)
+    return _run_attempts(bars, side, record, choices, touch_source, touch_flagged, ladder, trigger, levels, triggers,
+                         level_set, reentry)
 
 
-def _run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touch_source: str, touch_flagged: int,
-              ladder: str, trigger_rule: str, level_choice: str, triggers: dict[str, rules.Trigger],
-              level_set: Optional[rules.LevelSet]) -> dict:
-    """``run_side`` with the session's triggers and level set already built
-    (``side_triggers``), so that a run builds them once a session."""
+def _side_row(bars: rules.SideBars, side: str, record: dict, choices: dict, touch_source: str, touch_flagged: int,
+              ladder: str, trigger_rule: str, level_choice: str, own: rules.Trigger, reentry: str) -> dict:
+    """A side's row with what the trigger rule returned (*own*) and nothing
+    after it: the columns both attempts of a side share."""
     row = _empty_row(record["symbol"], record["day"], side, record, choices, touch_source, touch_flagged, len(bars),
-                     ladder, trigger_rule, level_choice)
-    record_side = record["sides"][side]
-    opposite = "PUT" if side == "CALL" else "CALL"
-    own = triggers[side]
+                     ladder, trigger_rule, level_choice, reentry)
     # What the trigger rule returned: under brief-trigger-v1 the map's own values, unchanged.
     row.update(trigger=_price_or_nan(own.trigger), brief_stop=_price_or_nan(own.stop),
                trigger_names="|".join(own.names))
     if own.trigger is not None and math.isfinite(own.trigger):
         row["opened_through"] = rules.opens_through(bars, side, float(own.trigger))
+    return row
+
+
+def _run_attempts(bars: rules.SideBars, side: str, record: dict, choices: dict, touch_source: str,
+                  touch_flagged: int, ladder: str, trigger_rule: str, level_choice: str,
+                  triggers: dict[str, rules.Trigger], level_set: Optional[rules.LevelSet],
+                  reentry: str) -> tuple[list[dict], Optional[str]]:
+    """``run_side_attempts`` with the session's triggers and level set already
+    built (``side_triggers``), so that a run builds them once a session."""
+    own = triggers[side]
+
+    def side_row() -> dict:
+        return _side_row(bars, side, record, choices, touch_source, touch_flagged, ladder, trigger_rule,
+                         level_choice, own, reentry)
+
+    def after_entry(row: dict, entry: rules.Entry) -> Optional[dict[str, rules.Exit]]:
+        return _after_entry(row, entry, bars, side, record, choices, ladder, triggers, level_set)
+
+    row = side_row()
     if own.status != "ok":
         row["skip_reason"] = own.status   # no_trigger | no_stop | guides_unavailable
-        return row
-    trigger = own.trigger
+        return [row], None
+    trigger = float(own.trigger)
 
-    entry = rules.ENTRY_RULES[choices["entry"]](bars, side, trigger=float(trigger))
+    entry = rules.ENTRY_RULES[choices["entry"]](bars, side, trigger=trigger)
     row["entry_status"] = entry.status
     if entry.status != "entered":
         row["skip_reason"] = entry.status
-        return row
+        return [row], None
+    exits = after_entry(row, entry)
+    if exits is None or reentry == rules.REENTRY_NONE:
+        return [row], None
+
+    # The second attempt. It reads the first attempt's ratchet exit and bars from that exit bar on.
+    again = rules.second_entry(bars, side, trigger=trigger, gate=reentry, first_exit=exits[rules.EXIT_RATCHET],
+                               entry_rule=choices["entry"])
+    if again is None:               # the gate does not name this first attempt
+        return [row], None
+    if again.status != "entered":   # no_cross | late_cross: no row, and the reason is the caller's to count
+        return [row], again.status
+    second = side_row()
+    second.update(attempt=2, entry_status=again.status)
+    if after_entry(second, again) is None:
+        return [row], second["skip_reason"]
+    return [row, second], None
+
+
+def _after_entry(row: dict, entry: rules.Entry, bars: rules.SideBars, side: str, record: dict, choices: dict,
+                 ladder: str, triggers: dict[str, rules.Trigger],
+                 level_set: Optional[rules.LevelSet]) -> Optional[dict[str, rules.Exit]]:
+    """The stages after an entered *entry*, written onto *row*: the filter at
+    the entry's fill bar, the stop, the ladder and the exits. Returns the
+    exits by rule name once the attempt has traded, or None with the row's
+    ``skip_reason`` set to the first reason not to trade. A first and a
+    second attempt run the same code from their own entry."""
+    record_side = record["sides"][side]
+    opposite = "PUT" if side == "CALL" else "CALL"
+    own = triggers[side]
+    trigger = own.trigger
     row.update(entry_min=entry.entry_min, fill=entry.fill, confirm_bar=entry.confirm_bar)
 
     opposite_trigger = triggers[opposite].trigger
@@ -585,13 +693,13 @@ def _run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touc
                                          if verdict.opposite_first_touch_bar is not None else np.nan))
     if not verdict.passed:
         row["skip_reason"] = verdict.reason
-        return row
+        return None
 
     if choices["stop"] == rules.STOP_STRUCTURAL:
         brief_stop = own.stop
         if brief_stop is None or not math.isfinite(brief_stop):
             row["skip_reason"] = "no_stop"
-            return row
+            return None
         stop = rules.stop_structural(side, fill=entry.fill, brief_stop=float(brief_stop), atr=float(record["atr"]))
     elif choices["stop"] == rules.STOP_FIVE_MINUTE_FLOORED:
         stop = rules.stop_five_minute_floored(side, fill=entry.fill, group_extreme=entry.group_extreme,
@@ -601,7 +709,7 @@ def _run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touc
     row.update(stop=stop.stop, risk_atr=stop.risk_atr)
     if stop.status != "ok":
         row["skip_reason"] = stop.status
-        return row
+        return None
 
     # brief-v1 never reads the guides, so a default run does not parse them.
     guides = _guides(record, side) if ladder != rules.LADDER_BRIEF else None
@@ -614,13 +722,14 @@ def _run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touc
         raise ValueError(f"{record['symbol']} {record['day']} {side}: {exc}") from exc
     if rungs.status != "ok":
         row["skip_reason"] = rungs.status
-        return row
+        return None
     # The exits walk every rung; the row shows the first three and counts them all.
     targets = list(rungs.targets)
     row.update(ladder_source=rungs.source, ladder_rungs=len(targets),
                **{column: (targets[i] if i < len(targets) else np.nan) for i, column in enumerate(TARGET_COLUMNS)})
 
     risk = rules.direction_sign(side) * (entry.fill - stop.stop)
+    exits: dict[str, rules.Exit] = {}
     for rule in choices["exits"]:
         result = rules.EXIT_RULES[rule](bars, side, fill_bar=entry.fill_bar, fill=entry.fill, stop=stop.stop,
                                         targets=targets)
@@ -631,8 +740,9 @@ def _run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touc
             f"{slug}_max_rung": result.max_rung,
             f"{slug}_mfe_r": rules.direction_sign(side) * (result.mfe - entry.fill) / risk,
         })
+        exits[rule] = result
     row["traded"] = True
-    return row
+    return exits
 
 
 # ─── The run ──────────────────────────────────────────────────────────────
@@ -677,9 +787,11 @@ def _check_maps(maps: dict[str, dict[str, dict]], level_choice: str, ladder: str
 
 def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_dir: Path,
         argv: Optional[list[str]] = None, log=print, ladder: str = rules.LADDER_BRIEF, *,
-        trigger: str = rules.TRIGGER_BRIEF, levels: str = LEVELS_MAP) -> pd.DataFrame:
+        trigger: str = rules.TRIGGER_BRIEF, levels: str = LEVELS_MAP,
+        reentry: str = rules.REENTRY_NONE) -> pd.DataFrame:
     started = time.monotonic()
     _check_options(trigger, levels, ladder)
+    _check_reentry(reentry, choices)
     maps = read_maps(maps_path)
     _check_maps(maps, levels, ladder)
     # Sessions with bars whose level set a rule asked for and the map could not give.
@@ -689,6 +801,9 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
     midpoints_left_out = ({label: 0 for label in (*(label for label, _top, _bottom in MIDPOINT_RANGES),
                                                   PREMARKET_MIDPOINT)}
                           if ladder == rules.LADDER_BRIEF_PLUS_MIDS else None)
+    # Under a re-entry gate: the first attempts it named, the second rows written, and the
+    # second attempts a stage refused, by reason. Each named first attempt is in one of the two.
+    second_attempts = ({"gated": 0, "written": 0, "refused": {}} if reentry != rules.REENTRY_NONE else None)
     inputs: dict[str, str] = {}
     maps_files = sorted(Path(maps_path).glob("*.jsonl")) if Path(maps_path).is_dir() else [Path(maps_path)]
     for file in maps_files:
@@ -717,14 +832,14 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
             if status != MAP_OK:
                 for side in SIDES:
                     row = _empty_row(symbol, day, side, record, choices, touch_source, None, None, ladder,
-                                     trigger, levels)
+                                     trigger, levels, reentry)
                     row["skip_reason"] = status
                     rows.append(row)
                 continue
             if day not in sessions:
                 for side in SIDES:
                     row = _empty_row(symbol, day, side, record, choices, touch_source, None, None, ladder,
-                                     trigger, levels)
+                                     trigger, levels, reentry)
                     row["skip_reason"] = "no_bars"
                     rows.append(row)
                 continue
@@ -741,8 +856,17 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
                     if top is None or bottom is None:
                         midpoints_left_out[label] += 1
             for side in SIDES:
-                rows.append(_run_side(side_bars, side, record, choices, touch_source, flagged, ladder, trigger,
-                                      levels, triggers, level_set))
+                side_rows, refusal = _run_attempts(side_bars, side, record, choices, touch_source, flagged, ladder,
+                                                   trigger, levels, triggers, level_set, reentry)
+                rows.extend(side_rows)
+                if second_attempts is None:
+                    continue
+                if len(side_rows) == 2:
+                    second_attempts["gated"] += 1
+                    second_attempts["written"] += 1
+                elif refusal is not None:
+                    second_attempts["gated"] += 1
+                    second_attempts["refused"][refusal] = second_attempts["refused"].get(refusal, 0) + 1
     ledger = pd.DataFrame(rows)
     out_dir.mkdir(parents=True, exist_ok=True)
     ledger.to_csv(out_dir / "trades.csv", index=False)
@@ -753,11 +877,15 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
         "rules": choices, "ladder": ladder, "trigger": trigger, "levels": levels,
         "guides_unavailable_sessions": guides_unavailable if reads_level_set else None,
         "midpoints_left_out": midpoints_left_out,
+        "reentry": reentry, "second_attempts": second_attempts,
         "params": rules.PARAMS, "touch": touch_source,
         "inputs": inputs, "rows": int(len(ledger)), "traded_rows": int(ledger["traded"].sum()) if len(ledger) else 0,
         "wall_clock_s": round(elapsed, 3),
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    if second_attempts is not None:
+        log(f"second attempts under {reentry}: {second_attempts['gated']} gated, {second_attempts['written']} "
+            f"written, refused {json.dumps(second_attempts['refused'], sort_keys=True)}")
     log(f"wrote {len(ledger)} rows ({manifest['traded_rows']} traded) to {out_dir / 'trades.csv'} "
         f"in {elapsed:.1f}s")
     return ledger
@@ -845,6 +973,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="the rule that gives each side its trigger and stop (default: the map's own)")
     p.add_argument("--levels", default=LEVELS_MAP, choices=LEVEL_CHOICES,
                    help="the levels a rule may read: the map's levels and guides, or its extra entries too")
+    p.add_argument("--reentry", default=rules.REENTRY_NONE, choices=rules.REENTRY_RULES,
+                   help="whether a side may trade a second time, and after which first attempt (default: none)")
     p.add_argument("--out", required=True, type=Path, help="output directory for trades.csv and manifest.json")
     return p
 
@@ -859,7 +989,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         _parser().error("--exits names a rule twice")
     choices = {"entry": args.entry, "filter": args.filter, "stop": args.stop, "exits": exits}
     run(args.maps, args.bars_dir, choices, args.touch, args.out, argv=list(argv) if argv is not None else sys.argv[1:],
-        ladder=args.ladder, trigger=args.trigger, levels=args.levels)
+        ladder=args.ladder, trigger=args.trigger, levels=args.levels, reentry=args.reentry)
     return 0
 
 

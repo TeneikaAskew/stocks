@@ -14,7 +14,11 @@ it must hold the t1-or-loss-v1 and hold-v1 columns (``t1_or_loss_r``,
 built on one touch source is not read on another. ``--bars-dir``: the
 ``<SYMBOL>-YYYY-MM.parquet`` one-minute bars the ledger was built from, with
 ``volume``. A traded row whose fill bar is not in the bars, or opens at
-another price than the ledger's fill, stops the run.
+another price than the ledger's fill, stops the run. The readings describe a
+side's first attempt: a ledger with an ``attempt`` column holding anything
+but 1 (a second attempt's row, written under the trades command's
+``--reentry``) is refused by name. A ledger without the column (main's) is
+one attempt a side.
 
 Readings
 --------
@@ -595,6 +599,25 @@ def _months_with_history(days) -> set[str]:
     return months
 
 
+def check_first_attempts(ledger: pd.DataFrame, trades_path: Path) -> None:
+    """Refuse, by name, a ledger with a row that is not a first attempt. The
+    readings are of a side's first ten minutes in its trade; a second
+    attempt's row (the trades command's ``--reentry``) is another trade of
+    the same side, which this command was not built to read. A ledger with no
+    ``attempt`` column is one attempt a side."""
+    if "attempt" not in ledger.columns:
+        return
+    other = ledger[~(ledger["attempt"] == 1)]
+    if other.empty:
+        return
+    found = sorted(set(other["attempt"].astype(str)))
+    gates = (sorted(set(other["reentry_rule"].astype(str))) if "reentry_rule" in ledger.columns
+             else "no reentry_rule column")
+    raise ValueError(f"{trades_path}: the ledger holds {len(other)} row(s) whose attempt is not 1 (attempt "
+                     f"{found}, reentry_rule {gates}); the ten-minute readings describe a side's first attempt "
+                     "and do not read a ledger written under --reentry with a second attempt in it")
+
+
 def run(trades_path: Path, bars_dir: Path, touch: str, out_dir: Path, log=None) -> dict:
     if log is None:
         def log(message: str) -> None:
@@ -606,6 +629,7 @@ def run(trades_path: Path, bars_dir: Path, touch: str, out_dir: Path, log=None) 
     if missing:
         raise ValueError(f"{trades_path}: the ledger lacks {missing}; the ten-minute readings need the "
                          "t1-or-loss-v1 and hold-v1 columns of the trades command")
+    check_first_attempts(ledger, trades_path)
     traded = aggregate.traded_rows(ledger)
     sources = sorted(set(traded["touch_source"].astype(str)))
     if sources and sources != [touch]:
