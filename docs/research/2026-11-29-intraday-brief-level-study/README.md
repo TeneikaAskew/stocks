@@ -459,3 +459,57 @@ Morning touches (before 11:00 ET) of the cluster that holds the prior month's mi
 ### What has not been rerun
 
 Program experiments E-A (the monitor's exits in a common unit) and E-F need a replay of the signal monitor that produces exits. That code is [#2230](https://github.com/TeneikaAskew/stocks/pull/2230) and it has to be merged and deployed before either can run through the production replay path. Nothing about them is claimed here.
+
+## Addendum, 2026-12-12: the trigger, re-entry and ladder variants rerun under production's rules (appended; nothing above is rewritten)
+
+The 2026-12-10 addendum left three of this record's experiments unrun from repository commands: the alternative triggers (E3), re-entry after a stop (E8) and the denser ladders (E13). This addendum reports them rerun from commands on `main` ([#2239](https://github.com/TeneikaAskew/stocks/pull/2239), merged as `31fd09363`), under a decision rule frozen before the code existed (`docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md`, Design 5). The trades command gained `--trigger`, `--levels`, `--reentry` and five ladders; `aggregate --compare BASELINE` writes one `comparison.json` per comparison with the outcome `candidate`, `not a candidate` or `not evaluable`. The full tables, input hashes, commands and the ten `comparison.json` files are in the pull request's description and its first four comments; this addendum gives the outcomes and says where they differ from the text above. Figures are price on the chart only: no cost, fee or slippage is modelled.
+
+**What changed from the record's versions of these experiments.** Each variant is scored the way production trades: the confirmed-close entry (a session that opens through its trigger is not traded), the day-type filter, clean bars (`touch-extremes-v1`), and the same stop as the baseline it is compared with. The record scored them on a wider trade set (any-open entry, raw bars). One thing changes at a time against a clean baseline under the same stop.
+
+**Inputs.** The decision set is the 12-08 export of the 2026-12-10 addendum: the production bar export downloaded 2026-12-08 (432 monthly files) and the maps the repository's own `maps` command builds from it, 14,976 side-rows, sessions through 2026-12-07. The reconciliation set is the #2180 pin.
+
+**The frozen rule, in short.** A variant is a `candidate` only if all five hold: its ratchet R per day is above the baseline's and its R per trade is at or above the baseline's in each of 2017-2022 (condition 1), 2023-2025 (condition 2) and 2026 (condition 3); the per-date difference from 2023 is at least 2.58 standard errors above zero (condition 4); and R per day in ATR is above the baseline's in every period (condition 5). A variant with fewer than 100, 100 and 30 traded rows in the three periods (second attempts, for the re-entry comparisons) is `not evaluable`.
+
+### The two clean baselines
+
+Ratchet R per trade (standard error), then ratchet R per day.
+
+| Baseline | 2017-2022 | 2023-2025 | 2026 |
+|---|---|---|---|
+| Structural stop (2,077 / 1,155 / 377 trades) | +0.044 (0.027), +0.0221 per day | +0.074 (0.034), +0.0386 per day | +0.087 (0.062), +0.0467 per day |
+| Five-minute stop (same trades) | +0.115 (0.046), +0.0579 per day | -0.023 (0.060), -0.0119 per day | +0.164 (0.125), +0.0879 per day |
+
+Both baselines equal the ledgers the commands on `main` already wrote, on every column: the new options change nothing when they are not used.
+
+### The ten comparisons
+
+| # | Variant (one change against its baseline) | Outcome | Conditions 1 to 5 | Per-date difference from 2023: mean against the mean needed |
+|---|---|---|---|---|
+| 1 | Trigger: the nearest level of any kind, full ladder | **not a candidate** | none met | -0.0613 against +0.1368 |
+| 2 | Trigger: the nearest level at least a floor away, full ladder | **not a candidate** | none met | -0.0786 against +0.1318 |
+| 3 | Trigger: the nearest structural level, full ladder | **not a candidate** | none met | -0.1010 against +0.1449 |
+| 4 | Ladder: every level beyond the trigger (full) | **not a candidate** | none met | -0.0384 against +0.1089 |
+| 5 | Ladder: nearest level first | **not a candidate** | 1 and 3 met | -0.0517 against +0.0923 |
+| 6 | Ladder: the brief's targets plus ATR guides | **not a candidate** | 3 met | -0.0004 against +0.0375 |
+| 7 | Ladder: the brief's targets plus range midpoints | **not a candidate** | 3 met | -0.0132 against +0.0659 |
+| 8 | Ladder: the builder's targets without spacing | **not a candidate** | 1 met | -0.0424 against +0.0881 |
+| 9 | Re-entry after a stop, structural stop | **not evaluable** | 1, 2, 3 and 5 met | +0.0130 against +0.0221 |
+| 10 | Re-entry after a stop, five-minute stop | **not a candidate** | 2 and 5 met | +0.0985 against +0.1191 |
+
+**No candidate.** Nothing here proposes a change to production's trigger, ladder or entry count.
+
+- **Triggers (E3).** All three nearest-level triggers trade a nearer level, reach their first rung far more often (0.81, 0.80 and 0.85 of trades against 0.35 for the brief's trigger) and earn less per day in every period. Reaching a nearer first rung more often is not the same as earning more.
+- **Ladders (E13).** No denser ladder beats the brief's spaced targets. Adding ATR guides to the brief's targets is the closest to neutral (a per-date difference of -0.0004 R). The record's finding that the published ladder is as good as any denser one holds under production's rules.
+- **Re-entry (E8).** Under the structural stop the second attempts are positive in all three periods (+0.467, +0.358 and +0.345 R per trade) but there are only 36, 26 and 10 of them against the 100, 100 and 30 the rule requires, so the comparison is `not evaluable`: 1,370 first attempts met the gate and 72 second attempts were written (859 never crossed again, 321 crossed too late). Under the five-minute stop there are 829 second attempts and the comparison fails condition 1 (2017-2022) and condition 3 (2026), with the per-date difference at +0.0985 against the +0.1191 needed.
+
+### Where this differs from the text above
+
+1. **E3, E8 and E13 were scored on a wider trade set.** The record's figures include sessions that open through the trigger and raw bar prints. The outcomes above are for the trades production takes.
+2. **A defect in the record's ladder script (E13).** The script built the guide and midpoint ladders of every row from the PUT side's trigger, so on a CALL row a guide or midpoint lying between the two triggers became a rung below the CALL's own trigger. It touches CALL rows of the two "plus" ladders only: 68 of the record's 4,128 rows for the guides ladder and 1,971 for the midpoints ladder. The repository's rule was not changed to match it. Mean ratchet R over the record's 4,128 sides under the record's own settings: plus-guides +0.0618 in the record against +0.0516 under the repository's rule, plus-mids +0.0274 against +0.0460, nearest-first +0.0411 against +0.0372.
+3. **The record's rows reconcile.** Under the record's settings and the #2180 pin, every row of E3 (54,724 trigger, stop and rung-count comparisons, all equal), E13 (4,128 trades under each of three ladders) and E8 (105 of 108 second attempts equal, 3 on a flagged bar) is either reproduced or carries a named cause; none is unexplained (`tests/scripts/test_level_study_trades.py::test_variants_reconcile_with_record`).
+
+### What has not been rerun
+
+- E11 and E12: no saved definition of either exists, so neither can be rebuilt as a named rule. The spec leaves them out for that reason.
+- Program experiments E-A and E-F have not been run: they need the signal monitor's replay from [#2230](https://github.com/TeneikaAskew/stocks/pull/2230) (merged) to produce exits. Nothing about them is claimed here.
+- The repository's `maps` command still writes none of the twelve `extra` level names (2026-12-10 addendum, point 2), so `--levels map-and-extra` can read the census maps only; the nearest-level triggers and the full ladder above read the levels the repository's maps carry.

@@ -3,7 +3,7 @@ feat_id: FEAT-STRAT-001
 spec: docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md
 branch: feature/feat-strat-001-level-study-reruns
 pr: 2239
-status: ready
+status: done
 ---
 
 # The level study: E3, E8 and E13 rerun under production's rules, with the decision rule frozen first: implementation plan
