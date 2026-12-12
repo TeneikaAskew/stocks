@@ -3,7 +3,9 @@
 
 Spec: docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-rules.md
 (Design 1); the any-open entry and the ladders are the variants spec's
-(Design 2 and 3). Each rule is a pure function over one side's regular-session bars
+(Design 2 and 3); the level set and the trigger rules are the reruns spec's
+(docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md,
+Design 1 and 2). Each rule is a pure function over one side's regular-session bars
 and the side's map values, named by a string version it records on its
 result. Nothing here reads a database, a clock or a file; nothing in
 production imports this module (the study command under
@@ -25,7 +27,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Callable, Optional, Sequence
+from typing import Callable, Iterable, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -40,6 +42,10 @@ STOP_FIVE_MINUTE_FLOORED = "five-minute-floored-v1"
 EXIT_T1_OR_LOSS = "t1-or-loss-v1"
 EXIT_RATCHET = "ratchet-v1"
 EXIT_HOLD = "hold-v1"
+TRIGGER_BRIEF = "brief-trigger-v1"
+TRIGGER_NEAREST_ANY = "nearest-any-v1"
+TRIGGER_NEAREST_ANY_FLOORED = "nearest-any-floored-v1"
+TRIGGER_NEAREST_STRUCTURAL = "nearest-structural-v1"
 LADDER_BRIEF = "brief-v1"
 LADDER_GUIDES_ON_BLANK = "guides-on-blank-v1"
 
@@ -51,7 +57,14 @@ PARAMS = {
     "flat_range_atr": 0.5,       # ... with the range so far under this many ATR is late_and_flat
     "min_risk_atr": 0.10,        # five-minute stop: at least this far from the fill
     "ladder_max_rungs": 3,       # guides-on-blank: at most this many guides on a blank side
+    "trigger_min_atr": 0.10,     # nearest-any-floored: a level must be more than this far from the reference
 }
+
+# A price tolerance, not a parameter. A level is strictly beyond a price p by
+# a distance d when sign * (level - p) > d + LEVEL_TOLERANCE. Prices are
+# floats: 250.33 - 250.00 is 0.3300000000000125, so without the tolerance a
+# level exactly on a line in decimal would fall on its far side in binary.
+LEVEL_TOLERANCE = 1e-9
 
 SESSION_OPEN_MINUTE = 9 * 60 + 30
 
@@ -287,6 +300,159 @@ def stop_five_minute_floored(side: str, fill: float, group_extreme: float, atr: 
     return _stop_result(STOP_FIVE_MINUTE_FLOORED, side, fill, stop, atr)
 
 
+# --- The level set and the trigger rules -----------------------------------
+
+@dataclass(frozen=True)
+class LevelSet:
+    """The named prices a session's rules may read, merged at the cent.
+
+    ``levels`` is a tuple of ``(price, names)``, lowest price first: each
+    price is at the cent and ``names`` is the sorted tuple of the distinct
+    names at that cent. A session whose guides the map does not give in both
+    directions has no level set: ``LEVELS_UNAVAILABLE``, status
+    ``guides_unavailable`` and no level (CLAUDE.md 3.7: never a set built
+    without the guides).
+    """
+    status: str                 # ok | guides_unavailable
+    levels: tuple               # ((price, (name, ...)), ...), lowest price first
+
+    def __post_init__(self) -> None:
+        if self.status not in ("ok", "guides_unavailable"):
+            raise ValueError(f"a level set is ok or guides_unavailable, got {self.status!r}")
+        if self.status != "ok" and self.levels:
+            raise ValueError("an unavailable level set holds no level")
+
+
+LEVELS_UNAVAILABLE = LevelSet("guides_unavailable", ())
+
+
+def level_set(pairs: Iterable[tuple]) -> LevelSet:
+    """An ok ``LevelSet`` from ``(name, price)`` pairs: each price rounded to
+    the cent, the pairs at one cent merged into one level that keeps every
+    name. A price that is not finite or a name that is empty is refused."""
+    by_cent: dict = {}
+    for name, price in pairs:
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"a level needs a name, got {name!r}")
+        if price is None or isinstance(price, bool):
+            raise ValueError(f"level {name!r} has no finite price: {price!r}")
+        value = float(price)
+        if not math.isfinite(value):
+            raise ValueError(f"level {name!r} has no finite price: {price!r}")
+        by_cent.setdefault(round(value, 2), set()).add(name)
+    return LevelSet("ok", tuple((cent, tuple(sorted(names))) for cent, names in sorted(by_cent.items())))
+
+
+@dataclass(frozen=True)
+class Trigger:
+    rule: str
+    status: str                 # ok | no_trigger | no_stop | guides_unavailable
+    trigger: Optional[float]    # None when the rule has no trigger for the side
+    stop: Optional[float]       # None when the rule has no stop for the side
+    names: tuple                # the names at the trigger's cent; empty under brief-trigger-v1
+
+
+def _strictly_beyond(sign: int, level: float, price: float, distance: float = 0.0) -> bool:
+    """Whether *level* is more than *distance* beyond *price* in the direction
+    of *sign*, by the price tolerance."""
+    return sign * (level - price) > distance + LEVEL_TOLERANCE
+
+
+def _nearest_beyond(levels: Sequence[tuple], sign: int, price: float, distance: float = 0.0) -> Optional[tuple]:
+    """The ``(price, names)`` level nearest *price* among those strictly more
+    than *distance* beyond it in the direction of *sign*; None when there is
+    none."""
+    beyond = [level for level in levels if _strictly_beyond(sign, level[0], price, distance)]
+    if not beyond:
+        return None
+    return min(beyond, key=lambda level: sign * (level[0] - price))
+
+
+def _is_structural(name: str) -> bool:
+    """A prior day, week, month, quarter or year high, low or close: a name
+    that begins P and ends H, L or C, the premarket pair (PMK_H, PMK_L)
+    excluded."""
+    return name.startswith("P") and not name.startswith("PMK") and name.endswith(("H", "L", "C"))
+
+
+def _trigger_nearest(rule: str, side: str, *, reference: Optional[float], atr: Optional[float],
+                     levels: Optional[LevelSet], min_atr: float, structural_only: bool) -> Trigger:
+    """The scan the nearest-level triggers share. The trigger is the level
+    nearest the reference among those strictly more than *min_atr* ATR beyond
+    it in the side's direction; the stop is the same on the other side of the
+    reference, so a CALL's stop is the PUT's trigger under the same rule.
+    With *structural_only* both are taken from the levels that carry at least
+    one structural name."""
+    sign = direction_sign(side)
+    if levels is None:
+        raise ValueError(f"{rule} needs a level set")
+    if levels.status != "ok":
+        return Trigger(rule, "guides_unavailable", None, None, ())
+    if reference is None or not math.isfinite(reference):
+        raise ValueError("reference must be a finite price")
+    if atr is None or not math.isfinite(atr) or atr <= 0:
+        raise ValueError("atr must be a positive finite value")
+    candidates = [level for level in levels.levels
+                  if not structural_only or any(_is_structural(name) for name in level[1])]
+    distance = min_atr * atr
+    ahead = _nearest_beyond(candidates, sign, reference, distance)
+    behind = _nearest_beyond(candidates, -sign, reference, distance)
+    stop = None if behind is None else behind[0]
+    if ahead is None:
+        return Trigger(rule, "no_trigger", None, stop, ())
+    if behind is None:
+        return Trigger(rule, "no_stop", ahead[0], None, ahead[1])
+    return Trigger(rule, "ok", ahead[0], stop, ahead[1])
+
+
+def trigger_brief(side: str, *, reference: Optional[float], atr: Optional[float], levels: Optional[LevelSet],
+                  map_trigger: Optional[float], map_stop: Optional[float]) -> Trigger:
+    """Rule brief-trigger-v1: the map's trigger and stop, unchanged and not
+    rounded. ``no_trigger`` when the map gives the side no trigger. A map
+    with a trigger and no stop is ``ok`` with the stop None: the stop rule is
+    where such a side is skipped. The level set, the reference and the ATR
+    are never read."""
+    direction_sign(side)
+    if map_trigger is None or not math.isfinite(map_trigger):
+        return Trigger(TRIGGER_BRIEF, "no_trigger", map_trigger, map_stop, ())
+    return Trigger(TRIGGER_BRIEF, "ok", map_trigger, map_stop, ())
+
+
+def trigger_nearest_any(side: str, *, reference: Optional[float], atr: Optional[float],
+                        levels: Optional[LevelSet], map_trigger: Optional[float],
+                        map_stop: Optional[float]) -> Trigger:
+    """Rule nearest-any-v1: the trigger is the level nearest the reference
+    strictly beyond it in the trade's direction, the stop the level nearest
+    the reference strictly on the other side. ``no_trigger`` with no level
+    beyond the reference (the stop, when there is one, is still returned),
+    ``no_stop`` with a trigger and no level on the other side,
+    ``guides_unavailable`` when the level set is given as unavailable. The
+    map's own trigger and stop are never read."""
+    return _trigger_nearest(TRIGGER_NEAREST_ANY, side, reference=reference, atr=atr, levels=levels,
+                            min_atr=0.0, structural_only=False)
+
+
+def trigger_nearest_any_floored(side: str, *, reference: Optional[float], atr: Optional[float],
+                                levels: Optional[LevelSet], map_trigger: Optional[float],
+                                map_stop: Optional[float]) -> Trigger:
+    """Rule nearest-any-floored-v1: nearest-any-v1 among the levels strictly
+    more than PARAMS['trigger_min_atr'] ATR from the reference, on both
+    sides of it."""
+    return _trigger_nearest(TRIGGER_NEAREST_ANY_FLOORED, side, reference=reference, atr=atr, levels=levels,
+                            min_atr=PARAMS["trigger_min_atr"], structural_only=False)
+
+
+def trigger_nearest_structural(side: str, *, reference: Optional[float], atr: Optional[float],
+                               levels: Optional[LevelSet], map_trigger: Optional[float],
+                               map_stop: Optional[float]) -> Trigger:
+    """Rule nearest-structural-v1: nearest-any-v1 over the levels that carry
+    a prior-period high, low or close name. A cent such a name shares with
+    another name counts, and the trigger's names are every name at its
+    cent."""
+    return _trigger_nearest(TRIGGER_NEAREST_STRUCTURAL, side, reference=reference, atr=atr, levels=levels,
+                            min_atr=0.0, structural_only=True)
+
+
 # ─── Ladders ──────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
@@ -450,3 +616,12 @@ ENTRY_RULES = {ENTRY_CONFIRMED_CLOSE: entry_confirmed_close,
 FILTER_RULES = {FILTER_DAY_TYPE: filter_day_type}
 STOP_RULES = {STOP_STRUCTURAL: stop_structural, STOP_FIVE_MINUTE_FLOORED: stop_five_minute_floored}
 LADDER_RULES = {LADDER_BRIEF: ladder_brief, LADDER_GUIDES_ON_BLANK: ladder_guides_on_blank}
+
+TriggerRule = Callable[..., Trigger]
+
+TRIGGER_RULES: dict[str, TriggerRule] = {
+    TRIGGER_BRIEF: trigger_brief,
+    TRIGGER_NEAREST_ANY: trigger_nearest_any,
+    TRIGGER_NEAREST_ANY_FLOORED: trigger_nearest_any_floored,
+    TRIGGER_NEAREST_STRUCTURAL: trigger_nearest_structural,
+}

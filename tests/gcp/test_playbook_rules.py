@@ -328,6 +328,224 @@ class TestLadders:
             rules.ladder_brief("CALL", trigger=math.nan, targets=[101.0], guides=None)
 
 
+# --- 1d. The level set and the trigger rules -------------------------------
+# Spec: docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md (Design 1 and 2).
+
+NEAREST_RULES = ("nearest-any-v1", "nearest-any-floored-v1", "nearest-structural-v1")
+
+# One written list around a reference of 100.0; the nearest level each way is 100.4 and 99.6.
+WRITTEN_LEVELS = (("PDL", 98.0), ("PWL", 99.2), ("PDO", 99.6), ("PDC", 100.4), ("PDH", 101.0), ("PWH", 102.5))
+
+
+def _trigger(rule: str, side: str, levels, *, reference=100.0, atr=2.0, map_trigger=None,
+             map_stop=None) -> rules.Trigger:
+    return rules.TRIGGER_RULES[rule](side, reference=reference, atr=atr, levels=levels,
+                                     map_trigger=map_trigger, map_stop=map_stop)
+
+
+class TestLevelSet:
+    def test_rounds_each_price_to_the_cent_and_orders_lowest_first(self):
+        ls = rules.level_set([("PDH", 101.2349), ("PDL", 99.0061), ("PDC", 100.5)])
+        assert ls.status == "ok"
+        assert ls.levels == ((99.01, ("PDL",)), (100.5, ("PDC",)), (101.23, ("PDH",)))
+        assert all(price == round(price, 2) for price, _names in ls.levels)
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            ls.status = "guides_unavailable"
+        assert rules.level_set([]) == rules.LevelSet("ok", ())
+        assert rules.LEVELS_UNAVAILABLE == rules.LevelSet("guides_unavailable", ())
+        assert rules.LEVEL_TOLERANCE == 1e-9
+
+    def test_two_names_at_one_cent_are_one_level_with_both_names(self):
+        ls = rules.level_set([("PWO", 99.996), ("PDH", 100.004)])
+        assert ls.levels == ((100.0, ("PDH", "PWO")),)
+        # A name given twice at one cent is one name; the names are sorted whatever the order given.
+        ls = rules.level_set([("PWO", 100.0), ("PDH", 100.004), ("PWO", 99.996), ("CWO", 100.0)])
+        assert ls.levels == ((100.0, ("CWO", "PDH", "PWO")),)
+        # A cent apart is two levels.
+        ls = rules.level_set([("PDH", 100.004), ("PWO", 100.006)])
+        assert ls.levels == ((100.0, ("PDH",)), (100.01, ("PWO",)))
+
+    def test_refuses_a_non_finite_price_or_an_empty_name(self):
+        for price in (math.nan, math.inf, -math.inf, None):
+            with pytest.raises(ValueError):
+                rules.level_set([("PDH", 100.0), ("PDL", price)])
+        for name in ("", None):
+            with pytest.raises(ValueError):
+                rules.level_set([("PDH", 100.0), (name, 99.0)])
+        # A status that is neither of the two is not a level set, and an unavailable set holds no level.
+        with pytest.raises(ValueError):
+            rules.LevelSet("unknown", ())
+        with pytest.raises(ValueError):
+            rules.LevelSet("guides_unavailable", ((100.0, ("PDH",)),))
+
+
+class TestTriggerRules:
+    def test_rule_versions_and_registration(self):
+        assert rules.TRIGGER_BRIEF == "brief-trigger-v1"
+        assert rules.TRIGGER_NEAREST_ANY == "nearest-any-v1"
+        assert rules.TRIGGER_NEAREST_ANY_FLOORED == "nearest-any-floored-v1"
+        assert rules.TRIGGER_NEAREST_STRUCTURAL == "nearest-structural-v1"
+        assert set(rules.TRIGGER_RULES) == {"brief-trigger-v1", "nearest-any-v1", "nearest-any-floored-v1",
+                                            "nearest-structural-v1"}
+        assert rules.PARAMS["trigger_min_atr"] == 0.10
+        levels = rules.level_set(WRITTEN_LEVELS)
+        for name in rules.TRIGGER_RULES:
+            assert _trigger(name, "CALL", levels, map_trigger=100.5, map_stop=99.5).rule == name
+
+    def test_brief_trigger_returns_the_maps_trigger_and_stop_unchanged(self):
+        levels = rules.level_set(WRITTEN_LEVELS)
+        t = _trigger("brief-trigger-v1", "CALL", levels, map_trigger=138.0875, map_stop=137.4321)
+        # Not rounded to the cent, and not the nearest level of the set.
+        assert t.status == "ok" and t.trigger == 138.0875 and t.stop == 137.4321 and t.names == ()
+        # It reads neither the level set, the reference nor the ATR.
+        t = _trigger("brief-trigger-v1", "PUT", rules.LEVELS_UNAVAILABLE, reference=None, atr=None,
+                     map_trigger=138.0875, map_stop=139.5)
+        assert t.status == "ok" and t.trigger == 138.0875 and t.stop == 139.5 and t.names == ()
+        t = _trigger("brief-trigger-v1", "CALL", None, map_trigger=138.0875, map_stop=137.0)
+        assert t.status == "ok" and t.trigger == 138.0875
+        # A map with no trigger for the side.
+        t = _trigger("brief-trigger-v1", "CALL", levels, map_trigger=None, map_stop=137.0)
+        assert t.status == "no_trigger" and t.trigger is None and t.stop == 137.0 and t.names == ()
+        assert _trigger("brief-trigger-v1", "CALL", levels, map_trigger=math.nan, map_stop=137.0).status == "no_trigger"
+        # A map with a trigger and no stop is still ok: the stop rule is where such a side is skipped.
+        t = _trigger("brief-trigger-v1", "CALL", levels, map_trigger=138.0875, map_stop=None)
+        assert t.status == "ok" and t.trigger == 138.0875 and t.stop is None
+
+    def test_nearest_any_takes_the_nearest_level_strictly_beyond_the_reference_each_way(self):
+        levels = rules.level_set(WRITTEN_LEVELS)
+        call = _trigger("nearest-any-v1", "CALL", levels)
+        assert call.status == "ok" and call.trigger == 100.4 and call.stop == 99.6 and call.names == ("PDC",)
+        put = _trigger("nearest-any-v1", "PUT", levels)
+        assert put.status == "ok" and put.trigger == 99.6 and put.stop == 100.4 and put.names == ("PDO",)
+        # The map's own trigger and stop are not read.
+        again = _trigger("nearest-any-v1", "CALL", levels, map_trigger=101.0, map_stop=98.0)
+        assert (again.trigger, again.stop) == (100.4, 99.6)
+        # The reference is where the distances are measured from.
+        moved = _trigger("nearest-any-v1", "CALL", levels, reference=100.7)
+        assert (moved.trigger, moved.stop, moved.names) == (101.0, 100.4, ("PDH",))
+
+    def test_a_level_exactly_at_the_reference_is_neither_trigger_nor_stop(self):
+        levels = rules.level_set([("PDL", 99.5), ("PDC", 100.0), ("PDH", 100.5)])
+        for rule in ("nearest-any-v1", "nearest-structural-v1"):
+            call = _trigger(rule, "CALL", levels)
+            assert (call.status, call.trigger, call.stop) == ("ok", 100.5, 99.5), rule
+            put = _trigger(rule, "PUT", levels)
+            assert (put.status, put.trigger, put.stop) == ("ok", 99.5, 100.5), rule
+        # A reference that prints as the level's price and differs in its last binary digits is at it.
+        call = _trigger("nearest-any-v1", "CALL", levels, reference=100.0 + 1e-10)
+        assert (call.trigger, call.stop) == (100.5, 99.5)
+        call = _trigger("nearest-any-v1", "CALL", levels, reference=100.0 - 1e-10)
+        assert (call.trigger, call.stop) == (100.5, 99.5)
+        # A reference a real distance from the level is not: 100.0 is then the CALL's stop.
+        call = _trigger("nearest-any-v1", "CALL", levels, reference=100.004)
+        assert (call.trigger, call.stop) == (100.5, 100.0)
+
+    def test_names_at_the_trigger_are_every_name_at_its_cent(self):
+        levels = rules.level_set([("PDC", 100.401), ("CWO", 100.399), ("PDH", 101.0), ("PDO", 99.6), ("PMK_L", 99.6)])
+        call = _trigger("nearest-any-v1", "CALL", levels)
+        assert call.trigger == 100.4 and call.names == ("CWO", "PDC")
+        put = _trigger("nearest-any-v1", "PUT", levels)
+        assert put.trigger == 99.6 and put.names == ("PDO", "PMK_L")
+        # The names are the trigger's, never the stop's.
+        assert call.stop == 99.6 and "PDO" not in call.names
+
+    def test_floored_leaves_out_a_level_exactly_trigger_min_atr_from_the_reference(self):
+        # 0.10 ATR of 3.30 is 0.33 in decimal. In binary 250.33 - 250.00 is 0.3300000000000125,
+        # which a bare ">" puts beyond the line: the rule's price tolerance is what keeps it out.
+        assert 250.33 - 250.00 > 0.10 * 3.30 and 250.00 - 249.67 > 0.10 * 3.30
+        levels = rules.level_set([("PDL", 249.66), ("PWL", 249.67), ("PDH", 250.33), ("PWH", 250.34)])
+        call = _trigger("nearest-any-floored-v1", "CALL", levels, reference=250.00, atr=3.30)
+        assert (call.status, call.trigger, call.stop, call.names) == ("ok", 250.34, 249.66, ("PWH",))
+        put = _trigger("nearest-any-floored-v1", "PUT", levels, reference=250.00, atr=3.30)
+        assert (put.status, put.trigger, put.stop, put.names) == ("ok", 249.66, 250.34, ("PDL",))
+        # The same list without the minimum distance.
+        call = _trigger("nearest-any-v1", "CALL", levels, reference=250.00, atr=3.30)
+        assert (call.trigger, call.stop) == (250.33, 249.67)
+        put = _trigger("nearest-any-v1", "PUT", levels, reference=250.00, atr=3.30)
+        assert (put.trigger, put.stop) == (249.67, 250.33)
+        # The minimum distance scales with the ATR: at an ATR of 3.20 the line is 0.32 and 250.33 is beyond it.
+        call = _trigger("nearest-any-floored-v1", "CALL", levels, reference=250.00, atr=3.20)
+        assert (call.trigger, call.stop) == (250.33, 249.67)
+
+    def test_structural_reads_only_prior_period_high_low_and_close_names(self):
+        others = ("PMK_H", "PMK_L", "PDO", "CWH", "parent_bar_high", "GAP_H_2026-01-05", "ATR guide")
+        for name in ("PDH", "PWL", "PMC", "PQH", "PYC"):
+            levels = rules.level_set([(name, 101.0), ("PDO", 100.5), ("PDL", 99.0)])
+            t = _trigger("nearest-structural-v1", "CALL", levels)
+            assert (t.status, t.trigger, t.names) == ("ok", 101.0, (name,)), name
+        for name in others:
+            levels = rules.level_set([(name, 100.5), (name, 99.5)])
+            t = _trigger("nearest-structural-v1", "CALL", levels)
+            assert (t.status, t.trigger, t.stop) == ("no_trigger", None, None), name
+            assert _trigger("nearest-any-v1", "CALL", levels).trigger == 100.5
+        # Each way, the nearer levels that carry no structural name are passed over.
+        pairs = [(name, round(100.1 + 0.1 * i, 2)) for i, name in enumerate(others)] + [("PDH", 100.9)]
+        pairs += [("PMK_L", 99.9), ("ATR guide", 99.8), ("PDO", 99.7), ("PWL", 99.3)]
+        levels = rules.level_set(pairs)
+        call = _trigger("nearest-structural-v1", "CALL", levels)
+        assert (call.status, call.trigger, call.stop, call.names) == ("ok", 100.9, 99.3, ("PDH",))
+        put = _trigger("nearest-structural-v1", "PUT", levels)
+        assert (put.status, put.trigger, put.stop, put.names) == ("ok", 99.3, 100.9, ("PWL",))
+        assert _trigger("nearest-any-v1", "CALL", levels).trigger == 100.1
+        # A cent shared by a structural name and another name is structural, and every name is kept.
+        levels = rules.level_set([("PDO", 100.5), ("PDC", 100.5), ("PDH", 101.0), ("PDL", 99.0)])
+        t = _trigger("nearest-structural-v1", "CALL", levels)
+        assert (t.trigger, t.names) == (100.5, ("PDC", "PDO"))
+
+    def test_no_trigger_no_stop_and_guides_unavailable(self):
+        below = rules.level_set([("PDL", 98.0), ("PDC", 99.0)])
+        t = _trigger("nearest-any-v1", "CALL", below)
+        # No level beyond the reference: no trigger. The stop there is, is still returned.
+        assert (t.status, t.trigger, t.stop, t.names) == ("no_trigger", None, 99.0, ())
+        t = _trigger("nearest-any-v1", "PUT", below)
+        assert (t.status, t.trigger, t.stop, t.names) == ("no_stop", 99.0, None, ("PDC",))
+        above = rules.level_set([("PDH", 101.0)])
+        t = _trigger("nearest-any-v1", "CALL", above)
+        assert (t.status, t.trigger, t.stop, t.names) == ("no_stop", 101.0, None, ("PDH",))
+        for rule in NEAREST_RULES:
+            t = _trigger(rule, "CALL", rules.level_set([]))
+            assert (t.status, t.trigger, t.stop, t.names) == ("no_trigger", None, None, ()), rule
+        # Under the minimum distance a level inside it is no level: 0.10 ATR of 2.0 is 0.20.
+        near = rules.level_set([("PDH", 100.15), ("PDL", 99.0)])
+        t = _trigger("nearest-any-floored-v1", "CALL", near)
+        assert (t.status, t.trigger, t.stop) == ("no_trigger", None, 99.0)
+        assert _trigger("nearest-any-v1", "CALL", near).status == "ok"
+        # A level set given as unavailable is never a trigger, whatever the map's own trigger is.
+        for rule in NEAREST_RULES:
+            for side in ("CALL", "PUT"):
+                t = _trigger(rule, side, rules.LEVELS_UNAVAILABLE, map_trigger=101.0, map_stop=99.0)
+                assert (t.rule, t.status, t.trigger, t.stop, t.names) == (rule, "guides_unavailable", None, None, ())
+
+    @pytest.mark.parametrize("rule", NEAREST_RULES)
+    def test_the_call_stop_is_the_put_trigger_under_the_same_rule(self, rule):
+        pairs = [("PDL", 98.0), ("PWL", 99.2), ("PDO", 99.6), ("ATR guide", 99.95), ("PMK_H", 100.05),
+                 ("PDC", 100.4), ("PDH", 101.0), ("PWH", 102.5)]
+        levels = rules.level_set(pairs)
+        call, put = _trigger(rule, "CALL", levels), _trigger(rule, "PUT", levels)
+        assert call.status == "ok" and put.status == "ok"
+        assert call.stop == put.trigger and put.stop == call.trigger
+        expected = {"nearest-any-v1": (100.05, 99.95), "nearest-any-floored-v1": (100.4, 99.6),
+                    "nearest-structural-v1": (100.4, 99.2)}[rule]
+        assert (call.trigger, call.stop) == expected
+
+    def test_refuses_a_missing_reference_or_atr(self):
+        levels = rules.level_set(WRITTEN_LEVELS)
+        for rule in NEAREST_RULES:
+            for reference in (None, math.nan, math.inf):
+                with pytest.raises(ValueError):
+                    _trigger(rule, "CALL", levels, reference=reference)
+            for atr in (None, math.nan, math.inf, 0.0, -1.0):
+                with pytest.raises(ValueError):
+                    _trigger(rule, "CALL", levels, atr=atr)
+            # A nearest rule called without a level set is a caller's error, not an unavailable set.
+            with pytest.raises(ValueError):
+                _trigger(rule, "CALL", None)
+            with pytest.raises(ValueError):
+                _trigger(rule, "LONG", levels)
+            # An unavailable set is answered before the reference or the ATR is read.
+            assert _trigger(rule, "CALL", rules.LEVELS_UNAVAILABLE, reference=None, atr=None).status == "guides_unavailable"
+
+
 # ─── 2. Filter: day-type-v1 ────────────────────────────────────────────────
 
 class TestFilterDayType:
