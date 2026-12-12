@@ -414,9 +414,13 @@ def _ranges(record: dict) -> list[tuple[str, Optional[float], Optional[float]]]:
     record's ``levels`` (the first entry of a name; never from ``extra``) and
     the premarket range from ``pre_high`` and ``pre_low``. An end the record
     does not carry is None: the rule leaves that midpoint out and the run
-    counts it."""
+    counts it. A record with no ``levels`` key is refused by name: an absent
+    key is a malformed map, not a session without ranges."""
+    if "levels" not in record:
+        raise ValueError(f"{record.get('symbol')} {record.get('day')}: map record lacks 'levels', "
+                         f"which {rules.LADDER_BRIEF_PLUS_MIDS} reads its ranges from")
     by_name: dict[str, Optional[float]] = {}
-    for item in record.get("levels") or []:
+    for item in record["levels"]:
         if isinstance(item, dict) and "name" in item:
             by_name.setdefault(item["name"], item.get("price"))
     ranges = [(label, by_name.get(top), by_name.get(bottom)) for label, top, bottom in MIDPOINT_RANGES]

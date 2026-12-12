@@ -1060,6 +1060,11 @@ def test_brief_plus_mids_runs_without_guides_and_counts_the_midpoints_it_left_ou
     # Any other ladder counts none.
     _, other = _run_trades(tmp_path / "other", maps=maps, bars=bars, ladder="brief-plus-guides-v1")
     assert other["midpoints_left_out"] is None
+    # A record with no levels key at all is refused by name: an absent key is not an empty list.
+    keyless = dict(records[0])
+    del keyless["levels"]
+    with pytest.raises(ValueError, match="ABC.*lacks 'levels'.*brief-plus-mids-v1"):
+        trades._ranges(keyless)
 
 
 def test_builder_unspaced_reads_targets_unspaced_and_names_a_blank_side(tmp_path):
@@ -2648,7 +2653,8 @@ def _assert_variants_explained(entries: list[dict], e3_unlisted: Counter) -> Non
 VARIANT_DAY = "2026-11-17"
 # A CALL trigger at 100.5 and a PUT trigger at 99.0 with a guide (100.0) and the premarket
 # midpoint (99.9) between them, and a guide (101.5) beyond the CALL trigger.
-BETWEEN_THE_TRIGGERS = {"guides": {"up": [100.0, 101.5], "down": [98.5]}, "pre_high": 100.4, "pre_low": 99.4}
+BETWEEN_THE_TRIGGERS = {"guides": {"up": [100.0, 101.5], "down": [98.5]}, "pre_high": 100.4, "pre_low": 99.4,
+                        "levels": []}
 
 
 def _written_tape(root: Path, rows: list, record: dict) -> ScratchTape:
@@ -2678,7 +2684,7 @@ def test_ladder_from_put_trigger_is_the_records_ladder_on_a_call(tmp_path):
         assert not ladder_from_put_trigger_differs(record, "CALL", ladder)
     # Nothing between the triggers: the two ladders are one and the condition does not hold.
     beyond = _map("ABC", VARIANT_DAY, CALL_SIDE, PUT_SIDE, guides={"up": [101.5], "down": [98.5]},
-                  pre_high=101.5, pre_low=100.5)
+                  pre_high=101.5, pre_low=100.5, levels=[])
     assert _call_ladder(beyond, mids, 100.5).targets == (101.0, 102.0, 103.0)
     assert not any(ladder_from_put_trigger_differs(beyond, "CALL", ladder) for ladder in PUT_TRIGGER_LADDERS)
     with pytest.raises(ValueError, match="without both triggers"):
