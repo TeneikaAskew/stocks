@@ -10,6 +10,7 @@ when they are unset.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import hashlib
@@ -19,6 +20,7 @@ import os
 from collections import Counter
 from pathlib import Path
 from typing import Optional
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -1788,6 +1790,21 @@ def _counting_bars(bars: rules.SideBars) -> rules.SideBars:
     return dataclasses.replace(bars, minute=np.arange(len(bars)))
 
 
+def _tape_bars(causes, tape: ScratchTape, day: str) -> tuple[rules.SideBars, int]:
+    """One day's bars for a rerun under *causes*, and their flagged bar-side count: the command's
+    session, or the stored bars through 15:59 ET under half_day_after_close; the clipped high and
+    low under flagged_bar; each bar's index for its minute under bar_index_entry_minute."""
+    clipped = "flagged_bar" in causes
+    through_1559 = "half_day_after_close" in causes
+    frame = tape.day(day, clipped) if through_1559 else tape.session(day, clipped)
+    bars, flagged = _side_bars(frame)
+    if clipped:
+        flagged = len(tape.clipped_sides(day, through_1559=through_1559))
+    if "bar_index_entry_minute" in causes:
+        bars = _counting_bars(bars)
+    return bars, flagged
+
+
 def rerun_side(causes, tape: ScratchTape, record: dict, side: str) -> dict:
     """The command's ledger row for one side (trades.run_side: the module's rules in the command's
     order) with each deviation in *causes* applied together: half_day_after_close reads the day's
@@ -1800,17 +1817,9 @@ def rerun_side(causes, tape: ScratchTape, record: dict, side: str) -> dict:
     unknown = causes - set(CAUSES)
     if unknown:
         raise ValueError(f"unknown causes {sorted(unknown)}")
-    day = record["day"]
-    clipped = "flagged_bar" in causes
-    through_1559 = "half_day_after_close" in causes
-    frame = tape.day(day, clipped) if through_1559 else tape.session(day, clipped)
-    bars, flagged = _side_bars(frame)
-    if clipped:
-        flagged = len(tape.clipped_sides(day, through_1559=through_1559))
+    bars, flagged = _tape_bars(causes, tape, record["day"])
     if "opened_through" in causes:
         bars = _without_opening_gap(bars, side, record["sides"][side]["trigger"])
-    if "bar_index_entry_minute" in causes:
-        bars = _counting_bars(bars)
     row = trades.run_side(bars, side, record, CHOICES, "raw", flagged)
     brief_stop = record["sides"][side]["stop"]
     if "structural_floor" not in causes or row["entry_status"] != "entered" or brief_stop is None:
@@ -2196,3 +2205,673 @@ def test_record_output_fixtures_match_their_provenance():
     assert int((e8["first_ratchet_r"] <= -0.999).sum()) == 78
     assert provenance["fixtures"][RECORD_E8.name]["rows_after_a_first_attempt_at_or_below_minus_0.999"] == 78
     assert (e8["first_ratchet_r"] < 0).all()          # the record's gate: a losing first ratchet exit
+
+
+# --- 10. The new rules against the record's outputs (the reruns spec, Design 6) ---
+#
+# done_when item 6 of the reruns spec, in three parts, each against a fixture of section 9:
+#
+#   E3 prices           over the census maps under --levels map-and-extra, on every side the record
+#                       lists: each nearest-level rule's trigger and stop (to the price tolerance)
+#                       and the full ladder's rung count on that trigger; under brief-trigger-v1
+#                       the map's own trigger and stop and the full ladder's rung count on it.
+#                       This part reads the maps only. It has no named cause: a side that differs
+#                       fails.
+#   E13 ladders         each of the record's 4,128 trades under nearest-first-v1 (level set
+#                       map-and-extra, as the record's nearest level was read), brief-plus-guides-v1
+#                       and brief-plus-mids-v1: the record's entry minute, risk in ATR, ratchet R
+#                       (within R_TOLERANCE) and rungs reached.
+#   E8 second attempts  the record's 4,128 sides under --reentry after-losing-ratchet-v1 and
+#                       brief-v1: each of the record's 108 second attempts with its entry minute,
+#                       risk, ratchet R and rungs reached, after a first attempt with the record's
+#                       entry minute, ratchet R, rungs reached and ratchet exit bar; and no attempt
+#                       2 row on a side the record gives none.
+#
+# E13 and E8 run the module's own rules (trades.run_side_attempts: trigger, entry, filter, stop,
+# ladder, exits, second attempt, in the command's order) over the record's bars, raw, with the
+# structural stop and confirmed-close-any-open-v1: the scratch had no opening-gap check, which
+# section 8 reproduces with its opened_through cause and this section with the entry rule itself.
+# The record's max_rung is its shared rung counter at the bar its last open exit mode closed, which
+# is hold-v1's count (trades.RUNG_COLUMNS), not the ratchet's.
+#
+# A row that differs from the record is explained as in section 8: by the smallest set of named
+# causes whose deviations, applied together in one rerun, reproduce the record's row. Each cause
+# is a difference between the record's scratch and the repository's rules, with a condition read
+# from the inputs (the map, the stored bars, the record's own row) and never from the size of the
+# difference; only causes whose condition holds are tried. A row no set reproduces fails, and so
+# does a row two sets of the smallest size reproduce. There is no cause for the rest.
+#
+#   half_day_after_close    as section 8: session_close is 13:00 ET; rerun through 15:59 ET
+#   structural_floor        as section 8: an attempt's risk in the record is 0.10 ATR; rerun with
+#                           the structural stop moved to at least 0.10 ATR from the fill. exp3.py
+#                           floors every attempt from its own fill, so here the deviation is the
+#                           stop rule floored (the module's own floor, five-minute-floored-v1's,
+#                           taken from the brief's stop), which a second attempt meets again
+#   flagged_bar             as section 8: a flagged bar-side through 15:59 ET; rerun on the clipped
+#                           bars
+#   bar_index_entry_minute  as section 8: the session is missing a bar; rerun counting bars
+#   ladder_from_put_trigger a CALL side under brief-plus-guides-v1 or brief-plus-mids-v1 whose
+#                           ladder built from the PUT side's trigger is not the ladder built from
+#                           its own; rerun with the ladder rule given the PUT side's trigger
+#
+# ladder_from_put_trigger is a defect of the record's script, not a choice of its simulator, and
+# the record's E13 means for these two ladders carry it. exp3.py builds a side's guides beyond the
+# trigger (guides_beyond), its midpoints beyond the trigger (sess50) and the order of both merged
+# ladders (sp_guides, sp_sess50) in its output loop, from the variable tg. tg is assigned in the
+# entry loop above it, which runs the CALL and then the PUT, so in the output loop it is the PUT
+# side's trigger for every row of the day. On a CALL row a guide or midpoint between the two
+# triggers therefore becomes a rung below the CALL's own trigger, which the first bar at or above
+# it counts as reached. The record's spaced and nearest-first ladders are built in the entry loop
+# with the side's own trigger and are not touched, so nearest-first-v1 and E8 (brief-v1) never
+# meet this cause, and no PUT row does. The repository's rules take the side's own trigger: the
+# record's row is reproduced only by giving the rule the PUT trigger, and the rule is not changed.
+
+VARIANT_CHOICES = dict(CHOICES, entry="confirmed-close-any-open-v1")
+LADDER_FROM_PUT_TRIGGER = "ladder_from_put_trigger"
+VARIANT_CAUSES = ("half_day_after_close", "structural_floor", "flagged_bar", "bar_index_entry_minute",
+                  LADDER_FROM_PUT_TRIGGER)
+PUT_TRIGGER_LADDERS = (rules.LADDER_BRIEF_PLUS_GUIDES, rules.LADDER_BRIEF_PLUS_MIDS)
+E3_LEVELS = "map-and-extra"
+E13_LEVELS = {"nearest-first-v1": "map-and-extra", "brief-plus-guides-v1": "map", "brief-plus-mids-v1": "map"}
+E8_GATE = "after-losing-ratchet-v1"
+EQUAL = "equal"
+E8_SECOND = "E8 second attempts"
+E8_NO_SECOND = "E8 sides the record gives no second attempt"
+
+
+def _floored_structural_stop(side: str, fill: float, brief_stop: float, atr: float) -> rules.Stop:
+    """The structural_floor deviation as a stop rule: the brief's stop moved to at least
+    SCRATCH_MIN_RISK_ATR from the fill, by the module's own floor (five-minute-floored-v1's, taken
+    from the brief's stop where that rule takes the group's extreme). exp3.py applies its MINRISK to
+    every attempt from that attempt's fill, and so does this."""
+    assert rules.PARAMS["min_risk_atr"] == SCRATCH_MIN_RISK_ATR
+    floored = rules.stop_five_minute_floored(side, fill=fill, group_extreme=brief_stop, atr=atr)
+    return dataclasses.replace(floored, rule=rules.STOP_STRUCTURAL)
+
+
+def _call_ladder(record: dict, ladder: str, trigger: float, rule=None) -> rules.Ladder:
+    """The CALL side's ladder under *ladder* on *trigger*, from the inputs the command gives the
+    rule (the map's targets, guides and range ends; these two rules read no level set)."""
+    rule = rule or rules.LADDER_RULES[ladder]
+    return rule("CALL", trigger=float(trigger), targets=trades._targets(record["sides"]["CALL"]),
+                guides=trades._guides(record, "CALL"), levels=None,
+                ranges=trades._ranges(record) if ladder == rules.LADDER_BRIEF_PLUS_MIDS else None, unspaced=None)
+
+
+def ladder_from_put_trigger_differs(record: dict, side: str, ladder: str) -> bool:
+    """ladder_from_put_trigger's condition, read from the map alone: a CALL side under one of the
+    two ladders the record's output loop built from tg, whose ladder from the PUT side's trigger is
+    not its ladder from its own."""
+    if side != "CALL" or ladder not in PUT_TRIGGER_LADDERS:
+        return False
+    triggers = {name: record["sides"][name]["trigger"] for name in trades.SIDES}
+    if None in triggers.values():   # exp3.py skips a day without both triggers: it has no row here
+        raise ValueError(f"{record['symbol']} {record['day']}: a record row on a day without both triggers")
+    return _call_ladder(record, ladder, triggers["PUT"]) != _call_ladder(record, ladder, triggers["CALL"])
+
+
+@contextlib.contextmanager
+def _ladder_rule_from_put_trigger(record: dict, ladder: str):
+    """The ladder_from_put_trigger deviation: the module's own *ladder* rule, called with the PUT
+    side's trigger in place of the trigger the command passes it."""
+    real, put = rules.LADDER_RULES[ladder], float(record["sides"]["PUT"]["trigger"])
+
+    def from_put_trigger(side, *, trigger, **inputs):
+        return real(side, trigger=put, **inputs)
+
+    with mock.patch.dict(rules.LADDER_RULES, {ladder: from_put_trigger}):
+        yield
+
+
+def rerun_variant(causes, tape: ScratchTape, record: dict, side: str, *, ladder: str, levels: str = "map",
+                  reentry: str = "none") -> list[dict]:
+    """The command's rows for one side (trades.run_side_attempts: the module's rules in the
+    command's order, one row or two) under VARIANT_CHOICES and the *ladder*, *levels* and *reentry*
+    given, with each deviation in *causes* applied together."""
+    causes = frozenset([causes] if isinstance(causes, str) else causes)
+    unknown = causes - set(VARIANT_CAUSES)
+    if unknown:
+        raise ValueError(f"unknown causes {sorted(unknown)}")
+    bars, flagged = _tape_bars(causes, tape, record["day"])
+    with contextlib.ExitStack() as deviations:
+        if "structural_floor" in causes:
+            deviations.enter_context(mock.patch.object(rules, "stop_structural", _floored_structural_stop))
+        if LADDER_FROM_PUT_TRIGGER in causes:
+            if side != "CALL" or ladder not in PUT_TRIGGER_LADDERS:
+                raise ValueError(f"{LADDER_FROM_PUT_TRIGGER} is a deviation of a CALL side under {PUT_TRIGGER_LADDERS}")
+            deviations.enter_context(_ladder_rule_from_put_trigger(record, ladder))
+        rows, _refusal = trades.run_side_attempts(bars, side, record, VARIANT_CHOICES, "raw", flagged, ladder,
+                                                  levels=levels, reentry=reentry)
+    return rows
+
+
+def variant_conditions(tape: ScratchTape, record: dict, side: str, ladder: str, record_risks_atr) -> list[str]:
+    """The causes whose condition holds for one side, in VARIANT_CAUSES order: section 8's for the
+    day's bars (the opening-gap one left out: the entry rule here has no gap check),
+    structural_floor when one of the record's attempts on the side (*record_risks_atr*, each
+    attempt's risk in ATR as the record wrote it) is at the scratch's floor, and
+    ladder_from_put_trigger's from the map."""
+    holds = set(applicable_causes(tape, record, side, None))
+    if any(abs(float(risk) - SCRATCH_MIN_RISK_ATR) <= FLOOR_TOLERANCE for risk in record_risks_atr):
+        holds.add("structural_floor")
+    if ladder_from_put_trigger_differs(record, side, ladder):
+        holds.add(LADDER_FROM_PUT_TRIGGER)
+    return [cause for cause in VARIANT_CAUSES if cause in holds]
+
+
+def explain_variant(rerun, reproduces, conditions) -> dict:
+    """One side against the record: the command's rows (``rerun(())``), whether they are the
+    record's (``reproduces``), and when they are not, the causes whose condition holds
+    (``conditions()``) and the smallest sets of them whose rerun reproduces the record, tried by
+    size as section 8 tries them. ``cause_set`` is () for an equal row, the one smallest set for an
+    explained row, and None for a row with none or with more than one."""
+    command = rerun(())
+    if reproduces(command):
+        return {"command": command, "applicable": [], "reruns": {}, "candidates": [], "cause_set": ()}
+    applicable = conditions()
+    reruns: dict[tuple, list] = {}
+    candidates: list[tuple] = []
+    for size in range(1, len(applicable) + 1):
+        for combo in itertools.combinations(applicable, size):
+            reruns[combo] = rerun(combo)
+            if reproduces(reruns[combo]):
+                candidates.append(combo)
+        if candidates:
+            break
+    return {"command": command, "applicable": applicable, "reruns": reruns, "candidates": candidates,
+            "cause_set": candidates[0] if len(candidates) == 1 else None}
+
+
+def variant_label(entry: dict) -> str:
+    if entry["cause_set"] is None:
+        return "AMBIGUOUS" if entry["candidates"] else "UNEXPLAINED"
+    return "+".join(entry["cause_set"]) or EQUAL
+
+
+def _attempt_is(row: dict, entry_min, risk_atr, ratchet_r, max_rung) -> bool:
+    """Whether a ledger row is a traded attempt with the record's entry minute, risk in ATR (to
+    FLOOR_TOLERANCE, the record's ten significant digits), ratchet R (to R_TOLERANCE) and rungs
+    reached (hold-v1's count against the record's max_rung)."""
+    return bool(row["traded"]) and all(trades._close(theirs, mine, tolerance) for theirs, mine, tolerance in (
+        (entry_min, row["entry_min"], 0), (risk_atr, row["risk_atr"], FLOOR_TOLERANCE),
+        (ratchet_r, row["ratchet_r"], trades.R_TOLERANCE), (max_rung, row[trades.RUNG_COLUMNS["max_rung"]], 0)))
+
+
+def _tapes(maps: dict, bars_dir: Path) -> dict[str, ScratchTape]:
+    return {symbol: ScratchTape(bars_dir, symbol, {day: record["atr"] for day, record in days.items()})
+            for symbol, days in maps.items()}
+
+
+def _of_sessions(frame: pd.DataFrame, maps: dict) -> pd.DataFrame:
+    """The rows of a record fixture on the sessions of *maps*."""
+    keep = [symbol in maps and day in maps[symbol] for symbol, day in zip(frame["symbol"], frame["day"])]
+    return frame[keep].reset_index(drop=True)
+
+
+# E3 prices.
+
+def e3_full_ladder_rungs(record: dict, side: str, trigger: float, levels: rules.LevelSet) -> int:
+    """The rung count of full-v1 on *trigger* over the session's level set; 0 when no level lies
+    beyond the trigger (the record's script wrote that as a ladder of no rungs)."""
+    ladder = rules.LADDER_RULES[rules.LADDER_FULL](side, trigger=float(trigger),
+                                                   targets=trades._targets(record["sides"][side]), guides=None,
+                                                   levels=levels)
+    if ladder.status not in ("ok", "no_targets"):
+        raise ValueError(f"{record['symbol']} {record['day']} {side}: full-v1 is {ladder.status}")
+    return len(ladder.targets)
+
+
+def reconcile_e3(e3: pd.DataFrame, maps: dict) -> tuple[list[dict], Counter]:
+    """One entry per side and rule the record lists (its part, key, label and, when it differs,
+    what the record holds and what the rules give), and the count, by rule and reason, of the
+    sides of *maps* the record does not list: a rule that gives the side no trigger or no stop
+    (the record's script wrote a side only with both), or ``listed_by_neither`` for nothing; a
+    side the rule gives both that the record lacks is counted as ``NOT_IN_THE_RECORD``."""
+    listed = set()
+    entries = []
+    sessions: dict[tuple, tuple] = {}
+    for theirs in e3.itertuples(index=False):
+        record = maps[theirs.symbol][theirs.day]
+        at = (theirs.symbol, theirs.day, theirs.rule)
+        if at not in sessions:
+            sessions[at] = trades.side_triggers(record, theirs.rule, E3_LEVELS, rules.LADDER_FULL)
+        triggers, levels = sessions[at]
+        own = triggers[theirs.side]
+        listed.add((theirs.symbol, theirs.day, theirs.side, theirs.rule))
+        mine = {"status": own.status, "trigger": own.trigger, "stop": own.stop, "n_rungs": None}
+        same = own.status == "ok" and own.trigger is not None and own.stop is not None
+        if same:
+            mine["n_rungs"] = e3_full_ladder_rungs(record, theirs.side, own.trigger, levels)
+            same = (trades._close(theirs.trigger, own.trigger, trades.PRICE_TOLERANCE)
+                    and trades._close(theirs.stop, own.stop, trades.PRICE_TOLERANCE)
+                    and mine["n_rungs"] == theirs.n_rungs)
+        entries.append({"part": f"E3 {theirs.rule}", "key": (theirs.symbol, theirs.day, theirs.side),
+                        "cause_set": () if same else None, "candidates": [], "applicable": [],
+                        "record": f"trigger {theirs.trigger:g} stop {theirs.stop:g} rungs {theirs.n_rungs}",
+                        "command": [" ".join(f"{name} {value}" for name, value in mine.items())]})
+    unlisted: Counter = Counter()
+    for symbol in sorted(maps):
+        for day, record in sorted(maps[symbol].items()):
+            for rule in sorted(rules.TRIGGER_RULES):
+                missing = [side for side in trades.SIDES if (symbol, day, side, rule) not in listed]
+                if not missing:
+                    continue
+                triggers, _levels = trades.side_triggers(record, rule, E3_LEVELS, rules.LADDER_FULL)
+                for side in missing:
+                    own = triggers[side]
+                    if own.status != "ok":
+                        why = own.status                      # no_trigger | no_stop | guides_unavailable
+                    elif own.stop is None:
+                        why = "no_stop"                       # brief-trigger-v1: a map trigger with no map stop
+                    else:
+                        why = "NOT_IN_THE_RECORD"
+                    unlisted[(rule, why)] += 1
+    return entries, unlisted
+
+
+# E13 ladders.
+
+def reconcile_e13(e13: pd.DataFrame, maps: dict, tapes: dict) -> list[dict]:
+    entries = []
+    for theirs in e13.itertuples(index=False):
+        tape, record = tapes[theirs.symbol], maps[theirs.symbol][theirs.day]
+
+        def rerun(causes, theirs=theirs, tape=tape, record=record):
+            return rerun_variant(causes, tape, record, theirs.side, ladder=theirs.rule, levels=E13_LEVELS[theirs.rule])
+
+        def reproduces(rows, theirs=theirs):
+            return len(rows) == 1 and _attempt_is(rows[0], theirs.entry_min, theirs.risk_atr, theirs.ratchet_r,
+                                                  theirs.max_rung)
+
+        def conditions(theirs=theirs, tape=tape, record=record):
+            return variant_conditions(tape, record, theirs.side, theirs.rule, [theirs.risk_atr])
+
+        entry = explain_variant(rerun, reproduces, conditions)
+        entry.update(part=f"E13 {theirs.rule}", key=(theirs.symbol, theirs.day, theirs.side),
+                     record_r=float(theirs.ratchet_r),
+                     record=_describe_attempt(theirs.entry_min, theirs.risk_atr, theirs.ratchet_r, theirs.max_rung))
+        entries.append(entry)
+    return entries
+
+
+# E8 second attempts.
+
+def reconcile_e8(e8: pd.DataFrame, expected: pd.DataFrame, maps: dict, tapes: dict) -> list[dict]:
+    """One entry per side of *expected* (the record's trades): a side with a second attempt in the
+    record against the command's two rows, and a side without one against the command writing no
+    attempt 2 row."""
+    seconds = {(row.symbol, row.day, row.side): row for row in e8.itertuples(index=False)}
+    entries = []
+    for first in expected.itertuples(index=False):
+        key = (first.symbol, first.day, first.side)
+        theirs = seconds.get(key)
+        tape, record = tapes[first.symbol], maps[first.symbol][first.day]
+        # Each attempt's risk in ATR as the record wrote it: the first's from the columns of
+        # section 8 (fill and stop a risk apart), the second's from its own row.
+        risks = [rules.direction_sign(first.side) * (first.fill - first.stop) / first.atr]
+        if theirs is not None:
+            risks.append(theirs.risk_atr)
+
+        def rerun(causes, first=first, tape=tape, record=record):
+            return rerun_variant(causes, tape, record, first.side, ladder=rules.LADDER_BRIEF, reentry=E8_GATE)
+
+        def reproduces(rows, theirs=theirs):
+            if theirs is None:
+                return len(rows) == 1
+            if len(rows) != 2:
+                return False
+            began, again = rows
+            return (bool(began["traded"]) and trades._close(theirs.first_entry_min, began["entry_min"], 0)
+                    and trades._close(theirs.first_ratchet_r, began["ratchet_r"], trades.R_TOLERANCE)
+                    and trades._close(theirs.first_max_rung, began[trades.RUNG_COLUMNS["max_rung"]], 0)
+                    and trades._close(theirs.first_exit_bar, began["ratchet_exit_bar"], 0)
+                    and again["attempt"] == 2
+                    and _attempt_is(again, theirs.entry_min, theirs.risk_atr, theirs.ratchet_r, theirs.max_rung))
+
+        def conditions(first=first, tape=tape, record=record, risks=risks):
+            return variant_conditions(tape, record, first.side, rules.LADDER_BRIEF, risks)
+
+        entry = explain_variant(rerun, reproduces, conditions)
+        if theirs is None:
+            entry.update(part=E8_NO_SECOND, key=key, record="no second attempt")
+        else:
+            entry.update(part=E8_SECOND, key=key, record=(
+                _describe_attempt(theirs.entry_min, theirs.risk_atr, theirs.ratchet_r, theirs.max_rung)
+                + f", after a first attempt: entry_min {theirs.first_entry_min:g} ratchet "
+                  f"{theirs.first_ratchet_r:+.3f} rung {theirs.first_max_rung:g} exit bar {theirs.first_exit_bar:g}"))
+        entries.append(entry)
+    return entries
+
+
+# The report.
+
+def _describe_attempt(entry_min, risk_atr, ratchet_r, max_rung) -> str:
+    return f"entry_min {entry_min:g} risk {risk_atr:.6f} ATR ratchet {ratchet_r:+.3f} rung {max_rung:g}"
+
+
+def _describe_rows(rows: list) -> str:
+    """The command's rows for a side, as the record's columns."""
+    said = []
+    for row in rows:
+        if isinstance(row, str):
+            said.append(row)
+        elif not row["traded"]:
+            said.append(f"attempt {row['attempt']} not traded ({row['entry_status']}/{row['skip_reason']})")
+        else:
+            said.append(f"attempt {row['attempt']} "
+                        + _describe_attempt(row["entry_min"], row["risk_atr"], row["ratchet_r"],
+                                            row[trades.RUNG_COLUMNS["max_rung"]])
+                        + f" exit bar {row['ratchet_exit_bar']:g} ladder {row['ladder_rungs']:g} rungs")
+    return "; ".join(said)
+
+
+def variant_counts(entries: list[dict]) -> dict[str, dict[str, int]]:
+    """The count of sides per part and label: ``equal``, each cause set, UNEXPLAINED, AMBIGUOUS."""
+    counts: dict[str, Counter] = {}
+    for entry in entries:
+        counts.setdefault(entry["part"], Counter())[variant_label(entry)] += 1
+    return {part: dict(sorted(by_label.items())) for part, by_label in counts.items()}
+
+
+def variant_lines(entries: list[dict], explained: bool = True) -> list[str]:
+    """One block per side that differs from the record (with *explained* false, only the sides no
+    single smallest cause set explains)."""
+    lines = []
+    for entry in entries:
+        label = variant_label(entry)
+        if label == EQUAL or (not explained and entry["cause_set"] is not None):
+            continue
+        symbol, day, side = entry["key"]
+        line = (f"{label} | {entry['part']} | {symbol} {day} {side}"
+                f" | conditions {','.join(entry['applicable']) or 'none'}"
+                f"\n    record  {entry['record']}"
+                f"\n    command {_describe_rows(entry['command'])}")
+        for combo, rows in entry.get("reruns", {}).items():
+            if len(combo) == 1 or combo in entry["candidates"]:
+                line += f"\n    rerun {'+'.join(combo):45s} {_describe_rows(rows)}"
+        if len(entry["candidates"]) > 1:
+            line += "\n    reproduced equally by: " + " or ".join("+".join(c) for c in entry["candidates"])
+        lines.append(line)
+    return lines
+
+
+def variant_report(entries: list[dict], e3_unlisted: Counter) -> str:
+    head = []
+    for part, by_label in variant_counts(entries).items():
+        total = sum(by_label.values())
+        differ = total - by_label.get(EQUAL, 0)
+        head.append(f"{part}: {total} compared, {by_label.get(EQUAL, 0)} equal, {differ} differ"
+                    + ("; per cause set: " + ", ".join(f"{label} {n}" for label, n in by_label.items()
+                                                       if label != EQUAL) if differ else ""))
+    head.append("E3 sides of the maps the record does not list, by rule and the rule's reason: "
+                + ", ".join(f"{rule} {why} {n}" for (rule, why), n in sorted(e3_unlisted.items())))
+    # For the reader, not asserted: what each ladder's mean is in the record and under the module's
+    # rule as this section runs it (raw bars, no deviation), over the same sides.
+    for rule in RECORD_E13_ROWS:
+        rows = [entry for entry in entries if entry["part"] == f"E13 {rule}"]
+        traded = [entry["command"][0]["ratchet_r"] for entry in rows
+                  if len(entry["command"]) == 1 and entry["command"][0]["traded"]]
+        if rows and traded:
+            head.append(f"E13 {rule} mean ratchet R: the record's {len(rows)} rows "
+                        f"{np.mean([entry['record_r'] for entry in rows]):+.4f}; the command's {len(traded)} traded "
+                        f"rows of them, with no deviation, {np.mean(traded):+.4f}")
+    return "\n".join(head + variant_lines(entries)) + "\n"
+
+
+def reconcile_variants(maps_path: Path, bars_dir: Path, whole: bool) -> tuple[list[dict], Counter]:
+    """The three parts over the sessions of *maps_path*: every entry (E3, E13, E8, in that order)
+    and E3's count of unlisted sides. With *whole*, the fixtures must hold no row outside the
+    maps; otherwise their rows on the maps' sessions are read."""
+    maps = trades.read_maps(maps_path)
+    e3, e13, e8 = (_record_fixture(path) for path in (RECORD_E3, RECORD_E13, RECORD_E8))
+    expected = pd.read_csv(EXPECTED, comment="#", dtype={"day": str})
+    cut = [_of_sessions(frame, maps) for frame in (e3, e13, e8, expected)]
+    if whole:
+        assert [len(frame) for frame in cut] == [len(e3), len(e13), len(e8), len(expected)] == [54724, 12384, 108, 4128]
+    e3, e13, e8, expected = cut
+    check_record_stops(expected, maps)
+    tapes = _tapes(maps, bars_dir)
+    e3_entries, e3_unlisted = reconcile_e3(e3, maps)
+    return e3_entries + reconcile_e13(e13, maps, tapes) + reconcile_e8(e8, expected, maps, tapes), e3_unlisted
+
+
+def _assert_variants_explained(entries: list[dict], e3_unlisted: Counter) -> None:
+    unexplained = variant_lines(entries, explained=False)
+    assert unexplained == [], (f"{len(unexplained)} sides no single smallest cause set explains:\n"
+                               + "\n".join(unexplained))
+    stray = {key: n for key, n in e3_unlisted.items() if key[1] == "NOT_IN_THE_RECORD"}
+    assert stray == {}, f"sides a trigger rule gives a trigger and a stop that the record does not list: {stray}"
+
+
+# The written sessions: each deviation of this section on bars written by hand (section 7a's).
+
+VARIANT_DAY = "2026-11-17"
+# A CALL trigger at 100.5 and a PUT trigger at 99.0 with a guide (100.0) and the premarket
+# midpoint (99.9) between them, and a guide (101.5) beyond the CALL trigger.
+BETWEEN_THE_TRIGGERS = {"guides": {"up": [100.0, 101.5], "down": [98.5]}, "pre_high": 100.4, "pre_low": 99.4}
+
+
+def _written_tape(root: Path, rows: list, record: dict) -> ScratchTape:
+    _maps, bars = _write_inputs(root, {(record["symbol"], record["day"]): rows}, [record])
+    return ScratchTape(bars, record["symbol"], {record["day"]: record["atr"]})
+
+
+def test_ladder_from_put_trigger_is_the_records_ladder_on_a_call(tmp_path):
+    """exp3.py's output loop filters and orders the guides and the midpoints against tg, the PUT
+    side's trigger: on a CALL the guide and the midpoint between the two triggers are rungs under
+    the CALL's own trigger. The condition is read from the map; the deviation is the module's rule
+    on the PUT trigger."""
+    record = _map("ABC", VARIANT_DAY, CALL_SIDE, PUT_SIDE, **BETWEEN_THE_TRIGGERS)
+    guides, mids = PUT_TRIGGER_LADDERS
+    # The module's rules on the side's own trigger, and exp3.py's lists on tg = 99.0:
+    #   sorted(set(spaced + [p for p in guides if p - tg > 1e-9]), key=lambda p: p - tg)
+    #   sorted(set(spaced + [p for p in sess50 if p - tg > 1e-9]), key=lambda p: p - tg)
+    assert _call_ladder(record, guides, 100.5).targets == (101.5, 102.0, 103.0)
+    assert _call_ladder(record, mids, 100.5).targets == (102.0, 103.0)
+    for ladder, from_put in ((guides, (100.0, 101.5, 102.0, 103.0)), (mids, (99.9, 102.0, 103.0))):
+        with _ladder_rule_from_put_trigger(record, ladder):
+            assert _call_ladder(record, ladder, 100.5, rule=rules.LADDER_RULES[ladder]).targets == from_put
+        assert _call_ladder(record, ladder, 100.5, rule=rules.LADDER_RULES[ladder]).targets != from_put  # put back
+        assert ladder_from_put_trigger_differs(record, "CALL", ladder)
+        assert not ladder_from_put_trigger_differs(record, "PUT", ladder)
+    for ladder in (rules.LADDER_BRIEF, rules.LADDER_NEAREST_FIRST, rules.LADDER_FULL):
+        assert not ladder_from_put_trigger_differs(record, "CALL", ladder)
+    # Nothing between the triggers: the two ladders are one and the condition does not hold.
+    beyond = _map("ABC", VARIANT_DAY, CALL_SIDE, PUT_SIDE, guides={"up": [101.5], "down": [98.5]},
+                  pre_high=101.5, pre_low=100.5)
+    assert _call_ladder(beyond, mids, 100.5).targets == (101.0, 102.0, 103.0)
+    assert not any(ladder_from_put_trigger_differs(beyond, "CALL", ladder) for ladder in PUT_TRIGGER_LADDERS)
+    with pytest.raises(ValueError, match="without both triggers"):
+        ladder_from_put_trigger_differs(_map("ABC", VARIANT_DAY, CALL_SIDE, dict(PUT_SIDE, trigger=None)), "CALL", mids)
+
+    # Over a session: the CALL fills at 100.7 (minute 10) and one print at 10:20 reaches T1 102.0.
+    # The command counts that rung; from the PUT trigger the fill bar is already past the rung at
+    # 99.9, so the hold counts two and the ratchet, at the fill from its first bar, is out at 09:41.
+    tape = _written_tape(tmp_path, _wick_to_t1_session(), record)
+    (command,) = rerun_variant((), tape, record, "CALL", ladder=mids)
+    (deviated,) = rerun_variant(LADDER_FROM_PUT_TRIGGER, tape, record, "CALL", ladder=mids)
+    assert (command["ladder_rungs"], command["hold_max_rung"], command["ratchet_exit_bar"]) == (2, 1, 51)
+    assert (deviated["ladder_rungs"], deviated["hold_max_rung"], deviated["ratchet_exit_bar"]) == (3, 2, 11)
+    assert (command["entry_min"], command["fill"]) == (deviated["entry_min"], deviated["fill"]) == (10, 100.7)
+    assert LADDER_FROM_PUT_TRIGGER in variant_conditions(tape, record, "CALL", mids, [command["risk_atr"]])
+    assert LADDER_FROM_PUT_TRIGGER not in variant_conditions(tape, record, "CALL", rules.LADDER_BRIEF, [0.6])
+    for side, ladder in (("PUT", mids), ("CALL", rules.LADDER_BRIEF)):   # not a deviation of these
+        with pytest.raises(ValueError, match=LADDER_FROM_PUT_TRIGGER):
+            rerun_variant(LADDER_FROM_PUT_TRIGGER, tape, record, side, ladder=ladder)
+    with pytest.raises(ValueError, match="unknown causes"):
+        rerun_variant("opened_through", tape, record, "CALL", ladder=mids)
+
+
+def test_the_structural_floor_is_taken_from_each_attempts_own_fill(tmp_path):
+    """exp3.py floors every attempt's stop from that attempt's fill (MINRISK 0.10 ATR). At ATR 2.0
+    with the brief's stop at 100.55: the first attempt (fill 100.7, 0.075 ATR) is floored to 100.5,
+    and the second (fill 100.8, 0.125 ATR) keeps the brief's stop."""
+    first = _floored_structural_stop("CALL", 100.7, 100.55, 2.0)
+    second = _floored_structural_stop("CALL", 100.8, 100.55, 2.0)
+    assert (first.rule, first.status, first.stop) == (rules.STOP_STRUCTURAL, "ok", pytest.approx(100.5))
+    assert first.risk_atr == pytest.approx(0.10) and second.stop == 100.55 and second.risk_atr == pytest.approx(0.125)
+
+    record = _map("ABC", VARIANT_DAY, dict(CALL_SIDE, stop=100.55), PUT_SIDE)
+    tape = _written_tape(tmp_path, _stopped_then_back(), record)
+    run = {"ladder": rules.LADDER_BRIEF, "reentry": E8_GATE}
+    command = rerun_variant((), tape, record, "CALL", **run)
+    floored = rerun_variant("structural_floor", tape, record, "CALL", **run)
+    assert [row["attempt"] for row in command] == [row["attempt"] for row in floored] == [1, 2]
+    assert [row["risk_atr"] for row in command] == pytest.approx([0.075, 0.125])
+    assert [row["risk_atr"] for row in floored] == pytest.approx([0.10, 0.125])
+    assert [row["stop"] for row in floored] == pytest.approx([100.5, 100.55])
+    assert rules.stop_structural("CALL", fill=100.7, brief_stop=100.55, atr=2.0).stop == 100.55   # put back
+    # The condition is the record's own risk at the floor, on either attempt.
+    assert "structural_floor" in variant_conditions(tape, record, "CALL", rules.LADDER_BRIEF, [0.10, 0.125])
+    assert "structural_floor" in variant_conditions(tape, record, "CALL", rules.LADDER_BRIEF, [0.3, 0.10])
+    assert "structural_floor" not in variant_conditions(tape, record, "CALL", rules.LADDER_BRIEF, [0.075, 0.125])
+
+
+def test_a_flagged_bar_explains_a_variant_row(tmp_path):
+    """flagged_bar on the parts of this section, which the six committed sessions do not show:
+    a ladder row whose rungs were reached by a print the scratch clip removed, and a side whose
+    first attempt was stopped by one, so that the record has no second attempt."""
+    # E13: one print at 10:20 reaches the guide 101.5 and T1 102.0; clipped, it reaches neither.
+    wick = _map("ABC", VARIANT_DAY, CALL_SIDE, PUT_SIDE, guides={"up": [101.5], "down": [98.5]})
+    tape = _written_tape(tmp_path / "wick", _wick_to_t1_session(), wick)
+    e13 = pd.DataFrame([{"symbol": "ABC", "day": VARIANT_DAY, "side": "CALL", "rule": rules.LADDER_BRIEF_PLUS_GUIDES,
+                         "entry_min": 10, "risk_atr": 0.6, "ratchet_r": 0.0, "max_rung": 0}])
+    (entry,) = reconcile_e13(e13, {"ABC": {VARIANT_DAY: wick}}, {"ABC": tape})
+    assert variant_label(entry) == "flagged_bar" and entry["applicable"] == ["flagged_bar"]
+    assert [row["hold_max_rung"] for row in entry["command"]] == [2]
+    assert [row["hold_max_rung"] for row in entry["reruns"][("flagged_bar",)]] == [0]
+    # The same row with the rungs the command counts is the record's without a cause.
+    (entry,) = reconcile_e13(e13.assign(max_rung=2), {"ABC": {VARIANT_DAY: wick}}, {"ABC": tape})
+    assert variant_label(entry) == EQUAL
+    # A row no deviation reproduces is unexplained, and the assertion fails on it.
+    (entry,) = reconcile_e13(e13.assign(max_rung=1), {"ABC": {VARIANT_DAY: wick}}, {"ABC": tape})
+    assert variant_label(entry) == "UNEXPLAINED" and entry["cause_set"] is None
+    with pytest.raises(AssertionError, match="1 sides no single smallest cause set explains"):
+        _assert_variants_explained([entry], Counter())
+
+    # E8: the print at 09:50 stops the first attempt and the tape comes back; clipped, it does not.
+    back = _map("ABC", VARIANT_DAY, CALL_SIDE, PUT_SIDE)
+    tape = _written_tape(tmp_path / "back", _stopped_then_back(), back)
+    first = pd.DataFrame([{"symbol": "ABC", "day": VARIANT_DAY, "side": "CALL", "fill": 100.7, "stop": 99.5,
+                           "atr": 2.0}])
+    none = _record_fixture(RECORD_E8).iloc[:0]
+    (entry,) = reconcile_e8(none, first, {"ABC": {VARIANT_DAY: back}}, {"ABC": tape})
+    assert (entry["part"], variant_label(entry)) == (E8_NO_SECOND, "flagged_bar")
+    assert [row["attempt"] for row in entry["command"]] == [1, 2]
+    assert [row["attempt"] for row in entry["reruns"][("flagged_bar",)]] == [1]
+    # The record's second attempt, as the command writes it: the first out at the stop at 09:50
+    # (-1 R, no rung), the second from 09:55 at 100.8, 1.3 from the stop, to T1 and the close
+    # ((102.1 - 100.8) / 1.3 = +1.0 R, one rung).
+    second = pd.DataFrame([{"symbol": "ABC", "day": VARIANT_DAY, "side": "CALL", "entry_min": 25, "risk_atr": 0.65,
+                            "ratchet_r": 1.0, "max_rung": 1, "first_entry_min": 10,
+                            "first_ratchet_r": -1.0, "first_max_rung": 0, "first_exit_bar": 20}])
+    (entry,) = reconcile_e8(second, first, {"ABC": {VARIANT_DAY: back}}, {"ABC": tape})
+    assert (entry["part"], variant_label(entry)) == (E8_SECOND, EQUAL)
+    for column, other in (("entry_min", 30), ("risk_atr", 0.66), ("max_rung", 2), ("first_exit_bar", 21),
+                          ("first_max_rung", 1), ("first_ratchet_r", -0.5), ("first_entry_min", 15)):
+        (entry,) = reconcile_e8(second.assign(**{column: other}), first, {"ABC": {VARIANT_DAY: back}}, {"ABC": tape})
+        assert variant_label(entry) == "UNEXPLAINED", column
+
+
+def test_explain_variant_takes_the_one_smallest_cause_set():
+    """A row is explained by the single smallest set of applicable causes whose rerun is the
+    record's: a larger set is not tried once a smaller one reproduces, two of one size are
+    ambiguous, none is unexplained, and a cause whose condition does not hold is never tried."""
+    def explain(reproducing: set, applicable=("a", "b", "c")):
+        tried = []
+
+        def rerun(causes):
+            tried.append(tuple(causes))
+            return tuple(causes)
+
+        entry = explain_variant(rerun, lambda rows: rows in reproducing, lambda: list(applicable))
+        return variant_label(entry), tried
+
+    assert explain({()}) == (EQUAL, [()])
+    assert explain({("b",), ("a", "b")}) == ("b", [(), ("a",), ("b",), ("c",)])
+    assert explain({("a", "c")})[0] == "a+c"
+    assert explain({("a",), ("c",)})[0] == "AMBIGUOUS"
+    assert explain({("a", "b"), ("b", "c")})[0] == "AMBIGUOUS"
+    label, tried = explain(set())
+    assert label == "UNEXPLAINED" and len(tried) == 8      # the command's row and every set of the three
+    assert explain({("c",)}, applicable=("a", "b")) == ("UNEXPLAINED", [(), ("a",), ("b",), ("a", "b")])
+
+
+def test_an_e3_side_that_differs_or_is_missing_from_the_record_fails():
+    """E3 has no named cause: a listed side with another trigger, stop or rung count is
+    unexplained, and a side a rule gives a trigger and a stop that the record lacks is counted as
+    not in the record. Either fails the assertion."""
+    maps = trades.read_maps(RECONCILE / "maps")
+    e3 = _of_sessions(_record_fixture(RECORD_E3), maps)
+    entries, unlisted = reconcile_e3(e3, maps)
+    _assert_variants_explained(entries, unlisted)
+    for column, moved in (("trigger", e3["trigger"].iloc[0] + 0.01), ("stop", e3["stop"].iloc[0] - 0.01),
+                          ("n_rungs", e3["n_rungs"].iloc[0] + 1)):
+        changed = e3.copy()
+        changed.loc[0, column] = moved
+        entries, unlisted = reconcile_e3(changed, maps)
+        assert [variant_label(entry) for entry in entries].count("UNEXPLAINED") == 1, column
+        with pytest.raises(AssertionError, match="1 sides no single smallest cause set explains"):
+            _assert_variants_explained(entries, unlisted)
+    dropped = e3.iloc[0]
+    entries, unlisted = reconcile_e3(e3.iloc[1:].reset_index(drop=True), maps)
+    assert unlisted[(dropped["rule"], "NOT_IN_THE_RECORD")] == 1
+    with pytest.raises(AssertionError, match="the record does not list"):
+        _assert_variants_explained(entries, unlisted)
+
+
+# The six committed sessions and the smallest cause set of each of their rows that differs from
+# the record. E3's 46 listed sides and E8's five sides (one with a second attempt in the record,
+# QQQ 2019-02-04 CALL) are the record's. Of E13's five sides, the three ladders differ where
+# section 8's causes hold, and brief-plus-mids-v1 on every CALL, where a midpoint lies between the
+# triggers. flagged_bar has no case on these sessions: its cases are the written sessions above.
+FIXTURE_VARIANT_CAUSE_SETS = {
+    ("E13 nearest-first-v1", "QQQ", "2019-02-04", "CALL"): ("structural_floor",),
+    ("E13 nearest-first-v1", "SPY", "2020-03-09", "PUT"): ("bar_index_entry_minute",),
+    ("E13 nearest-first-v1", "SPY", "2024-12-24", "CALL"): ("half_day_after_close",),
+    ("E13 brief-plus-guides-v1", "QQQ", "2019-02-04", "CALL"): ("structural_floor",),
+    ("E13 brief-plus-guides-v1", "SPY", "2020-03-09", "PUT"): ("bar_index_entry_minute",),
+    ("E13 brief-plus-guides-v1", "SPY", "2024-12-24", "CALL"): ("half_day_after_close",),
+    ("E13 brief-plus-mids-v1", "IWM", "2017-06-01", "CALL"): (LADDER_FROM_PUT_TRIGGER,),
+    ("E13 brief-plus-mids-v1", "IWM", "2019-06-04", "CALL"): (LADDER_FROM_PUT_TRIGGER,),
+    ("E13 brief-plus-mids-v1", "QQQ", "2019-02-04", "CALL"): ("structural_floor", LADDER_FROM_PUT_TRIGGER),
+    ("E13 brief-plus-mids-v1", "SPY", "2020-03-09", "PUT"): ("bar_index_entry_minute",),
+    ("E13 brief-plus-mids-v1", "SPY", "2024-12-24", "CALL"): ("half_day_after_close", LADDER_FROM_PUT_TRIGGER),
+}
+FIXTURE_VARIANT_ROWS = {"E3 nearest-any-v1": 12, "E3 nearest-any-floored-v1": 12, "E3 nearest-structural-v1": 10,
+                        "E3 brief-trigger-v1": 12, "E13 nearest-first-v1": 5, "E13 brief-plus-guides-v1": 5,
+                        "E13 brief-plus-mids-v1": 5, E8_SECOND: 1, E8_NO_SECOND: 4}
+# The two sides of the six sessions the record's E3 does not list: nearest-structural-v1 gives one
+# no trigger and the other, in turn, no stop (its stop is the opposite side's trigger).
+FIXTURE_E3_UNLISTED = {("nearest-structural-v1", "no_trigger"): 1, ("nearest-structural-v1", "no_stop"): 1}
+
+
+def test_variants_reconcile_on_the_committed_sessions():
+    """The three parts over the committed fixture, always: every side of each part that the six
+    sessions hold is the record's or is explained by exactly its smallest cause set."""
+    entries, e3_unlisted = reconcile_variants(RECONCILE / "maps", RECONCILE / "bars", whole=False)
+    print("\n" + variant_report(entries, e3_unlisted))
+    _assert_variants_explained(entries, e3_unlisted)
+    assert {part: sum(by_label.values()) for part, by_label in variant_counts(entries).items()} == FIXTURE_VARIANT_ROWS
+    assert set(FIXTURE_VARIANT_ROWS) == {*(f"E3 {rule}" for rule in RECORD_E3_ROWS),
+                                         *(f"E13 {rule}" for rule in RECORD_E13_ROWS), E8_SECOND, E8_NO_SECOND}
+    assert {(entry["part"], *entry["key"]): entry["cause_set"] for entry in entries
+            if entry["cause_set"] != ()} == FIXTURE_VARIANT_CAUSE_SETS
+    assert {cause for causes in FIXTURE_VARIANT_CAUSE_SETS.values() for cause in causes} \
+        == set(VARIANT_CAUSES) - {"flagged_bar"}
+    assert dict(e3_unlisted) == FIXTURE_E3_UNLISTED
+
+
+@pytest.mark.skipif(not (os.environ.get("LEVEL_STUDY_MAPS") and os.environ.get("LEVEL_STUDY_BARS")),
+                    reason="the pinned 2017-2026 maps and bars are not committed: set LEVEL_STUDY_MAPS and "
+                           "LEVEL_STUDY_BARS to run the reconciliation of the new rules with the record")
+def test_variants_reconcile_with_record(tmp_path):
+    out = Path(os.environ.get("LEVEL_STUDY_OUT", tmp_path))
+    maps, bars_dir = Path(os.environ["LEVEL_STUDY_MAPS"]), Path(os.environ["LEVEL_STUDY_BARS"])
+    entries, e3_unlisted = reconcile_variants(maps, bars_dir, whole=True)
+    text = variant_report(entries, e3_unlisted)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "variants-reconciliation.txt").write_text(text)
+    print("\n" + "\n".join(line for line in text.splitlines() if line.startswith(("E3 ", "E13 ", "E8 ")))
+          + "\n" + "\n".join(variant_lines(entries, explained=False)))
+    _assert_variants_explained(entries, e3_unlisted)
