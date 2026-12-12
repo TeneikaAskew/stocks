@@ -2,7 +2,7 @@
 feat_id: FEAT-STRAT-001
 spec: docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md
 branch: feature/feat-strat-001-level-study-reruns
-pr: null
+pr: 2239
 status: ready
 ---
 
