@@ -292,7 +292,8 @@ SEVEN_LEVELS = (("PDO", 100.3), ("PDH", 101.0), ("PWH", 101.7), ("PMH", 102.4), 
 class TestLadders:
     def test_rule_versions_and_registration(self):
         assert rules.LADDER_BRIEF == "brief-v1" and rules.LADDER_GUIDES_ON_BLANK == "guides-on-blank-v1"
-        assert set(rules.LADDER_RULES) == {"brief-v1", "guides-on-blank-v1", "full-v1", "nearest-first-v1"}
+        assert set(rules.LADDER_RULES) == {"brief-v1", "guides-on-blank-v1", "full-v1", "nearest-first-v1",
+                                           "brief-plus-guides-v1", "brief-plus-mids-v1", "builder-unspaced-v1"}
 
     def test_brief_takes_the_maps_targets_and_never_the_guides(self):
         lad = rules.ladder_brief("CALL", trigger=100.0, targets=[101.0, 102.0], guides=[100.5, 103.0])
@@ -446,6 +447,122 @@ class TestLadders:
         assert lad.status == "guides_unavailable" and lad.source is None and lad.targets == ()
         with pytest.raises(ValueError, match="nearest-first-v1"):
             _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[101.0])
+
+    def test_brief_plus_guides_merges_the_guides_beyond_the_trigger_nearest_first(self):
+        assert rules.LADDER_BRIEF_PLUS_GUIDES == "brief-plus-guides-v1"
+        assert rules.LADDER_RULES["brief-plus-guides-v1"] is rules.ladder_brief_plus_guides
+        # 99.0 is behind the trigger and 100.0 is at it; 100.5 is given twice; 102.004 is added at its cent.
+        guides = [99.0, 100.0, 100.5, 102.004, 104.0, 100.5]
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0875, 103.0], guides=guides)
+        assert lad.rule == "brief-plus-guides-v1" and lad.status == "ok" and lad.source == "brief+guides"
+        # Five rungs: no cap. The map's targets keep the map's prices.
+        assert lad.targets == (100.5, 101.0875, 102.0, 103.0, 104.0)
+        lad = _ladder("brief-plus-guides-v1", "PUT", trigger=100.0, targets=[99.0], guides=[99.5, 98.0, 100.5])
+        assert lad.source == "brief+guides" and lad.targets == (99.5, 99.0, 98.0)
+        # It reads the guides it is given, never the level set.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0875, 103.0], guides=guides,
+                      levels=rules.LEVELS_UNAVAILABLE)
+        assert lad.targets == (100.5, 101.0875, 102.0, 103.0, 104.0)
+        # Guides that are given and hold none beyond the trigger leave the map's ladder.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0875, 103.0], guides=[99.0])
+        assert lad.status == "ok" and lad.source == "brief+guides" and lad.targets == (101.0875, 103.0)
+        with pytest.raises(ValueError):
+            _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0], guides=[102.0, math.nan])
+
+    def test_a_guide_at_a_map_targets_cent_is_not_a_second_rung_and_the_maps_price_is_kept(self):
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=138.0, targets=[139.0875, 140.5], guides=[139.09, 141.0])
+        assert lad.targets == (139.0875, 140.5, 141.0)
+        # Two guides at one cent are one rung.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=138.0, targets=[139.0875], guides=[141.004, 140.996])
+        assert lad.targets == (139.0875, 141.0)
+        # A guide a cent from a map target is its own rung.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=138.0, targets=[139.0875], guides=[139.08, 139.1])
+        assert lad.targets == (139.08, 139.0875, 139.1)
+
+    def test_brief_plus_guides_is_no_targets_on_a_blank_side_and_guides_unavailable_without_guides(self):
+        for guides in ([100.5, 102.0], None):
+            lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[], guides=guides)
+            assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+        # Guides the map does not give are not "no guide beyond the trigger" (CLAUDE.md 3.7):
+        # the map's own ladder does not stand in for the merged one.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0, 102.0], guides=None)
+        assert lad.status == "guides_unavailable" and lad.source is None and lad.targets == ()
+
+    def test_brief_plus_mids_adds_each_range_midpoint_beyond_the_trigger_at_the_cent(self):
+        assert rules.LADDER_BRIEF_PLUS_MIDS == "brief-plus-mids-v1"
+        assert rules.LADDER_RULES["brief-plus-mids-v1"] is rules.ladder_brief_plus_mids
+        # Midpoints 100.25, 101.5025 (101.5 at the cent), 105.0 and 99.7, the last behind the trigger.
+        ranges = [("PD 50%", 101.0, 99.5), ("PW 50%", 103.005, 100.0), ("PM 50%", 106.0, 104.0),
+                  ("premarket 50%", 100.4, 99.0)]
+        lad = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875, 104.0], ranges=ranges)
+        assert lad.rule == "brief-plus-mids-v1" and lad.status == "ok" and lad.source == "brief+mids"
+        assert lad.targets == (100.25, 101.0875, 101.5, 104.0, 105.0)
+        # It reads neither the guides nor the level set.
+        again = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875, 104.0], ranges=ranges,
+                        guides=[100.6, 102.0], levels=rules.LEVELS_UNAVAILABLE)
+        assert again == lad
+        # A PUT mirrors it: 99.75 is beyond its trigger and 102.0 is behind it.
+        lad = _ladder("brief-plus-mids-v1", "PUT", trigger=100.0, targets=[99.0],
+                      ranges=[("PD 50%", 100.5, 99.0), ("PW 50%", 103.0, 101.0)])
+        assert lad.targets == (99.75, 99.0)
+        # A midpoint at a map target's cent is not a second rung, and a midpoint at the trigger is none.
+        lad = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875],
+                      ranges=[("PD 50%", 102.0, 100.175), ("PW 50%", 101.0, 99.0)])
+        assert lad.targets == (101.0875,)
+        # Ranges that are given and hold no midpoint beyond the trigger leave the map's ladder.
+        lad = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875, 104.0], ranges=[])
+        assert lad.status == "ok" and lad.source == "brief+mids" and lad.targets == (101.0875, 104.0)
+
+    def test_brief_plus_mids_leaves_out_a_range_with_a_missing_end(self):
+        complete = [("PD 50%", 101.0, 99.5), ("PM 50%", 106.0, 104.0)]
+        missing = [("PD 50%", 101.0, 99.5), ("PW 50%", 103.0, None), ("PM 50%", 106.0, 104.0),
+                   ("premarket 50%", None, 100.2), ("PQ 50%", None, None)]
+        without = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875, 104.0], ranges=complete)
+        lad = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875, 104.0], ranges=missing)
+        # Never an estimate from the one end the map does carry (103.0, 100.2): the ladder is the
+        # one built without those ranges.
+        assert lad == without and lad.targets == (100.25, 101.0875, 104.0, 105.0)
+        # An end that is given and is not a price is refused, not left out.
+        with pytest.raises(ValueError):
+            _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0], ranges=[("PD 50%", math.nan, 99.5)])
+
+    def test_brief_plus_mids_is_no_targets_on_a_blank_side_and_refuses_a_call_without_ranges(self):
+        ranges = [("PD 50%", 101.0, 99.5), ("PM 50%", 106.0, 104.0)]
+        lad = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[], ranges=ranges)
+        assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+        with pytest.raises(ValueError, match="brief-plus-mids-v1"):
+            _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0])
+        with pytest.raises(ValueError, match="brief-plus-mids-v1"):
+            _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0], ranges=None)
+
+    def test_builder_unspaced_takes_targets_unspaced_in_the_maps_order(self):
+        assert rules.LADDER_BUILDER_UNSPACED == "builder-unspaced-v1"
+        assert rules.LADDER_RULES["builder-unspaced-v1"] is rules.ladder_builder_unspaced
+        unspaced = [100.4, 101.0, 101.3875, 103.0]
+        lad = _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=[101.0, 103.0], unspaced=unspaced)
+        assert lad.rule == "builder-unspaced-v1" and lad.status == "ok" and lad.source == "unspaced"
+        # Four rungs at the map's prices: no cap, no rounding.
+        assert lad.targets == (100.4, 101.0, 101.3875, 103.0)
+        # The map's order is kept as given, and neither the guides nor the level set is read.
+        lad = _ladder("builder-unspaced-v1", "PUT", trigger=100.0, targets=[99.0], unspaced=[99.0, 99.6, 98.2],
+                      guides=[99.8], levels=rules.LEVELS_UNAVAILABLE)
+        assert lad.source == "unspaced" and lad.targets == (99.0, 99.6, 98.2)
+        with pytest.raises(ValueError):
+            _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=[101.0], unspaced=[100.4, math.inf])
+
+    def test_builder_unspaced_trades_a_blank_side_with_a_rung_and_is_no_targets_when_empty(self):
+        lad = _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=[], unspaced=[100.4])
+        assert lad.status == "ok" and lad.source == "unspaced-on-blank" and lad.targets == (100.4,)
+        for targets in ([], [101.0]):
+            lad = _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=targets, unspaced=[])
+            assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+
+    def test_builder_unspaced_refuses_a_map_without_the_key_by_name(self):
+        for targets in ([], [101.0, 102.0]):
+            with pytest.raises(ValueError, match="builder-unspaced-v1.*targets_unspaced"):
+                _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=targets)
+            with pytest.raises(ValueError, match="builder-unspaced-v1.*targets_unspaced"):
+                _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=targets, unspaced=None)
 
 
 # --- 1d. The level set and the trigger rules -------------------------------
@@ -839,6 +956,25 @@ class TestExits:
         assert t.r == pytest.approx(1.0) and t.exit_reason == "target"
         h = _run("hold-v1", rows, "PUT", fill_bar=5, fill=100.0, stop=101.0, targets=[99.0, 98.0])
         assert h.exit_reason == "close" and h.r == pytest.approx(0.1) and h.mfe == pytest.approx(98.8)
+
+    def test_ratchet_on_a_six_rung_ladder_moves_the_stop_to_the_fill_then_to_the_rung_before(self):
+        # fill 100, stop 99, rungs 101 to 106. Session k: the fill bar (5), then k bars that each
+        # touch one more rung (bar 5 + j touches rung j and no further), then a bar that falls
+        # through every stop below it.
+        ladder = [101.0, 102.0, 103.0, 104.0, 105.0, 106.0]
+        for k in range(1, 7):
+            rows = _flat(5, 100.0) + [(100.0, 100.2, 99.9, 100.0)]
+            rows += [(99.0 + j, 100.1 + j, 98.95 + j, 100.0 + j) for j in range(1, k + 1)]
+            rows += [(100.0 + k, 100.0 + k, 95.0, 95.5)] + _flat(3, 95.5)
+            x = _run("ratchet-v1", rows, "CALL", fill_bar=5, fill=100.0, stop=99.0, targets=ladder)
+            # The stop is at the fill once rung 1 is touched and at rung k-1 once rung k is.
+            expected = 100.0 if k == 1 else ladder[k - 2]
+            assert x.exit_reason == "ratchet_stop" and x.max_rung == k, k
+            assert x.exit_price == pytest.approx(expected) and x.r == pytest.approx(expected - 100.0), k
+            assert x.exit_bar == 6 + k, k
+            # The original stop holds the same session to the falling bar and takes the full loss.
+            h = _run("hold-v1", rows, "CALL", fill_bar=5, fill=100.0, stop=99.0, targets=ladder)
+            assert h.exit_reason == "stop" and h.exit_price == pytest.approx(99.0) and h.max_rung == k, k
 
     def test_exit_fields(self):
         rows = _flat(5, 100.0) + _flat(3, 100.2)
