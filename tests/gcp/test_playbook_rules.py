@@ -479,6 +479,18 @@ class TestLadders:
         lad = _ladder("brief-plus-guides-v1", "CALL", trigger=138.0, targets=[139.0875], guides=[139.08, 139.1])
         assert lad.targets == (139.08, 139.0875, 139.1)
 
+    def test_a_guide_whose_cent_is_the_triggers_is_not_a_rung(self):
+        # The guide's cent is what is tested against the trigger, not the guide as given: 100.004
+        # is above a trigger of 100.0 and its cent, 100.0, is not, so it gives no rung. Testing
+        # the guide itself would put a rung at the trigger's own price.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0], guides=[100.004])
+        assert lad.status == "ok" and lad.source == "brief+guides" and lad.targets == (101.0,)
+        lad = _ladder("brief-plus-guides-v1", "PUT", trigger=100.0, targets=[99.0], guides=[99.996])
+        assert lad.targets == (99.0,)
+        # A guide whose cent is a cent beyond the trigger is a rung at that cent.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0], guides=[100.006])
+        assert lad.targets == (100.01, 101.0)
+
     def test_brief_plus_guides_is_no_targets_on_a_blank_side_and_guides_unavailable_without_guides(self):
         for guides in ([100.5, 102.0], None):
             lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[], guides=guides)
@@ -591,6 +603,17 @@ class TestLevelSet:
         assert rules.level_set([]) == rules.LevelSet("ok", ())
         assert rules.LEVELS_UNAVAILABLE == rules.LevelSet("guides_unavailable", ())
         assert rules.LEVEL_TOLERANCE == 1e-9
+
+    def test_a_price_at_half_a_cent_takes_the_cent_round_gives_its_binary_value(self):
+        # The cent is Python's round(value, 2) on the float, as the record's script took it.
+        # 725.665 is stored as 725.66499999..., so it is 725.66, where rounding the decimal text
+        # half up would give 725.67; 725.675 is stored as 725.67499999... and is 725.67, not 725.68.
+        ls = rules.level_set([("PDH", 725.665), ("PWH", 725.675)])
+        assert ls.levels == ((725.66, ("PDH",)), (725.67, ("PWH",)))
+        assert round(725.665, 2) == 725.66 and round(725.675, 2) == 725.67
+        # So a level a written half cent above another level's cent shares that cent with it.
+        ls = rules.level_set([("PDH", 725.665), ("PWO", 725.66)])
+        assert ls.levels == ((725.66, ("PDH", "PWO")),)
 
     def test_two_names_at_one_cent_are_one_level_with_both_names(self):
         ls = rules.level_set([("PWO", 99.996), ("PDH", 100.004)])

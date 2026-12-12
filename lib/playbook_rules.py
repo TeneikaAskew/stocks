@@ -353,8 +353,12 @@ def level_set(pairs: Iterable[tuple]) -> LevelSet:
 class Trigger:
     rule: str
     status: str                 # ok | no_trigger | no_stop | guides_unavailable
-    trigger: Optional[float]    # None when the rule has no trigger for the side
-    stop: Optional[float]       # None when the rule has no stop for the side
+    trigger: Optional[float]    # a nearest-level rule: None when it has no trigger for the side.
+                                # brief-trigger-v1: the map's own value, passed through unchanged
+                                # under every status (no_trigger included), so that a default
+                                # run's row holds what the map holds
+    stop: Optional[float]       # a nearest-level rule: None when it has no stop for the side.
+                                # brief-trigger-v1: the map's own value, unchanged
     names: tuple                # the names at the trigger's cent; empty under brief-trigger-v1
 
 
