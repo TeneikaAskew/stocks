@@ -876,6 +876,267 @@ def test_guide_name_matches_the_clusters_commands():
     assert trades.LEVEL_CHOICES == ("map", "map-and-extra")
 
 
+# --- 7d. The reruns: the longer ladders -----------------------------------
+#
+# Spec: the reruns spec, Design 3. Two sessions, as _ladder_inputs writes them. 2026-11-17: the
+# CALL (trigger 100.5, map targets 102.0 and 103.0) fills at 09:40 at 100.7 and holds to the close.
+# 2026-11-18: the PUT (trigger 99.5, no map target) fills at 09:40 at 99.2 and the tape steps down
+# to 98.9 at 10:30. Both maps hold PDH 101.5, PDL 99.0, PWH 107.0 and PWL 98.0 and the guides
+# 102.5 and 103.0 above and 97.0 below; neither holds PMH or PML.
+
+LADDER_LEVELS = (("PDH", 101.5), ("PDL", 99.0), ("PWH", 107.0), ("PWL", 98.0))
+LADDER_GUIDES = {"up": [102.5, 103.0], "down": [97.0]}
+BLANK_DAY = "2026-11-18"
+
+
+def _longer_ladder_records(guides=LADDER_GUIDES, levels=LADDER_LEVELS, call: dict = CALL_SIDE, **extra) -> list[dict]:
+    return [_rerun_map(RERUN_DAY, call=call, put=PUT_SIDE, levels=levels, guides=guides, **extra),
+            _rerun_map(BLANK_DAY, call=dict(CALL_SIDE, trigger=101.5), put=BLANK_PUT, levels=levels, guides=guides)]
+
+
+def _longer_ladder_inputs(root: Path, records: Optional[list] = None) -> tuple[Path, Path]:
+    sessions = {("ABC", RERUN_DAY): _steps((5, 100.0), (385, 100.7)),
+                ("ABC", BLANK_DAY): _steps((5, 100.0), (55, 99.2), (330, 98.9))}
+    return _write_inputs(root, sessions, records if records is not None else _longer_ladder_records())
+
+
+def _with_unspaced(record: dict, call: list, put: list) -> dict:
+    record = copy.deepcopy(record)
+    for side, prices in (("CALL", call), ("PUT", put)):
+        record["sides"][side]["targets_unspaced"] = [{"price": price} for price in prices]
+    return record
+
+
+def test_a_seven_rung_ladder_writes_three_target_columns_and_counts_seven(tmp_path):
+    """Seven levels lie beyond the CALL trigger 100.5. The tape reaches the fifth (101.6), falls to
+    101.3 and then to 100.9: the exits walk all seven, the row shows the first three and counts
+    seven."""
+    levels = (("PDH", 100.8), ("PWH", 101.0), ("PMH", 101.2), ("PQH", 101.4), ("PYH", 101.6), ("PDL", 99.4))
+    seven = [100.8, 101.0, 101.2, 101.4, 101.6, 101.8, 102.0]
+    rows = _steps((5, 100.0), (15, 100.7), (10, 101.65), (10, 101.3), (350, 100.9))
+    record = _rerun_map(call=CALL_SIDE, put=FAR_PUT, levels=levels, guides={"up": [101.8, 102.0], "down": [97.0]})
+    maps, bars = _rerun_inputs(tmp_path / "in", rows, record)
+    default, _ = _run_trades(tmp_path / "default", maps=maps, bars=bars)
+    ledger, manifest = _run_trades(tmp_path / "full", maps=maps, bars=bars, ladder="full-v1")
+    assert list(ledger.columns) == list(default.columns) == MAIN_COLUMNS + NEW_COLUMNS + RERUN_COLUMNS
+    assert "T4" not in ledger.columns and manifest["ladder"] == "full-v1"
+    call = _rows(ledger)[(RERUN_DAY, "CALL")]
+    assert call.traded and call.ladder_source == "levels" and call.ladder_rungs == 7
+    assert (call.T1, call.T2, call.T3) == (100.8, 101.0, 101.2)
+    assert call.ratchet_max_rung == 5 and call.hold_max_rung == 5
+    # Past the fifth rung the ratchet's stop is the fourth (101.4): the fall to 101.3 ends the trade
+    # at that bar's open.
+    assert (call.ratchet_exit_reason, call.ratchet_exit_bar, call.ratchet_exit_price) == ("ratchet_stop", 30, 101.3)
+    # The ledger's exits are the rules' over the seven rungs, not over the three the row shows.
+    side_bars, _ = _side_bars(trades.read_session_bars(bars, "ABC", RERUN_DAY))
+    walk = dict(fill_bar=10, fill=100.7, stop=99.5)
+    for rule, slug in (("t1-or-loss-v1", "t1_or_loss"), ("ratchet-v1", "ratchet"), ("hold-v1", "hold")):
+        walked = rules.EXIT_RULES[rule](side_bars, "CALL", targets=seven, **walk)
+        assert call._asdict()[f"{slug}_max_rung"] == walked.max_rung == 5, rule
+        assert call._asdict()[f"{slug}_r"] == pytest.approx(walked.r), rule
+        assert call._asdict()[f"{slug}_exit_price"] == pytest.approx(walked.exit_price), rule
+        assert rules.EXIT_RULES[rule](side_bars, "CALL", targets=seven[:3], **walk).max_rung == 3, rule
+    # Over the three rungs the row shows, the stop would be the second (101.0) and the trade would
+    # last until the fall to 100.9.
+    shown = rules.EXIT_RULES["ratchet-v1"](side_bars, "CALL", targets=seven[:3], **walk)
+    assert (shown.exit_bar, shown.exit_price) == (40, 100.9)
+    # The default run's row for the same side walks the map's two targets.
+    brief = _rows(default)[(RERUN_DAY, "CALL")]
+    assert brief.ladder_rungs == 2 and (brief.T1, brief.T2) == (102.0, 103.0) and brief.ratchet_max_rung == 0
+
+
+def test_full_under_the_briefs_trigger_trades_a_blank_side_and_names_it(tmp_path):
+    maps, bars = _longer_ladder_inputs(tmp_path / "in")
+    brief, _ = _run_trades(tmp_path / "brief", maps=maps, bars=bars)
+    ledger, manifest = _run_trades(tmp_path / "full", maps=maps, bars=bars, ladder="full-v1")
+    assert set(ledger.trigger_rule) == {"brief-trigger-v1"} and set(ledger.ladder_rule) == {"full-v1"}
+    assert manifest["guides_unavailable_sessions"] == 0 and manifest["midpoints_left_out"] is None
+    rows = _rows(ledger)
+    # The side with map targets: every level beyond 100.5, nearest first.
+    call = rows[(RERUN_DAY, "CALL")]
+    assert call.traded and call.ladder_source == "levels" and call.ladder_rungs == 4
+    assert (call.trigger, call.brief_stop) == (100.5, 99.5)   # the map's own, under the brief's trigger
+    assert (call.T1, call.T2, call.T3) == (101.5, 102.5, 103.0)
+    # The side the map gives no target: brief-v1 skips it, full-v1 trades it and says so.
+    assert _rows(brief)[(BLANK_DAY, "PUT")].skip_reason == "no_targets"
+    put = rows[(BLANK_DAY, "PUT")]
+    assert put.traded and put.ladder_source == "levels-on-blank" and put.ladder_rungs == 3
+    assert (put.T1, put.T2, put.T3) == (99.0, 98.0, 97.0)
+    assert put.fill == 99.2 and put.stop == 100.5 and put.hold_max_rung == 1
+    assert put.t1_or_loss_r == pytest.approx((99.2 - 99.0) / (100.5 - 99.2))
+    # Sides that never reach the ladder count no rung and keep the map's targets on the row.
+    idle = rows[(RERUN_DAY, "PUT")]
+    assert idle.skip_reason == "no_cross" and np.isnan(idle.ladder_rungs) and idle.T1 == 98.0
+    # A session whose guides are unavailable has no level set: the side enters and is not traded.
+    maps, bars = _longer_ladder_inputs(tmp_path / "none", _longer_ladder_records(guides=None))
+    without, manifest = _run_trades(tmp_path / "without", maps=maps, bars=bars, ladder="full-v1")
+    assert manifest["guides_unavailable_sessions"] == 2
+    for key in ((RERUN_DAY, "CALL"), (BLANK_DAY, "PUT")):
+        row = _rows(without)[key]
+        assert row.entry_status == "entered" and row.skip_reason == "guides_unavailable" and not row.traded, key
+        assert np.isnan(row.ladder_rungs) and pd.isna(row.ladder_source), key
+
+
+@pytest.mark.parametrize("ladder, source, rungs", [
+    ("nearest-first-v1", "nearest-first", [101.5, 102.0, 103.0]),      # PDH 101.5, then the map's targets
+    ("brief-plus-guides-v1", "brief+guides", [102.0, 102.5, 103.0]),   # the guide at 103.0 is the map's T2
+    ("brief-plus-mids-v1", "brief+mids", [102.0, 102.5, 103.0]),       # PW 50% is 102.5; PD 50% is behind
+])
+def test_nearest_first_and_the_plus_ladders_skip_a_blank_side_as_no_targets(tmp_path, ladder, source, rungs):
+    maps, bars = _longer_ladder_inputs(tmp_path / "in")
+    ledger, manifest = _run_trades(tmp_path / "out", maps=maps, bars=bars, ladder=ladder)
+    assert manifest["ladder"] == ladder and set(ledger.ladder_rule) == {ladder}
+    rows = _rows(ledger)
+    put = rows[(BLANK_DAY, "PUT")]
+    assert put.entry_status == "entered" and put.skip_reason == "no_targets" and not put.traded
+    assert np.isnan(put.ladder_rungs) and pd.isna(put.ladder_source) and np.isnan(put.T1) and np.isnan(put.hold_r)
+    call = rows[(RERUN_DAY, "CALL")]
+    assert call.traded and call.ladder_source == source and call.ladder_rungs == len(rungs)
+    assert [call.T1, call.T2, call.T3] == rungs
+
+
+def test_a_ladder_shorter_than_the_maps_targets_leaves_no_map_target_on_the_row(tmp_path):
+    """The nearest level beyond the trigger (103.5) lies beyond both map targets, so the
+    nearest-first ladder is that one rung: T2 is empty, not the map's second target."""
+    records = _longer_ladder_records(levels=(("PDH", 103.5), ("PDL", 99.0)), guides={"up": [], "down": [97.0]})
+    maps, bars = _longer_ladder_inputs(tmp_path / "in", records)
+    ledger, _ = _run_trades(tmp_path / "out", maps=maps, bars=bars, ladder="nearest-first-v1")
+    call = _rows(ledger)[(RERUN_DAY, "CALL")]
+    assert call.traded and call.ladder_rungs == 1 and call.T1 == 103.5 and np.isnan(call.T2) and np.isnan(call.T3)
+    brief, _ = _run_trades(tmp_path / "brief", maps=maps, bars=bars)
+    assert (_rows(brief)[(RERUN_DAY, "CALL")].T1, _rows(brief)[(RERUN_DAY, "CALL")].T2) == (102.0, 103.0)
+
+
+@pytest.mark.parametrize("guides", [
+    None,
+    {"status": "ok", "up_status": "params_unavailable", "down_status": "ok", "up": [], "down": _rungs([97.0])},
+    {"status": "params_unavailable", "up": [], "down": []},
+])
+def test_brief_plus_guides_is_guides_unavailable_when_the_map_marks_them_so(tmp_path, guides):
+    maps, bars = _longer_ladder_inputs(tmp_path / "in", _longer_ladder_records(guides=guides))
+    ledger, manifest = _run_trades(tmp_path / "out", maps=maps, bars=bars, ladder="brief-plus-guides-v1")
+    call = _rows(ledger)[(RERUN_DAY, "CALL")]
+    assert call.entry_status == "entered" and call.skip_reason == "guides_unavailable" and not call.traded
+    assert np.isnan(call.ladder_rungs) and pd.isna(call.ladder_source) and np.isnan(call.ratchet_r)
+    assert call.T1 == 102.0   # the map's targets stay on a row that never reached an ok ladder
+    # The blank side is no_targets whatever the guides hold; the ladder reads no level set.
+    assert _rows(ledger)[(BLANK_DAY, "PUT")].skip_reason == "no_targets"
+    assert manifest["guides_unavailable_sessions"] is None
+
+
+def test_brief_plus_mids_runs_without_guides_and_counts_the_midpoints_it_left_out(tmp_path):
+    """The midpoint ladder reads the range ends and nothing else: a session with unavailable
+    guides and no premarket range still trades, and each midpoint the map cannot give is counted
+    once a session with bars, never estimated."""
+    records = _longer_ladder_records(guides=None, extra=_named([("PMH", 109.0), ("PML", 96.6)]))
+    records[1].update(pre_high=100.4, pre_low=100.0)
+    records.append(_rerun_map("2026-11-19", levels=(), guides=None))   # no stored bar that day: not counted
+    maps, bars = _longer_ladder_inputs(tmp_path / "in", records)
+    ledger, manifest = _run_trades(tmp_path / "out", maps=maps, bars=bars, ladder="brief-plus-mids-v1")
+    call = _rows(ledger)[(RERUN_DAY, "CALL")]
+    assert call.traded and call.ladder_source == "brief+mids" and call.ladder_rungs == 3
+    assert [call.T1, call.T2, call.T3] == [102.0, 102.5, 103.0]
+    # PM 50% is left out on both sessions: PMH and PML are in extra only, and a range end is never
+    # read from there (102.8 would be a rung if it were). The premarket range is on one session.
+    assert manifest["midpoints_left_out"] == {"PD 50%": 0, "PW 50%": 0, "PM 50%": 2, "premarket 50%": 1}
+    assert manifest["guides_unavailable_sessions"] is None
+    extra_maps, _ = _write_inputs(tmp_path / "in2", {}, [dict(record, extra=record.get("extra", []))
+                                                         for record in records])
+    with_extra, _ = _run_trades(tmp_path / "extra", maps=extra_maps, bars=bars, ladder="brief-plus-mids-v1",
+                                levels="map-and-extra")
+    assert _rows(with_extra)[(RERUN_DAY, "CALL")].ladder_rungs == 3
+    # A premarket range the record carries is a rung when its midpoint lies beyond the trigger.
+    records[0].update(pre_high=104.0, pre_low=102.6)
+    maps, bars = _longer_ladder_inputs(tmp_path / "pre", records)
+    ledger, manifest = _run_trades(tmp_path / "pre-out", maps=maps, bars=bars, ladder="brief-plus-mids-v1")
+    call = _rows(ledger)[(RERUN_DAY, "CALL")]
+    assert call.ladder_rungs == 4 and [call.T1, call.T2, call.T3] == [102.0, 102.5, 103.0]   # 103.3 is the fourth
+    assert manifest["midpoints_left_out"]["premarket 50%"] == 0
+    # Any other ladder counts none.
+    _, other = _run_trades(tmp_path / "other", maps=maps, bars=bars, ladder="brief-plus-guides-v1")
+    assert other["midpoints_left_out"] is None
+
+
+def test_builder_unspaced_reads_targets_unspaced_and_names_a_blank_side(tmp_path):
+    first, blank = _longer_ladder_records()
+    records = [_with_unspaced(first, call=[101.0, 102.0, 103.0], put=[98.0]),
+               _with_unspaced(blank, call=[], put=[99.0])]
+    maps, bars = _longer_ladder_inputs(tmp_path / "in", records)
+    ledger, manifest = _run_trades(tmp_path / "out", maps=maps, bars=bars, ladder="builder-unspaced-v1")
+    assert manifest["ladder"] == "builder-unspaced-v1" and manifest["guides_unavailable_sessions"] is None
+    rows = _rows(ledger)
+    call = rows[(RERUN_DAY, "CALL")]
+    assert call.traded and call.ladder_source == "unspaced" and call.ladder_rungs == 3
+    assert [call.T1, call.T2, call.T3] == [101.0, 102.0, 103.0]
+    put = rows[(BLANK_DAY, "PUT")]
+    assert put.traded and put.ladder_source == "unspaced-on-blank" and put.ladder_rungs == 1
+    assert put.T1 == 99.0 and np.isnan(put.T2) and np.isnan(put.T3) and put.hold_max_rung == 1
+    # A blank side whose unspaced ladder is empty too is no_targets.
+    records[1] = _with_unspaced(blank, call=[], put=[])
+    maps, bars = _longer_ladder_inputs(tmp_path / "empty", records)
+    ledger, _ = _run_trades(tmp_path / "empty-out", maps=maps, bars=bars, ladder="builder-unspaced-v1")
+    put = _rows(ledger)[(BLANK_DAY, "PUT")]
+    assert put.entry_status == "entered" and put.skip_reason == "no_targets" and np.isnan(put.ladder_rungs)
+    # The ladder reads neither the guides nor the level set: it runs on a map that marks them unavailable.
+    for record in records:
+        record["guides"] = {"status": "params_unavailable", "up": [], "down": []}
+    maps, bars = _longer_ladder_inputs(tmp_path / "noguides", records)
+    ledger, _ = _run_trades(tmp_path / "noguides-out", maps=maps, bars=bars, ladder="builder-unspaced-v1")
+    assert _rows(ledger)[(RERUN_DAY, "CALL")].traded
+
+
+def test_builder_unspaced_refuses_a_map_without_targets_unspaced_by_name(tmp_path):
+    """Refused before any row is written, naming the rule, the key and the first side without it.
+    A day with no map to trade is not asked for the key."""
+    first, blank = _longer_ladder_records()
+    maps, bars = _longer_ladder_inputs(tmp_path / "in")   # the census schema: no targets_unspaced at all
+    with pytest.raises(ValueError, match=f"ABC {RERUN_DAY} CALL.*builder-unspaced-v1.*targets_unspaced"):
+        _run_trades(tmp_path / "out", maps=maps, bars=bars, ladder="builder-unspaced-v1")
+    assert not (tmp_path / "out" / "trades.csv").exists()
+    one_short = _with_unspaced(blank, call=[], put=[99.0])
+    del one_short["sides"]["PUT"]["targets_unspaced"]
+    idle = {"symbol": "ABC", "day": "2026-11-19", "status": "stale_daily", "atr": None, "sides": None}
+    maps, bars = _longer_ladder_inputs(tmp_path / "in2", [_with_unspaced(first, call=[101.0], put=[]), one_short, idle])
+    with pytest.raises(ValueError, match=f"ABC {BLANK_DAY} PUT.*builder-unspaced-v1.*targets_unspaced"):
+        _run_trades(tmp_path / "out2", maps=maps, bars=bars, ladder="builder-unspaced-v1")
+    assert not (tmp_path / "out2" / "trades.csv").exists()
+    # run_side on such a record is refused by the rule itself, by name and by day.
+    side_bars, flagged = _side_bars(trades.read_session_bars(bars, "ABC", BLANK_DAY))
+    with pytest.raises(ValueError, match=f"ABC {BLANK_DAY} PUT.*builder-unspaced-v1.*targets_unspaced"):
+        trades.run_side(side_bars, "PUT", one_short, CHOICES, "raw", flagged, "builder-unspaced-v1")
+
+
+def test_midpoint_ranges_match_the_clusters_commands():
+    from scripts.analysis.level_study import clusters
+
+    assert trades.MIDPOINT_RANGES == clusters.MIDPOINTS == (
+        ("PD 50%", "PDH", "PDL"), ("PW 50%", "PWH", "PWL"), ("PM 50%", "PMH", "PML"))
+    assert trades.PREMARKET_MIDPOINT == clusters.PREMARKET_MIDPOINT == "premarket 50%"
+
+
+def test_default_ladder_rungs_counts_the_maps_targets(tmp_path):
+    """ladder_rungs under brief-v1 is the count of map targets the side walked (at most three, the
+    targets a rule is given), and under guides-on-blank-v1 the count of guides a blank side took.
+    A row that did not reach an ok ladder counts none (NaN, never 0)."""
+    four = dict(CALL_SIDE, targets=[102.0, 103.0, 104.0, 105.0])
+    maps, bars = _longer_ladder_inputs(tmp_path / "in")
+    ledger, _ = _run_trades(tmp_path / "default", maps=maps, bars=bars)
+    rows = _rows(ledger)
+    assert rows[(RERUN_DAY, "CALL")].traded and rows[(RERUN_DAY, "CALL")].ladder_rungs == 2
+    for key, reason in (((RERUN_DAY, "PUT"), "no_cross"), ((BLANK_DAY, "PUT"), "no_targets"),
+                        ((BLANK_DAY, "CALL"), "no_cross")):
+        assert rows[key].skip_reason == reason and np.isnan(rows[key].ladder_rungs), key
+    traded = ledger[ledger.traded.astype(bool)]
+    assert (traded.ladder_rungs == traded[["T1", "T2", "T3"]].notna().sum(axis=1)).all()
+    maps, bars = _longer_ladder_inputs(tmp_path / "four", _longer_ladder_records(call=four))
+    ledger, _ = _run_trades(tmp_path / "four-out", maps=maps, bars=bars)
+    call = _rows(ledger)[(RERUN_DAY, "CALL")]
+    assert call.ladder_rungs == 3 and (call.T1, call.T2, call.T3) == (102.0, 103.0, 104.0)
+    guides, _ = _run_trades(tmp_path / "guides", maps=maps, bars=bars, ladder="guides-on-blank-v1")
+    put = _rows(guides)[(BLANK_DAY, "PUT")]
+    assert put.traded and put.ladder_source == "guides" and put.ladder_rungs == 1 and put.T1 == 97.0
+
+
 # ─── 7b. aggregate ────────────────────────────────────────────────────────
 
 def _synthetic_ledger() -> pd.DataFrame:

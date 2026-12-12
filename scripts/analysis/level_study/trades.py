@@ -3,9 +3,9 @@
 Spec: docs/superpowers/specs/2026-11-30-feat-strat-001-level-study-rules.md
 (Design 2); the clean-bar touch source, the any-open entry, the ladders and
 the ``opened_through`` column are the variants spec's (Design 1, 2, 3 and 5);
-the trigger rules and the level set are the reruns spec's
+the trigger rules, the level set and the longer ladders are the reruns spec's
 (docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md,
-Design 1 and 2).
+Design 1, 2 and 3).
 Runs the versioned rules of ``lib.playbook_rules`` per side per
 session over a maps ledger and stored 1-minute bars, and writes one CSV row
 per side per session plus a manifest. This command only assembles inputs
@@ -56,6 +56,24 @@ trade's direction, nearest first, at most three; T1 to T3 on such a row are
 those guides and ``ladder_source`` says ``guides``. The map's ``guides``
 hold ``up`` and ``down`` lists of prices (the census ledgers) or of rung
 records with a ``price`` (the maps command's ledger, with its statuses).
+The reruns spec's ladders have no cap on rungs. ``full-v1``: every level of
+the session's level set beyond the trigger, nearest first; a side with no map
+target is traded too (``ladder_source`` ``levels-on-blank``, against
+``levels``). ``nearest-first-v1``: the nearest level of the set beyond the
+trigger, then the map's targets beyond it. ``brief-plus-guides-v1``: the
+map's targets and its guides beyond the trigger. ``brief-plus-mids-v1``: the
+map's targets and the midpoints of the prior day, week and month ranges
+(``PDH`` and ``PDL``, ``PWH`` and ``PWL``, ``PMH`` and ``PML``, read by name
+from the map's ``levels``, never from ``extra``) and of the premarket range
+(``pre_high`` and ``pre_low``); a midpoint whose range end the map does not
+carry is left out and counted in the manifest (``midpoints_left_out``, once a
+session with bars), never estimated. Those three skip a side with no map
+target as no_targets. ``builder-unspaced-v1``: the side's
+``targets_unspaced`` in the map's order (``unspaced``, or
+``unspaced-on-blank`` on a side with no map target); a map with an ok record
+whose side has no such key is refused by name. T1 to T3 hold the first three
+rungs of the ladder the exits walked and ``ladder_rungs`` counts all of them;
+there is no T4 column.
 
 Ledger (CLAUDE.md 3.7)
 ----------------------
@@ -95,7 +113,8 @@ ok, has no level set.
 The reruns spec's columns follow ``ladder_source``: ``trigger_rule`` and
 ``level_set`` (the two options), ``trigger_names`` (the names at the
 trigger's cent, joined by ``|``; empty under ``brief-trigger-v1`` and on a
-side with no trigger), ``ladder_rungs``, ``attempt`` (1) and
+side with no trigger), ``ladder_rungs`` (the rungs of the ladder the exits
+walked; empty on a row that did not reach an ok ladder), ``attempt`` (1) and
 ``reentry_rule`` (``none``). ``trigger`` and ``brief_stop`` hold what the
 trigger rule returned. Under a nearest-level rule a row the rule did not run
 on (a day with no map to trade or no bars) holds no trigger, and a row that
@@ -139,6 +158,11 @@ LEVEL_CHOICES = (LEVELS_MAP, LEVELS_MAP_AND_EXTRA)
 # The name of a guide whose rung carries none. Equal to the clusters command's GUIDE, which this
 # module cannot import (clusters imports trades); a test holds the two together.
 GUIDE_NAME = "ATR guide"
+# The ranges whose midpoints brief-plus-mids-v1 adds: (label, the name of the high, of the low) in
+# the map's levels, and the premarket range's label. Equal to the clusters command's.
+MIDPOINT_RANGES = (("PD 50%", "PDH", "PDL"), ("PW 50%", "PWH", "PWL"), ("PM 50%", "PMH", "PML"))
+PREMARKET_MIDPOINT = "premarket 50%"
+TARGET_COLUMNS = ("T1", "T2", "T3")
 # The ladders that read the session's level set.
 _LEVEL_SET_LADDERS = (rules.LADDER_FULL, rules.LADDER_NEAREST_FIRST)
 _NO_REENTRY = "none"
@@ -354,6 +378,30 @@ def _guides(record: dict, side: str) -> Optional[list[float]]:
     return [_guide_price(guide, where) for guide in list(guides["up"]) + list(guides["down"])]
 
 
+def _ranges(record: dict) -> list[tuple[str, Optional[float], Optional[float]]]:
+    """The ranges brief-plus-mids-v1 takes midpoints of, as ``(label, top,
+    bottom)``: the prior day, week and month ranges read by name from the
+    record's ``levels`` (the first entry of a name; never from ``extra``) and
+    the premarket range from ``pre_high`` and ``pre_low``. An end the record
+    does not carry is None: the rule leaves that midpoint out and the run
+    counts it."""
+    by_name: dict[str, Optional[float]] = {}
+    for item in record.get("levels") or []:
+        if isinstance(item, dict) and "name" in item:
+            by_name.setdefault(item["name"], item.get("price"))
+    ranges = [(label, by_name.get(top), by_name.get(bottom)) for label, top, bottom in MIDPOINT_RANGES]
+    ranges.append((PREMARKET_MIDPOINT, record.get("pre_high"), record.get("pre_low")))
+    return ranges
+
+
+def _unspaced(record_side: dict) -> Optional[list[float]]:
+    """The side's ``targets_unspaced`` as prices, in the map's order; None
+    when the side has no such key (the rule refuses that by name)."""
+    if "targets_unspaced" not in record_side:
+        return None
+    return [float(target["price"]) for target in record_side["targets_unspaced"]]
+
+
 def _reads_level_set(trigger_rule: str, ladder: str) -> bool:
     """Whether a rule of the run reads the session's level set: a
     nearest-level trigger, or one of the two ladders built from it."""
@@ -557,13 +605,20 @@ def _run_side(bars: rules.SideBars, side: str, record: dict, choices: dict, touc
 
     # brief-v1 never reads the guides, so a default run does not parse them.
     guides = _guides(record, side) if ladder != rules.LADDER_BRIEF else None
-    rungs = rules.LADDER_RULES[ladder](side, trigger=float(trigger), targets=_targets(record_side), guides=guides,
-                                       levels=level_set)
+    ranges = _ranges(record) if ladder == rules.LADDER_BRIEF_PLUS_MIDS else None
+    unspaced = _unspaced(record_side) if ladder == rules.LADDER_BUILDER_UNSPACED else None
+    try:
+        rungs = rules.LADDER_RULES[ladder](side, trigger=float(trigger), targets=_targets(record_side),
+                                           guides=guides, levels=level_set, ranges=ranges, unspaced=unspaced)
+    except ValueError as exc:  # an input the ladder cannot read: name the side
+        raise ValueError(f"{record['symbol']} {record['day']} {side}: {exc}") from exc
     if rungs.status != "ok":
         row["skip_reason"] = rungs.status
         return row
+    # The exits walk every rung; the row shows the first three and counts them all.
     targets = list(rungs.targets)
-    row.update(ladder_source=rungs.source, **{f"T{i + 1}": price for i, price in enumerate(targets)})
+    row.update(ladder_source=rungs.source, ladder_rungs=len(targets),
+               **{column: (targets[i] if i < len(targets) else np.nan) for i, column in enumerate(TARGET_COLUMNS)})
 
     risk = rules.direction_sign(side) * (entry.fill - stop.stop)
     for rule in choices["exits"]:
@@ -598,16 +653,26 @@ def _git_commit() -> dict:
     return {"git_commit": head.stdout.strip()}
 
 
-def _check_maps(maps: dict[str, dict[str, dict]], level_choice: str) -> None:
+def _check_maps(maps: dict[str, dict[str, dict]], level_choice: str, ladder: str) -> None:
     """The refusals a run makes of its maps before it writes any row:
-    ``map-and-extra`` on a map with an ok record that has no ``extra``."""
-    if level_choice != LEVELS_MAP_AND_EXTRA:
-        return
-    lacking = [(symbol, day) for symbol in sorted(maps) for day in sorted(maps[symbol])
-               if map_status(maps[symbol][day]) == MAP_OK and "extra" not in maps[symbol][day]]
-    if lacking:
-        symbol, day = lacking[0]
-        raise ValueError(_no_extra(f"{symbol} {day}") + f" ({len(lacking)} ok record(s) of this map lack it)")
+    ``map-and-extra`` on a map with an ok record that has no ``extra``, and
+    builder-unspaced-v1 on a map with an ok record whose side has no
+    ``targets_unspaced``."""
+    ok = [(symbol, day, maps[symbol][day]) for symbol in sorted(maps) for day in sorted(maps[symbol])
+          if map_status(maps[symbol][day]) == MAP_OK]
+    if level_choice == LEVELS_MAP_AND_EXTRA:
+        lacking = [(symbol, day) for symbol, day, record in ok if "extra" not in record]
+        if lacking:
+            symbol, day = lacking[0]
+            raise ValueError(_no_extra(f"{symbol} {day}") + f" ({len(lacking)} ok record(s) of this map lack it)")
+    if ladder == rules.LADDER_BUILDER_UNSPACED:
+        short = [(symbol, day, side) for symbol, day, record in ok for side in SIDES
+                 if "targets_unspaced" not in record["sides"][side]]
+        if short:
+            symbol, day, side = short[0]
+            raise ValueError(f"{symbol} {day} {side}: --ladder {rules.LADDER_BUILDER_UNSPACED} needs the map's "
+                             f"targets_unspaced, which this map record does not carry ({len(short)} ok side(s) "
+                             "of this map lack it)")
 
 
 def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_dir: Path,
@@ -616,10 +681,14 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
     started = time.monotonic()
     _check_options(trigger, levels, ladder)
     maps = read_maps(maps_path)
-    _check_maps(maps, levels)
+    _check_maps(maps, levels, ladder)
     # Sessions with bars whose level set a rule asked for and the map could not give.
     reads_level_set = _reads_level_set(trigger, ladder)
     guides_unavailable = 0
+    # Under brief-plus-mids-v1: per midpoint, the sessions with bars whose range lacks an end.
+    midpoints_left_out = ({label: 0 for label in (*(label for label, _top, _bottom in MIDPOINT_RANGES),
+                                                  PREMARKET_MIDPOINT)}
+                          if ladder == rules.LADDER_BRIEF_PLUS_MIDS else None)
     inputs: dict[str, str] = {}
     maps_files = sorted(Path(maps_path).glob("*.jsonl")) if Path(maps_path).is_dir() else [Path(maps_path)]
     for file in maps_files:
@@ -667,6 +736,10 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
             triggers, level_set = side_triggers(record, trigger, levels, ladder)
             if level_set is not None and level_set.status != "ok":
                 guides_unavailable += 1
+            if midpoints_left_out is not None:
+                for label, top, bottom in _ranges(record):
+                    if top is None or bottom is None:
+                        midpoints_left_out[label] += 1
             for side in SIDES:
                 rows.append(_run_side(side_bars, side, record, choices, touch_source, flagged, ladder, trigger,
                                       levels, triggers, level_set))
@@ -679,6 +752,7 @@ def run(maps_path: Path, bars_dir: Path, choices: dict, touch_source: str, out_d
         **_git_commit(),
         "rules": choices, "ladder": ladder, "trigger": trigger, "levels": levels,
         "guides_unavailable_sessions": guides_unavailable if reads_level_set else None,
+        "midpoints_left_out": midpoints_left_out,
         "params": rules.PARAMS, "touch": touch_source,
         "inputs": inputs, "rows": int(len(ledger)), "traded_rows": int(ledger["traded"].sum()) if len(ledger) else 0,
         "wall_clock_s": round(elapsed, 3),
