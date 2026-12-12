@@ -1,14 +1,18 @@
-"""Tests for the level study aggregate command's cohorts, R per day and frozen
-decision rules (FEAT-STRAT-001): scripts/analysis/level_study/aggregate.py.
+"""Tests for the level study aggregate command's cohorts, R per day, frozen
+decision rules and frozen comparison (FEAT-STRAT-001):
+scripts/analysis/level_study/aggregate.py.
 
-Spec: the level study variants spec (Design 4). The record's tables that the
-command already wrote are tested in tests/scripts/test_level_study_trades.py
-(section 7b). Every ledger here is written by hand, in the trades command's
-columns: one row per side per ticker-day.
+Spec: the level study variants spec (Design 4) and, for ``--compare``, the
+reruns spec (Design 5). The record's tables that the command already wrote are
+tested in tests/scripts/test_level_study_trades.py (section 7b). Every ledger
+here is written by hand, in the trades command's columns: one row per side per
+ticker-day, and one more for a second attempt.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -483,3 +487,537 @@ def test_frozen_decisions(tmp_path):
     # A baseline that is not a ledger the command can read is refused, not guessed at.
     with pytest.raises(FileNotFoundError):
         aggregate.main(["--trades", str(variant_csv), "--out", str(tmp_path / "bad"), "--decide", str(tmp_path / "nope.csv")])
+
+
+# --- The frozen comparison (the reruns spec, Design 5) ---
+
+CANDIDATE, NOT_A_CANDIDATE = "candidate", "not a candidate"
+STRUCTURAL, FIVE_MINUTE = "structural-v1", "five-minute-floored-v1"
+BRIEF_TRIGGER, NEAREST_ANY = "brief-trigger-v1", "nearest-any-v1"
+FULL, NEAREST_FIRST = "full-v1", "nearest-first-v1"
+DAY_TYPE, NO_REENTRY, AFTER_STOP = "day-type-v1", "none", "after-stop-v1"
+# The ten comparisons of Design 5: the variant's trigger, ladder, re-entry and stop rule.
+TEN = {
+    1: (NEAREST_ANY, FULL, NO_REENTRY, STRUCTURAL),
+    2: ("nearest-any-floored-v1", FULL, NO_REENTRY, STRUCTURAL),
+    3: ("nearest-structural-v1", FULL, NO_REENTRY, STRUCTURAL),
+    4: (BRIEF_TRIGGER, FULL, NO_REENTRY, STRUCTURAL),
+    5: (BRIEF_TRIGGER, NEAREST_FIRST, NO_REENTRY, STRUCTURAL),
+    6: (BRIEF_TRIGGER, "brief-plus-guides-v1", NO_REENTRY, STRUCTURAL),
+    7: (BRIEF_TRIGGER, "brief-plus-mids-v1", NO_REENTRY, STRUCTURAL),
+    8: (BRIEF_TRIGGER, "builder-unspaced-v1", NO_REENTRY, STRUCTURAL),
+    9: (BRIEF_TRIGGER, BRIEF, AFTER_STOP, STRUCTURAL),
+    10: (BRIEF_TRIGGER, BRIEF, AFTER_STOP, FIVE_MINUTE),
+}
+MINIMUM = {CHOOSE: 100, SCORE: 100, LAST: 30}
+COMPARISON_KEYS = ["rule", "spec", "unit", "comparison", "variant", "baseline", "comparable", "minimum_sample",
+                   "periods", "conditions", "outcome", "reason"]
+PERIOD_KEYS = ["traded_rows", "sum_r", "measured_ticker_days", "r_per_day", "r_per_trade", "sum_r_atr",
+               "r_atr_per_day", "attempt_2_rows"]
+COMPARE_DAYS = {CHOOSE: 120, SCORE: 120, LAST: 40}   # measured SPY days of each period in every ledger
+PERIOD_OF_YEAR = {str(year): period for period, year in YEAR.items()}
+
+
+def _compare_rows(rows: list[dict], *, risk: float = np.nan, trigger_rule: str = BRIEF_TRIGGER,
+                  level_set: str = "map", filter_rule: str = DAY_TYPE, reentry_rule: str = NO_REENTRY,
+                  attempt: int = 1) -> list[dict]:
+    """Rows in the rerun trades command's columns: the rule names and the attempt on every
+    row, and the risk in ATR on a traded one."""
+    return [dict(row, risk_atr=risk if row["traded"] else np.nan, filter_rule=filter_rule,
+                 trigger_rule=trigger_rule, level_set=level_set, attempt=attempt, reentry_rule=reentry_rule)
+            for row in rows]
+
+
+def _compare_ledger(trades: dict, *, days: dict = COMPARE_DAYS, symbol: str = "SPY", ladder: str = BRIEF,
+                    stop: str = STRUCTURAL, touch: str = CLEAN, entry: str = V1, **columns) -> list[dict]:
+    """A ledger with days[period] measured ticker-days of *symbol* in each period. The first
+    len(trades[period]) of them hold one trade each, given as (ratchet R, risk in ATR); the
+    rest are measured days without a trade."""
+    shared = {"ladder": ladder, "stop": stop, "touch": touch, "entry": entry}
+    rows = []
+    for period in (CHOOSE, SCORE, LAST):
+        dates, taken = _days(YEAR[period], days[period]), trades.get(period, [])
+        assert len(taken) <= len(dates), (period, len(taken), len(dates))
+        for day, (r, risk) in zip(dates, taken):
+            rows += _compare_rows(_trade(symbol, day, r, **shared), risk=risk, **columns)
+        for day in dates[len(taken):]:
+            rows += _compare_rows(_idle(symbol, day, **shared), **columns)
+    return rows
+
+
+def _flat(n: int, r: float, risk: float) -> list[tuple]:
+    return [(r, risk)] * n
+
+
+def _swap(trades: dict, period: str, taken: list) -> dict:
+    return {**trades, period: taken}
+
+
+def _reentry_ledger(firsts: dict, seconds: dict, **config) -> list[dict]:
+    """A re-entry run: firsts[period] first attempts, each stopped at -1 R on 0.5 ATR of risk,
+    and on the first seconds[period] of those days one more row for the same side: attempt 2,
+    +1.5 R on the same risk."""
+    rows, left = [], dict(seconds)
+    for row in _compare_ledger({p: _flat(n, -1.0, 0.5) for p, n in firsts.items()}, reentry_rule=AFTER_STOP, **config):
+        rows.append(row)
+        period = PERIOD_OF_YEAR[row["day"][:4]]
+        if row["traded"] and left[period] > 0:
+            rows.append(dict(row, attempt=2, t1_or_loss_r=1.5, ratchet_r=1.5, hold_r=1.5))
+            left[period] -= 1
+    return rows
+
+
+# The clean baseline: +0.25 R a trade on 0.5 ATR of risk. Per period: 100 trades over 120
+# measured days (sum 25 R, 12.5 ATR), and in 2026 30 trades over 40 days (7.5 R, 3.75 ATR).
+BASE_TRADES = {CHOOSE: _flat(100, 0.25, 0.5), SCORE: _flat(100, 0.25, 0.5), LAST: _flat(30, 0.25, 0.5)}
+# A variant ahead on every measure: +0.5 R a trade on 1.0 ATR of risk, 110, 110 and 35 trades.
+GOOD_TRADES = {CHOOSE: _flat(110, 0.5, 1.0), SCORE: _flat(110, 0.5, 1.0), LAST: _flat(35, 0.5, 1.0)}
+
+_HOLDS = {">": lambda value, threshold: value > threshold, ">=": lambda value, threshold: value >= threshold}
+
+
+def _holds(check: dict):
+    if check["value"] is None or check["threshold"] is None:
+        return None
+    return _HOLDS[check["comparison"]](check["value"], check["threshold"])
+
+
+def _verdict_from_the_file(doc: dict) -> str:
+    """The verdict a reader recomputes from comparison.json alone: the problems listed, each
+    minimum's count beside its threshold, and each condition's numbers beside theirs."""
+    doc = json.loads(json.dumps(doc, allow_nan=False))
+    read = [[_holds(check) for check in condition["checks"]] for condition in doc["conditions"]]
+    if (doc["comparable"]["problems"] or not all(_holds(check) for check in doc["minimum_sample"]["checks"])
+            or any(held is None for checks in read for held in checks)):
+        return NOT_EVALUABLE
+    return CANDIDATE if all(all(checks) for checks in read) else NOT_A_CANDIDATE
+
+
+def _compare(variant: list[dict], baseline: list[dict]) -> dict:
+    doc = aggregate.compare(pd.DataFrame(variant), pd.DataFrame(baseline))
+    assert list(doc) == COMPARISON_KEYS
+    assert doc["outcome"] == _verdict_from_the_file(doc), doc["reason"]
+    for condition in doc["conditions"]:
+        for check in condition["checks"]:
+            assert check["passed"] == _holds(check), check
+    assert isinstance(doc["reason"], str) and doc["reason"]
+    return doc
+
+
+def _outcomes(doc: dict) -> list[str]:
+    return [condition["outcome"] for condition in doc["conditions"]]
+
+
+def _conditions_named(doc: dict) -> list[int]:
+    """The conditions the overall reason names."""
+    return sorted({int(number) for number in re.findall(r"condition (\d)", doc["reason"])})
+
+
+def _only(number: int) -> list[str]:
+    return [NOT_MET if k == number else MET for k in range(1, 6)]
+
+
+def test_frozen_comparison(tmp_path):
+    """Design 5's frozen rule, driven to each outcome on written ledgers. Every expected
+    number is worked out here by hand from the rows the ledger helper writes. A comparison
+    below a minimum, or between ledgers that cannot be compared, is 'not evaluable': never
+    'candidate', and never reported as failing a condition."""
+    assert aggregate.COMPARE_Z == 2.58 and aggregate.COMPARE_FROM == "2023-01-01"
+    assert aggregate.COMPARE_MIN_ROWS == MINIMUM and aggregate.COMPARISONS == TEN
+    assert (aggregate.CANDIDATE, aggregate.NOT_A_CANDIDATE, aggregate.NOT_EVALUABLE) == (
+        "candidate", "not a candidate", "not evaluable")
+
+    baseline = _compare_ledger(BASE_TRADES)
+    good = _compare_ledger(GOOD_TRADES, ladder=NEAREST_FIRST)
+
+    # -- All five conditions met: a candidate, with every number and threshold in the tree --
+    doc = _compare(good, baseline)
+    assert doc["outcome"] == CANDIDATE, doc["reason"]
+    assert (doc["rule"], doc["unit"], doc["comparison"]) == ("level-study-reruns-compare-v1", "ratchet_r", 5)
+    assert doc["spec"] == "docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md"
+    assert list(doc["variant"]) == ["trades", "sha256", "facts"] == list(doc["baseline"])
+    # 280 ticker-days of two sides each; 110 + 110 + 35 and 100 + 100 + 30 traded rows.
+    assert doc["variant"]["facts"] == {
+        "rows": 560, "traded_rows": 255, "trigger_rule": [BRIEF_TRIGGER], "level_set": ["map"], "entry_rule": [V1],
+        "filter_rule": [DAY_TYPE], "stop_rule": [STRUCTURAL], "ladder_rule": [NEAREST_FIRST],
+        "reentry_rule": [NO_REENTRY], "touch_source": [CLEAN], "attempt_2_rows": 0}
+    assert doc["baseline"]["facts"] == dict(doc["variant"]["facts"], traded_rows=230, ladder_rule=[BRIEF])
+    assert doc["comparable"] == {"outcome": MET, "problems": []}
+    assert doc["minimum_sample"] == {"counted": "traded rows", "outcome": MET, "checks": [
+        {"check": "variant traded rows", "period": period, "value": value, "comparison": ">=",
+         "threshold": MINIMUM[period], "passed": True}
+        for period, value in ((CHOOSE, 110), (SCORE, 110), (LAST, 35))]}
+    assert list(doc["minimum_sample"]) == ["counted", "checks", "outcome"]
+    assert list(doc["periods"]) == [CHOOSE, SCORE, LAST]
+    for period in (CHOOSE, SCORE):
+        assert list(doc["periods"][period]) == ["variant", "baseline"]
+        assert list(doc["periods"][period]["variant"]) == PERIOD_KEYS == list(doc["periods"][period]["baseline"])
+        # 110 trades at +0.5 R and 1.0 ATR of risk over 120 measured days.
+        assert doc["periods"][period]["variant"] == {
+            "traded_rows": 110, "sum_r": 55.0, "measured_ticker_days": 120, "r_per_day": pytest.approx(55.0 / 120),
+            "r_per_trade": 0.5, "sum_r_atr": 55.0, "r_atr_per_day": pytest.approx(55.0 / 120), "attempt_2_rows": 0}
+        # 100 trades at +0.25 R and 0.5 ATR of risk over the same days: 25 R and 12.5 ATR.
+        assert doc["periods"][period]["baseline"] == {
+            "traded_rows": 100, "sum_r": 25.0, "measured_ticker_days": 120, "r_per_day": pytest.approx(25.0 / 120),
+            "r_per_trade": 0.25, "sum_r_atr": 12.5, "r_atr_per_day": pytest.approx(12.5 / 120), "attempt_2_rows": 0}
+    # 2026: 35 trades (17.5 R, 17.5 ATR) and 30 trades (7.5 R, 3.75 ATR) over 40 measured days.
+    assert doc["periods"][LAST]["variant"] == {
+        "traded_rows": 35, "sum_r": 17.5, "measured_ticker_days": 40, "r_per_day": 0.4375, "r_per_trade": 0.5,
+        "sum_r_atr": 17.5, "r_atr_per_day": 0.4375, "attempt_2_rows": 0}
+    assert doc["periods"][LAST]["baseline"] == {
+        "traded_rows": 30, "sum_r": 7.5, "measured_ticker_days": 40, "r_per_day": 0.1875, "r_per_trade": 0.25,
+        "sum_r_atr": 3.75, "r_atr_per_day": 0.09375, "attempt_2_rows": 0}
+    assert _outcomes(doc) == [MET] * 5 and [c["condition"] for c in doc["conditions"]] == [1, 2, 3, 4, 5]
+    first, second, third, pooled, in_atr = doc["conditions"]
+    assert first == {"condition": 1, "period": CHOOSE, "outcome": MET, "checks": [
+        {"check": "R per day above the baseline's", "period": CHOOSE, "value": pytest.approx(55.0 / 120),
+         "comparison": ">", "threshold": pytest.approx(25.0 / 120), "passed": True},
+        {"check": "R per trade at or above the baseline's", "period": CHOOSE, "value": 0.5, "comparison": ">=",
+         "threshold": 0.25, "passed": True}]}
+    assert list(first) == ["condition", "period", "checks", "outcome"] == list(second) == list(third)
+    assert (second["period"], third["period"]) == (SCORE, LAST)
+    assert [(c["value"], c["threshold"]) for c in third["checks"]] == [(0.4375, 0.1875), (0.5, 0.25)]
+    # Condition 4, over the 160 dates of 2024 and 2026. Variant minus baseline is +0.25 on the
+    # 130 dates both trade (0.5 - 0.25), +0.5 on the 15 only the variant trades and 0 on the
+    # 15 neither does: the mean is 40 / 160 = 0.25; the squared deviations sum to
+    # 15 * 0.25**2 + 15 * 0.25**2 = 1.875; sd = sqrt(1.875 / 159) = 0.1085931;
+    # se = sd / sqrt(160) = 0.008585035; 2.58 * se = 0.02214939.
+    assert list(pooled) == ["condition", "from", "dates", "mean", "sd", "se", "z", "checks", "outcome"]
+    assert (pooled["from"], pooled["dates"], pooled["mean"], pooled["z"]) == ("2023-01-01", 160, 0.25, 2.58)
+    assert pooled["sd"] == pytest.approx(0.1085931, rel=1e-6) and pooled["se"] == pytest.approx(0.008585035, rel=1e-6)
+    assert pooled["checks"] == [
+        {"check": "mean difference at least 2.58 standard errors above zero", "value": 0.25, "comparison": ">=",
+         "threshold": pytest.approx(0.02214939, rel=1e-6), "passed": True},
+        {"check": "mean difference above zero", "value": 0.25, "comparison": ">", "threshold": 0.0, "passed": True}]
+    assert list(in_atr) == ["condition", "checks", "outcome"]
+    assert in_atr["checks"] == [
+        {"check": "R per day in ATR above the baseline's", "period": period, "value": pytest.approx(value),
+         "comparison": ">", "threshold": pytest.approx(threshold), "passed": True}
+        for period, value, threshold in ((CHOOSE, 55.0 / 120, 12.5 / 120), (SCORE, 55.0 / 120, 12.5 / 120),
+                                         (LAST, 0.4375, 0.09375))]
+
+    # -- Each of the ten rows is recognised by its rule names, and nothing else is --
+    for number, (trigger, ladder, reentry, stop) in TEN.items():
+        doc = _compare(_compare_ledger(GOOD_TRADES, trigger_rule=trigger, ladder=ladder, reentry_rule=reentry, stop=stop),
+                       _compare_ledger(BASE_TRADES, stop=stop))
+        assert doc["comparison"] == number and doc["comparable"] == {"outcome": MET, "problems": []}, number
+        # 9 and 10 count second attempts, and this ledger holds none.
+        assert doc["outcome"] == (CANDIDATE if number <= 8 else NOT_EVALUABLE), number
+        assert doc["minimum_sample"]["counted"] == ("traded rows" if number <= 8 else "attempt 2 traded rows")
+
+    # -- Conditions 1, 2 and 3, each failing alone, and each at each outcome --
+    traded = {CHOOSE: (110, 100), SCORE: (110, 100), LAST: (35, 30)}   # the variant's trades, the baseline's
+    for number, period in enumerate((CHOOSE, SCORE, LAST), start=1):
+        ahead, behind = traded[period]
+
+        def run(taken, period=period):
+            return _compare(_compare_ledger(_swap(GOOD_TRADES, period, taken), ladder=NEAREST_FIRST), baseline)
+
+        # R per day equal to the baseline's (the baseline's own trades): above means strictly.
+        level = run(_flat(behind, 0.25, 1.0))
+        assert level["outcome"] == NOT_A_CANDIDATE and _outcomes(level) == _only(number), (period, level["reason"])
+        assert _conditions_named(level) == [number]
+        per_day, per_trade = level["conditions"][number - 1]["checks"]
+        assert per_day["value"] == per_day["threshold"] == pytest.approx(behind * 0.25 / COMPARE_DAYS[period])
+        assert per_day["passed"] is False and per_trade["passed"] is True
+        # R per day above (15/64 R on more trades: 25.78125 against 25, 8.203125 against 7.5)
+        # with R per trade below (0.234375 against 0.25).
+        thin = run(_flat(ahead, 0.234375, 1.0))
+        assert thin["outcome"] == NOT_A_CANDIDATE and _outcomes(thin) == _only(number), (period, thin["reason"])
+        assert _conditions_named(thin) == [number]
+        per_day, per_trade = thin["conditions"][number - 1]["checks"]
+        assert per_day["passed"] is True and per_day["value"] == pytest.approx(ahead * 0.234375 / COMPARE_DAYS[period])
+        assert (per_trade["value"], per_trade["threshold"], per_trade["passed"]) == (0.234375, 0.25, False)
+        # R per trade exactly the baseline's with R per day above: at or above holds.
+        equal = run(_flat(ahead, 0.25, 1.0))
+        assert equal["outcome"] == CANDIDATE and _outcomes(equal) == [MET] * 5, (period, equal["reason"])
+        per_day, per_trade = equal["conditions"][number - 1]["checks"]
+        assert (per_trade["value"], per_trade["threshold"], per_trade["passed"]) == (0.25, 0.25, True)
+        # No measured day in the period, in either ledger: the figures are unavailable, never 0.
+        days = {**COMPARE_DAYS, period: 0}
+        empty = _compare(_compare_ledger(_swap(GOOD_TRADES, period, []), days=days, ladder=NEAREST_FIRST),
+                         _compare_ledger(_swap(BASE_TRADES, period, []), days=days))
+        assert empty["outcome"] == NOT_EVALUABLE and empty["comparable"]["outcome"] == MET
+        assert empty["conditions"][number - 1]["outcome"] == NOT_EVALUABLE
+        assert empty["conditions"][4]["outcome"] == NOT_EVALUABLE
+        assert [(c["value"], c["threshold"], c["passed"]) for c in empty["conditions"][number - 1]["checks"]] == [
+            (None, None, None), (None, None, None)]
+        for name in ("variant", "baseline"):
+            assert empty["periods"][period][name] == {
+                "traded_rows": 0, "sum_r": 0.0, "measured_ticker_days": 0, "r_per_day": None, "r_per_trade": None,
+                "sum_r_atr": 0.0, "r_atr_per_day": None, "attempt_2_rows": 0}
+            assert f"no measured ticker-day in {period} in the {name} ledger" in empty["reason"]
+        assert _conditions_named(empty) == []
+
+    # A baseline with no trade in 2026 has no R per trade there: condition 3 cannot be read,
+    # though every minimum is reached and the ledgers are comparable.
+    quiet = _compare(good, _compare_ledger(_swap(BASE_TRADES, LAST, [])))
+    assert quiet["outcome"] == NOT_EVALUABLE and _outcomes(quiet) == [MET, MET, NOT_EVALUABLE, MET, MET]
+    assert quiet["minimum_sample"]["outcome"] == MET and quiet["comparable"]["outcome"] == MET
+    assert quiet["periods"][LAST]["baseline"]["r_per_trade"] is None
+    assert quiet["periods"][LAST]["baseline"]["r_per_day"] == 0.0   # 40 measured days, no trade: a real zero
+    assert "no traded row in 2026 in the baseline ledger" in quiet["reason"]
+
+    # -- Ahead in 2023-2025 and behind in 2026: not a candidate, whatever the size of the one --
+    # 2026: 35 trades at +0.125 R are 4.375 R against 7.5 R; 4.375 ATR against 3.75 ATR.
+    behind = _compare(_compare_ledger(_swap(GOOD_TRADES, LAST, _flat(35, 0.125, 1.0)), ladder=NEAREST_FIRST), baseline)
+    assert behind["outcome"] == NOT_A_CANDIDATE and _outcomes(behind) == _only(3), behind["reason"]
+    assert _conditions_named(behind) == [3] and "2026" in behind["reason"]
+    per_day, per_trade = behind["conditions"][2]["checks"]
+    assert (per_day["value"], per_day["threshold"], per_day["passed"]) == (0.109375, 0.1875, False)   # 4.375/40, 7.5/40
+    assert (per_trade["value"], per_trade["threshold"], per_trade["passed"]) == (0.125, 0.25, False)
+    # Pooled: +30 R over 2024 (100 * 0.25 + 10 * 0.5) and -3.125 R over 2026 (30 * -0.125 + 5 * 0.125).
+    assert behind["conditions"][3]["mean"] == 26.875 / 160 == 0.16796875
+
+    # -- Ahead in every period, with a pooled paired difference under 2.58 standard errors --
+    # The variant alternates +4.75 R and -4.0 R: 100 trades in 2024 (37.5 R) and 30 in 2026
+    # (11.25 R), +0.375 R a trade. Against the baseline's +0.25 on the same dates the paired
+    # difference is +4.5 on 65 dates, -4.25 on 65 and 0 on the 30 neither trades:
+    # mean = 65 * 0.25 / 160 = 0.1015625; sum of squares 65 * 20.25 + 65 * 18.0625 = 2490.3125,
+    # less 160 * 0.1015625**2 = 1.650390625, is 2488.662109375; sd = sqrt(2488.662109375 / 159)
+    # = 3.956256; se = sd / sqrt(160) = 0.3127695; 2.58 * se = 0.8069453.
+    swing = [(4.75, 1.0), (-4.0, 1.0)]
+    noisy = _compare(_compare_ledger({CHOOSE: GOOD_TRADES[CHOOSE], SCORE: swing * 50, LAST: swing * 15},
+                                     ladder=NEAREST_FIRST), baseline)
+    assert noisy["outcome"] == NOT_A_CANDIDATE and _outcomes(noisy) == _only(4), noisy["reason"]
+    assert _conditions_named(noisy) == [4]
+    assert noisy["periods"][SCORE]["variant"] == {
+        "traded_rows": 100, "sum_r": 37.5, "measured_ticker_days": 120, "r_per_day": 0.3125, "r_per_trade": 0.375,
+        "sum_r_atr": 37.5, "r_atr_per_day": 0.3125, "attempt_2_rows": 0}
+    assert noisy["periods"][LAST]["variant"]["sum_r"] == 11.25
+    pooled = noisy["conditions"][3]
+    assert (pooled["dates"], pooled["mean"]) == (160, 0.1015625)
+    assert pooled["sd"] == pytest.approx(3.956256, rel=1e-6) and pooled["se"] == pytest.approx(0.3127695, rel=1e-6)
+    at_least, above_zero = pooled["checks"]
+    assert at_least["value"] == 0.1015625 and at_least["threshold"] == pytest.approx(0.8069453, rel=1e-6)
+    assert at_least["passed"] is False and above_zero["passed"] is True
+
+    # -- Condition 4 at its edges, on ledgers of one or two dates (each below every minimum) --
+    def few_dates(rs: list[float]) -> dict:
+        days = {CHOOSE: 0, SCORE: len(rs), LAST: 0}
+        return _compare(_compare_ledger({SCORE: [(r, 1.0) for r in rs]}, days=days, ladder=NEAREST_FIRST),
+                        _compare_ledger({}, days=days))
+    # x = [3.58, 1.58]: mean 2.58; deviations +1 and -1, so sd = sqrt(2) and se = sd / sqrt(2) = 1.
+    # The mean is exactly 2.58 standard errors: at least holds.
+    edge = few_dates([3.58, 1.58])
+    pooled = edge["conditions"][3]
+    assert (pooled["dates"], pooled["mean"], pooled["se"], pooled["outcome"]) == (2, 2.58, 1.0, MET)
+    assert pooled["sd"] == pytest.approx(1.4142136, rel=1e-6)
+    assert pooled["checks"][0]["value"] == pooled["checks"][0]["threshold"] == 2.58
+    assert edge["outcome"] == NOT_EVALUABLE and edge["minimum_sample"]["outcome"] == NOT_EVALUABLE
+    # x = [3.59, 1.57]: the same mean, deviations of 1.01, se 1.01, and 2.58 * 1.01 = 2.6058.
+    under = few_dates([3.59, 1.57])["conditions"][3]
+    assert under["outcome"] == NOT_MET and under["mean"] == pytest.approx(2.58)
+    assert under["se"] == pytest.approx(1.01) and under["checks"][0]["threshold"] == pytest.approx(2.6058)
+    # One date has a mean and no standard error: not evaluable.
+    single = few_dates([3.58])
+    pooled = single["conditions"][3]
+    assert (pooled["dates"], pooled["mean"], pooled["sd"], pooled["se"], pooled["outcome"]) == (
+        1, 3.58, None, None, NOT_EVALUABLE)
+    assert pooled["checks"][0]["threshold"] is None and pooled["checks"][0]["passed"] is None
+    assert "standard error" in single["reason"]
+
+    # A variant whose rows are the baseline's: every paired difference is zero, the mean and
+    # the standard error are zero, and zero is not above zero. Not a candidate on any condition.
+    same = _compare(_compare_ledger(BASE_TRADES, ladder=NEAREST_FIRST), baseline)
+    assert same["outcome"] == NOT_A_CANDIDATE and _outcomes(same) == [NOT_MET] * 5
+    assert _conditions_named(same) == [1, 2, 3, 4, 5]
+    pooled = same["conditions"][3]
+    assert (pooled["dates"], pooled["mean"], pooled["sd"], pooled["se"]) == (160, 0.0, 0.0, 0.0)
+    assert [c["passed"] for c in pooled["checks"]] == [True, False]
+
+    # -- A date traded in one ledger only is paired with a zero; tickers are summed by date --
+    day = _days(2024, 4)
+
+    def took(symbol, date, r, ladder=BRIEF):
+        return _compare_rows(_trade(symbol, date, r, ladder=ladder), risk=1.0)
+
+    def sat(symbol, date, ladder=BRIEF):
+        return _compare_rows(_idle(symbol, date, ladder=ladder))
+
+    variant = (took("SPY", day[0], 1.0, NEAREST_FIRST) + took("QQQ", day[0], 0.5, NEAREST_FIRST)
+               + sat("SPY", day[1], NEAREST_FIRST) + took("SPY", day[2], 0.75, NEAREST_FIRST)
+               + sat("SPY", day[3], NEAREST_FIRST) + took("SPY", "2022-12-30", 8.0, NEAREST_FIRST))
+    other = (took("SPY", day[0], 0.25) + sat("QQQ", day[0]) + took("SPY", day[1], 0.5) + sat("SPY", day[2])
+             + sat("SPY", day[3]) + sat("SPY", "2022-12-30"))
+    paired = _compare(variant, other)
+    # The 2022 date is before 2023-01-01. x = [1.0 + 0.5 - 0.25, 0 - 0.5, 0.75 - 0, 0 - 0]
+    # = [1.25, -0.5, 0.75, 0]: mean 1.5 / 4 = 0.375; squared deviations 0.875**2 + 0.875**2 +
+    # 0.375**2 + 0.375**2 = 1.8125; sd = sqrt(1.8125 / 3) = 0.7772816; se = sd / 2 = 0.3886408;
+    # 2.58 * se = 1.002693.
+    pooled = paired["conditions"][3]
+    assert (pooled["dates"], pooled["mean"], pooled["outcome"]) == (4, 0.375, NOT_MET)
+    assert pooled["sd"] == pytest.approx(0.7772816, rel=1e-6) and pooled["se"] == pytest.approx(0.3886408, rel=1e-6)
+    assert pooled["checks"][0]["threshold"] == pytest.approx(1.002693, rel=1e-6)
+    assert paired["periods"][CHOOSE]["variant"]["sum_r"] == 8.0 and paired["comparable"]["outcome"] == MET
+
+    # -- Condition 5 alone: ahead in R and behind in ATR in one period --
+    # 2023-2025: 110 trades at +0.5 R on 0.125 ATR of risk are 6.875 ATR against the baseline's 12.5.
+    tight = _compare(_compare_ledger(_swap(GOOD_TRADES, SCORE, _flat(110, 0.5, 0.125)), ladder=NEAREST_FIRST), baseline)
+    assert tight["outcome"] == NOT_A_CANDIDATE and _outcomes(tight) == _only(5), tight["reason"]
+    assert _conditions_named(tight) == [5] and SCORE in tight["reason"]
+    assert tight["periods"][SCORE]["variant"]["sum_r_atr"] == 6.875
+    assert tight["periods"][SCORE]["variant"]["sum_r"] == 55.0
+    assert [(c["period"], c["passed"]) for c in tight["conditions"][4]["checks"]] == [
+        (CHOOSE, True), (SCORE, False), (LAST, True)]
+    in_atr = tight["conditions"][4]["checks"][1]
+    assert in_atr["value"] == pytest.approx(6.875 / 120) and in_atr["threshold"] == pytest.approx(12.5 / 120)
+
+    # -- A period below its minimum sample with every condition met: not evaluable, never a candidate --
+    for period, short in ((CHOOSE, 99), (SCORE, 99), (LAST, 29)):
+        doc = _compare(_compare_ledger(_swap(GOOD_TRADES, period, _flat(short, 0.5, 1.0)), ladder=NEAREST_FIRST), baseline)
+        assert doc["outcome"] == NOT_EVALUABLE and _outcomes(doc) == [MET] * 5, (period, doc["reason"])
+        assert doc["comparable"]["outcome"] == MET and doc["minimum_sample"]["outcome"] == NOT_EVALUABLE
+        assert [(c["period"], c["value"], c["threshold"], c["passed"]) for c in doc["minimum_sample"]["checks"]
+                if not c["passed"]] == [(period, short, MINIMUM[period], False)]
+        assert f"{period}: {short} traded rows" in doc["reason"] and _conditions_named(doc) == []
+    # Below a minimum and failing a condition: still not evaluable, and no condition is reported as failed.
+    both = _compare(_compare_ledger({CHOOSE: _flat(99, 0.5, 1.0), SCORE: GOOD_TRADES[SCORE], LAST: _flat(35, 0.125, 1.0)},
+                                    ladder=NEAREST_FIRST), baseline)
+    assert both["outcome"] == NOT_EVALUABLE and _outcomes(both) == _only(3)
+    assert _conditions_named(both) == [] and "99 traded rows" in both["reason"]
+
+    # -- Comparisons 9 and 10 count attempt 2 rows --
+    firsts = {CHOOSE: 110, SCORE: 110, LAST: 35}
+    for number, stop in ((9, STRUCTURAL), (10, FIVE_MINUTE)):
+        stopped = _compare_ledger({period: _flat(n, -1.0, 0.5) for period, n in firsts.items()}, stop=stop)
+        again = _compare(_reentry_ledger(firsts, {CHOOSE: 100, SCORE: 100, LAST: 30}, stop=stop), stopped)
+        assert again["outcome"] == CANDIDATE and again["comparison"] == number, again["reason"]
+        assert again["minimum_sample"]["counted"] == "attempt 2 traded rows"
+        assert [(c["check"], c["value"], c["threshold"]) for c in again["minimum_sample"]["checks"]] == [
+            ("variant attempt 2 traded rows", 100, 100), ("variant attempt 2 traded rows", 100, 100),
+            ("variant attempt 2 traded rows", 30, 30)]
+        assert again["variant"]["facts"]["attempt_2_rows"] == 230 and again["variant"]["facts"]["traded_rows"] == 485
+        # 110 first attempts at -1 R and 100 second attempts at +1.5 R, all on 0.5 ATR of risk:
+        # 40 R over 210 rows, and (-110 + 150) * 0.5 = 20 ATR.
+        assert again["periods"][SCORE]["variant"] == {
+            "traded_rows": 210, "sum_r": 40.0, "measured_ticker_days": 120, "r_per_day": pytest.approx(40.0 / 120),
+            "r_per_trade": pytest.approx(40.0 / 210), "sum_r_atr": 20.0, "r_atr_per_day": pytest.approx(20.0 / 120),
+            "attempt_2_rows": 100}
+        assert again["periods"][SCORE]["baseline"]["sum_r"] == -110.0
+        # A date's two attempts are summed: the first attempts cancel against the baseline's and
+        # the paired difference is +1.5 on 130 of the 160 dates: 195 / 160.
+        assert again["conditions"][3]["mean"] == 1.21875
+        # 150 traded rows in 2023-2025 of which 40 are second attempts: below the minimum of 100.
+        few = _compare(_reentry_ledger(firsts, {CHOOSE: 100, SCORE: 40, LAST: 30}, stop=stop), stopped)
+        assert few["outcome"] == NOT_EVALUABLE and _outcomes(few) == [MET] * 5, few["reason"]
+        assert few["periods"][SCORE]["variant"]["traded_rows"] == 150
+        assert few["periods"][SCORE]["variant"]["attempt_2_rows"] == 40
+        assert [(c["period"], c["value"], c["threshold"]) for c in few["minimum_sample"]["checks"] if not c["passed"]] == [
+            (SCORE, 40, 100)]
+        assert f"{SCORE}: 40 attempt 2 traded rows" in few["reason"]
+
+    # -- Ledgers that cannot be compared: not evaluable, with the reason naming the difference --
+    def not_comparable(variant, against, word, number=5):
+        doc = _compare(variant, against)
+        assert doc["outcome"] == NOT_EVALUABLE and doc["comparable"]["outcome"] == NOT_EVALUABLE, word
+        assert doc["comparable"]["problems"] and all(p in doc["reason"] for p in doc["comparable"]["problems"])
+        assert word in doc["reason"] and _outcomes(doc) == [NOT_EVALUABLE] * 5, (word, doc["reason"])
+        assert doc["comparison"] == number and _conditions_named(doc) == [], word
+        return doc
+
+    raw = not_comparable(_compare_ledger(GOOD_TRADES, ladder=NEAREST_FIRST, touch=RAW), baseline, "touch_source")
+    # Each ledger's own numbers are still in the tree, and so is what each check read.
+    assert raw["periods"][CHOOSE]["variant"]["sum_r"] == 55.0 and raw["conditions"][3]["mean"] == 0.25
+    assert raw["conditions"][0]["checks"][0]["passed"] is True
+    not_comparable(_compare_ledger(GOOD_TRADES, ladder=NEAREST_FIRST, touch=RAW), _compare_ledger(BASE_TRADES, touch=RAW),
+                   "touch_source")
+    not_comparable(good, _compare_ledger(BASE_TRADES, stop=FIVE_MINUTE), "stop_rule")
+    not_comparable(_compare_ledger(GOOD_TRADES, ladder=NEAREST_FIRST, entry=ANY_OPEN), baseline, "entry_rule")
+    not_comparable(_compare_ledger(GOOD_TRADES, ladder=NEAREST_FIRST, filter_rule="no-filter"), baseline, "filter_rule")
+    not_comparable(_compare_ledger(GOOD_TRADES, ladder=NEAREST_FIRST, level_set="map-and-extra"), baseline, "level_set")
+    # Measured sessions: the same count (280) and one ticker-day that differs.
+    moved = [dict(row, day="2026-03-15") if row["day"] == "2026-02-09" else row for row in good]
+    apart = not_comparable(moved, baseline, "measured sessions")
+    assert "280" in apart["reason"] and "SPY 2026-03-15" in apart["reason"] and "SPY 2026-02-09" in apart["reason"]
+    pooled = apart["conditions"][3]
+    assert (pooled["dates"], pooled["mean"], pooled["sd"], pooled["se"]) == (None, None, None, None)
+    assert [(c["value"], c["passed"]) for c in pooled["checks"]] == [(None, None), (None, None)]
+    assert apart["periods"][LAST]["variant"]["measured_ticker_days"] == 40
+    # A baseline that is not the baseline.
+    not_comparable(good, _compare_ledger(BASE_TRADES, ladder=GUIDES), "ladder_rule")
+    not_comparable(good, _compare_ledger(BASE_TRADES, reentry_rule=AFTER_STOP), "reentry_rule")
+    not_comparable(good, _compare_ledger(BASE_TRADES, trigger_rule=NEAREST_ANY), "trigger_rule")
+    not_comparable(good, [dict(baseline[0], attempt=2)] + baseline[1:], "attempt")
+    # A variant that is none of the ten.
+    not_comparable(_compare_ledger(GOOD_TRADES, reentry_rule="after-losing-ratchet-v1"), baseline,
+                   "none of the ten", number=None)
+    not_comparable(_compare_ledger(GOOD_TRADES, trigger_rule=NEAREST_ANY, ladder=FULL, stop=FIVE_MINUTE),
+                   _compare_ledger(BASE_TRADES, stop=FIVE_MINUTE), "none of the ten", number=None)
+    not_comparable(_compare_ledger(GOOD_TRADES, ladder=NEAREST_FIRST)[:280] + _compare_ledger(GOOD_TRADES, ladder=FULL)[280:],
+                   baseline, "none of the ten", number=None)
+    # The baseline's own configuration, ahead on every number, and the baseline against itself.
+    not_comparable(_compare_ledger(GOOD_TRADES), baseline, "none of the ten", number=None)
+    itself = not_comparable(baseline, baseline, "none of the ten", number=None)
+    assert itself["outcome"] != CANDIDATE and itself["conditions"][3]["mean"] == 0.0
+    # A second attempt in a ledger that says it takes none.
+    not_comparable([dict(good[0], attempt=2)] + good[1:], baseline, "attempt")
+
+    # -- A file that is not a ledger of the rerun trades command is refused by name --
+    for column in ("ratchet_r", "risk_atr", "n_bars", "trigger_rule", "level_set", "ladder_rule", "reentry_rule",
+                   "attempt"):
+        with pytest.raises(ValueError, match=f"variant ledger.*{column}"):
+            aggregate.compare(pd.DataFrame(good).drop(columns=[column]), pd.DataFrame(baseline))
+        with pytest.raises(ValueError, match=f"baseline ledger.*{column}"):
+            aggregate.compare(pd.DataFrame(good), pd.DataFrame(baseline).drop(columns=[column]))
+    for column in ("ratchet_r", "risk_atr"):
+        assert baseline[0]["traded"]
+        with pytest.raises(ValueError, match=f"baseline ledger.*traded row.*{column}"):
+            aggregate.compare(pd.DataFrame(good), pd.DataFrame([{**baseline[0], column: np.nan}] + baseline[1:]))
+        with pytest.raises(ValueError, match=f"variant ledger.*traded row.*{column}"):
+            aggregate.compare(pd.DataFrame([{**good[0], column: np.nan}] + good[1:]), pd.DataFrame(baseline))
+
+    # A day that is not an ISO date cannot be placed in a period or after 2023-01-01.
+    with pytest.raises(ValueError, match="variant ledger.*day.*3/1/2024"):
+        aggregate.compare(pd.DataFrame([dict(good[0], day="3/1/2024")] + good[1:]), pd.DataFrame(baseline))
+
+    # -- The command: --compare BASELINE_TRADES writes comparison.json --
+    base_csv = _write(tmp_path / "base" / "trades.csv", baseline)
+    good_csv = _write(tmp_path / "c05" / "trades.csv", good)
+    arguments = ["--trades", str(good_csv), "--periods", "2017-2022,2023-2025,2026"]
+    out = tmp_path / "tables"
+    assert aggregate.main(arguments + ["--out", str(out), "--compare", str(base_csv)]) == 0
+    written = _strict_json(out / "comparison.json")
+    assert list(written) == COMPARISON_KEYS and written["outcome"] == CANDIDATE and written["comparison"] == 5
+    assert written["outcome"] == _verdict_from_the_file(written)
+    assert written["variant"]["trades"] == str(good_csv) and written["baseline"]["trades"] == str(base_csv)
+    assert written["variant"]["sha256"] == hashlib.sha256(good_csv.read_bytes()).hexdigest()
+    assert written["baseline"]["sha256"] == hashlib.sha256(base_csv.read_bytes()).hexdigest()
+    assert written["baseline"]["facts"]["ladder_rule"] == [BRIEF] and written["variant"]["facts"]["reentry_rule"] == [NO_REENTRY]
+    assert written["periods"][LAST]["baseline"] == {
+        "traded_rows": 30, "sum_r": 7.5, "measured_ticker_days": 40, "r_per_day": 0.1875, "r_per_trade": 0.25,
+        "sum_r_atr": 3.75, "r_atr_per_day": 0.09375, "attempt_2_rows": 0}
+    assert (written["conditions"][3]["dates"], written["conditions"][3]["mean"]) == (160, 0.25)
+    assert written["conditions"][3]["checks"][0]["threshold"] == pytest.approx(0.02214939, rel=1e-6)
+    # The same bytes on a second run.
+    assert aggregate.main(arguments + ["--out", str(tmp_path / "again"), "--compare", str(base_csv)]) == 0
+    assert (tmp_path / "again" / "comparison.json").read_bytes() == (out / "comparison.json").read_bytes()
+    # R per day in comparison.json is the figure r_per_day.csv holds.
+    table = pd.read_csv(out / "r_per_day.csv").set_index(["exit_rule", "period", "symbol"])
+    for period in (CHOOSE, SCORE, LAST):
+        assert table.loc[("ratchet", period, "ALL"), "r_per_day"] == written["periods"][period]["variant"]["r_per_day"]
+    # --compare beside --decide writes both files; decisions.json and every table are the bytes
+    # a run without --compare writes.
+    both, only = tmp_path / "both", tmp_path / "only"
+    assert aggregate.main(arguments + ["--out", str(both), "--compare", str(base_csv), "--decide", str(base_csv)]) == 0
+    assert aggregate.main(arguments + ["--out", str(only), "--decide", str(base_csv)]) == 0
+    assert not (only / "comparison.json").exists()
+    assert sorted(p.name for p in both.iterdir()) == sorted([p.name for p in only.iterdir()] + ["comparison.json"])
+    for path in only.iterdir():
+        assert (both / path.name).read_bytes() == path.read_bytes(), path.name
+    assert (both / "comparison.json").read_bytes() == (out / "comparison.json").read_bytes()
+    # Two ledgers that differ in stop rule are written as 'not evaluable' with the reason; the
+    # command does not fail.
+    five_csv = _write(tmp_path / "five" / "trades.csv", _compare_ledger(BASE_TRADES, stop=FIVE_MINUTE))
+    assert aggregate.main(arguments + ["--out", str(tmp_path / "apart"), "--compare", str(five_csv)]) == 0
+    apart = _strict_json(tmp_path / "apart" / "comparison.json")
+    assert apart["outcome"] == NOT_EVALUABLE and "stop_rule" in apart["reason"]
+    # A baseline that cannot be read, or is not a ledger of this command, is refused before anything is written.
+    with pytest.raises(FileNotFoundError):
+        aggregate.main(arguments + ["--out", str(tmp_path / "bad"), "--compare", str(tmp_path / "nope.csv")])
+    old_csv = tmp_path / "old" / "trades.csv"
+    old_csv.parent.mkdir()
+    pd.DataFrame(baseline).drop(columns=["risk_atr"]).to_csv(old_csv, index=False)
+    with pytest.raises(ValueError, match="baseline ledger.*risk_atr"):
+        aggregate.main(arguments + ["--out", str(tmp_path / "bad"), "--compare", str(old_csv)])
+    assert not (tmp_path / "bad").exists()
