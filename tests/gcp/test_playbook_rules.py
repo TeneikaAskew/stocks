@@ -280,10 +280,19 @@ def _compare_with_the_deviation(maps_path: Path, bars_dir: Path, record_rows_onl
 
 # ─── 1c. Ladders: brief-v1 and guides-on-blank-v1 ──────────────────────────
 
+def _ladder(rule: str, side: str, *, trigger: float, targets, guides=None, **keywords) -> rules.Ladder:
+    return rules.LADDER_RULES[rule](side, trigger=trigger, targets=targets, guides=guides, **keywords)
+
+
+# Seven levels, every one above 100.0 and below 107.0.
+SEVEN_LEVELS = (("PDO", 100.3), ("PDH", 101.0), ("PWH", 101.7), ("PMH", 102.4), ("ATR guide", 103.0),
+                ("PQH", 104.5), ("PYH", 106.0))
+
+
 class TestLadders:
     def test_rule_versions_and_registration(self):
         assert rules.LADDER_BRIEF == "brief-v1" and rules.LADDER_GUIDES_ON_BLANK == "guides-on-blank-v1"
-        assert set(rules.LADDER_RULES) == {"brief-v1", "guides-on-blank-v1"}
+        assert set(rules.LADDER_RULES) == {"brief-v1", "guides-on-blank-v1", "full-v1", "nearest-first-v1"}
 
     def test_brief_takes_the_maps_targets_and_never_the_guides(self):
         lad = rules.ladder_brief("CALL", trigger=100.0, targets=[101.0, 102.0], guides=[100.5, 103.0])
@@ -326,6 +335,117 @@ class TestLadders:
             rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[], guides=[101.0, math.nan])
         with pytest.raises(ValueError):
             rules.ladder_brief("CALL", trigger=math.nan, targets=[101.0], guides=None)
+
+    # The ladders of the reruns spec (docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md,
+    # Design 3).
+
+    def test_existing_rules_accept_and_ignore_the_new_keywords(self):
+        given = dict(levels=rules.level_set(SEVEN_LEVELS), ranges=[("PD 50%", 101.0, 100.0)], unspaced=[100.2, 100.4])
+        nothing = dict(levels=rules.LEVELS_UNAVAILABLE, ranges=None, unspaced=None)
+        cases = [("CALL", [101.0, 102.0], [100.5, 103.0]), ("CALL", [], [100.5, 103.0]), ("CALL", [], [99.0]),
+                 ("PUT", [], None), ("PUT", [99.0], [99.5]), ("PUT", [], [97.0, 99.5, 98.0, 96.0])]
+        for rule in ("brief-v1", "guides-on-blank-v1"):
+            for side, targets, guides in cases:
+                plain = _ladder(rule, side, trigger=100.0, targets=targets, guides=guides)
+                assert _ladder(rule, side, trigger=100.0, targets=targets, guides=guides, **given) == plain
+                assert _ladder(rule, side, trigger=100.0, targets=targets, guides=guides, **nothing) == plain
+                assert plain.rule == rule
+
+    def test_full_takes_every_level_strictly_beyond_the_trigger_nearest_first_with_no_cap(self):
+        assert rules.LADDER_FULL == "full-v1" and rules.LADDER_RULES["full-v1"] is rules.ladder_full
+        levels = rules.level_set(SEVEN_LEVELS)
+        lad = _ladder("full-v1", "CALL", trigger=100.0, targets=[101.0], levels=levels)
+        assert lad.rule == "full-v1" and lad.status == "ok" and lad.source == "levels"
+        assert lad.targets == (100.3, 101.0, 101.7, 102.4, 103.0, 104.5, 106.0)
+        # The PUT reading of the same list, from a trigger above it.
+        lad = _ladder("full-v1", "PUT", trigger=107.0, targets=[106.0], levels=levels)
+        assert lad.status == "ok" and lad.targets == (106.0, 104.5, 103.0, 102.4, 101.7, 101.0, 100.3)
+        # From a trigger inside the list each side takes the levels on its own side of it.
+        assert _ladder("full-v1", "CALL", trigger=102.0, targets=[102.4], levels=levels).targets == (
+            102.4, 103.0, 104.5, 106.0)
+        assert _ladder("full-v1", "PUT", trigger=102.0, targets=[101.7], levels=levels).targets == (101.7, 101.0, 100.3)
+        # The ladder is the level set's: a map target that is not a level of the set is not a rung,
+        # and the guides keyword is not read.
+        lad = _ladder("full-v1", "CALL", trigger=100.0, targets=[100.9, 105.0], guides=[100.6], levels=levels)
+        assert lad.targets == (100.3, 101.0, 101.7, 102.4, 103.0, 104.5, 106.0)
+
+    def test_full_leaves_out_a_level_at_the_triggers_cent(self):
+        levels = rules.level_set([("PDH", 138.09), ("PWH", 139.5), ("PDL", 137.0)])
+        # A map trigger that is not at a cent: the level a quarter of a cent beyond it is a rung.
+        assert _ladder("full-v1", "CALL", trigger=138.0875, targets=[], levels=levels).targets == (138.09, 139.5)
+        assert _ladder("full-v1", "CALL", trigger=138.09, targets=[], levels=levels).targets == (139.5,)
+        assert _ladder("full-v1", "PUT", trigger=138.09, targets=[], levels=levels).targets == (137.0,)
+        # A trigger that prints as the level's price and differs in its last binary digits is at it.
+        assert _ladder("full-v1", "CALL", trigger=138.09 - 1e-10, targets=[], levels=levels).targets == (139.5,)
+        assert _ladder("full-v1", "PUT", trigger=138.09 + 1e-10, targets=[], levels=levels).targets == (137.0,)
+
+    def test_full_trades_a_blank_side_and_names_it(self):
+        levels = rules.level_set(SEVEN_LEVELS)
+        blank = _ladder("full-v1", "CALL", trigger=102.0, targets=[], levels=levels)
+        assert blank.status == "ok" and blank.source == "levels-on-blank"
+        assert blank.targets == (102.4, 103.0, 104.5, 106.0)
+        given = _ladder("full-v1", "CALL", trigger=102.0, targets=[103.0], levels=levels)
+        assert given.status == "ok" and given.source == "levels" and given.targets == blank.targets
+
+    def test_full_is_no_targets_with_no_level_beyond_and_guides_unavailable_without_a_level_set(self):
+        levels = rules.level_set(SEVEN_LEVELS)
+        for targets in ([], [108.0]):
+            lad = _ladder("full-v1", "CALL", trigger=106.0, targets=targets, levels=levels)
+            assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+        assert _ladder("full-v1", "PUT", trigger=100.3, targets=[], levels=levels).status == "no_targets"
+        assert _ladder("full-v1", "CALL", trigger=100.0, targets=[], levels=rules.level_set([])).status == "no_targets"
+        # A level set given as unavailable is never read as "no level beyond the trigger",
+        # and the map's own targets do not stand in for it (CLAUDE.md 3.7).
+        for targets in ([], [101.0, 102.0]):
+            lad = _ladder("full-v1", "CALL", trigger=100.0, targets=targets, levels=rules.LEVELS_UNAVAILABLE)
+            assert lad.status == "guides_unavailable" and lad.source is None and lad.targets == ()
+
+    def test_full_refuses_a_call_without_a_level_set(self):
+        with pytest.raises(ValueError, match="full-v1"):
+            _ladder("full-v1", "CALL", trigger=100.0, targets=[101.0])
+        with pytest.raises(ValueError, match="full-v1"):
+            _ladder("full-v1", "CALL", trigger=100.0, targets=[], levels=None)
+        with pytest.raises(ValueError):
+            _ladder("full-v1", "CALL", trigger=math.nan, targets=[], levels=rules.level_set(SEVEN_LEVELS))
+
+    def test_nearest_first_puts_the_nearest_level_ahead_of_the_maps_targets_beyond_it(self):
+        assert rules.LADDER_NEAREST_FIRST == "nearest-first-v1"
+        assert rules.LADDER_RULES["nearest-first-v1"] is rules.ladder_nearest_first
+        levels = rules.level_set([("PDL", 99.0), ("PDO", 100.3), ("PDH", 101.0), ("PWH", 102.0)])
+        # 100.2 is inside the nearest level and 100.3 is at it: both are dropped. The targets that
+        # remain keep the map's prices (101.0875 is not at a cent) and the level set's other levels
+        # (101.0, 102.0) are not rungs.
+        lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[100.2, 100.3, 101.0875, 102.5], levels=levels)
+        assert lad.rule == "nearest-first-v1" and lad.status == "ok" and lad.source == "nearest-first"
+        assert lad.targets == (100.3, 101.0875, 102.5)
+        # A PUT mirrors it.
+        levels = rules.level_set([("PDH", 101.0), ("PDO", 99.7), ("PDL", 99.0)])
+        lad = _ladder("nearest-first-v1", "PUT", trigger=100.0, targets=[99.8, 98.9125, 97.0], levels=levels)
+        assert lad.source == "nearest-first" and lad.targets == (99.7, 98.9125, 97.0)
+        # The nearest level is the first strictly beyond the trigger: one at the trigger's cent is passed over.
+        levels = rules.level_set([("PDO", 100.0), ("PDH", 100.6)])
+        lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[100.4, 101.0], levels=levels)
+        assert lad.targets == (100.6, 101.0)
+        # The targets that remain are in the map's order.
+        lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[102.5, 101.0875], levels=levels)
+        assert lad.targets == (100.6, 102.5, 101.0875)
+
+    def test_nearest_first_is_the_maps_ladder_when_no_level_lies_beyond_the_trigger(self):
+        for levels in (rules.level_set([("PDL", 99.0), ("PDC", 100.0)]), rules.level_set([])):
+            lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[101.0875, 102.0], levels=levels)
+            assert lad.status == "ok" and lad.source == "nearest-first" and lad.targets == (101.0875, 102.0)
+
+    def test_nearest_first_is_no_targets_on_a_blank_side(self):
+        levels = rules.level_set(SEVEN_LEVELS)
+        for given in (levels, rules.LEVELS_UNAVAILABLE, None):
+            lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[], levels=given)
+            assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+        # A side with map targets needs the level set: unavailable is its own status, and a call
+        # without one is refused.
+        lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[101.0], levels=rules.LEVELS_UNAVAILABLE)
+        assert lad.status == "guides_unavailable" and lad.source is None and lad.targets == ()
+        with pytest.raises(ValueError, match="nearest-first-v1"):
+            _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[101.0])
 
 
 # --- 1d. The level set and the trigger rules -------------------------------
