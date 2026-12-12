@@ -1021,3 +1021,57 @@ def test_frozen_comparison(tmp_path):
     with pytest.raises(ValueError, match="baseline ledger.*risk_atr"):
         aggregate.main(arguments + ["--out", str(tmp_path / "bad"), "--compare", str(old_csv)])
     assert not (tmp_path / "bad").exists()
+
+
+# --- --decide on a ledger of the rerun options ---
+
+def _rerun_columns(rows: list[dict], *, attempt: int = 1, reentry: str = NO_REENTRY,
+                   trigger: str = BRIEF_TRIGGER) -> list[dict]:
+    """The rows as the rerun trades command writes them: the three columns --decide reads to
+    tell a single-attempt ledger under the brief's trigger from any other."""
+    return [dict(row, attempt=attempt, reentry_rule=reentry, trigger_rule=trigger) for row in rows]
+
+
+def test_decide_does_not_evaluate_a_ledger_of_second_attempts_or_another_trigger():
+    """The three frozen rules of the variants spec are read on single-attempt ledgers under the
+    brief's trigger. A ledger written with --reentry, or one holding an attempt 2 row, or one
+    under another trigger is 'not evaluable' by name: its second attempts never join a cohort or
+    a pooled R per day. A default ledger of the rerun command, and a ledger from before the
+    columns existed, are evaluated as before."""
+    cohort = {CHOOSE: (40, -0.1), SCORE: (100, 0.9), LAST: (5, 0.9)}
+    firsts = _base(FLAT, entry=ANY_OPEN)
+    for period, (n, r) in cohort.items():
+        firsts += _opened(period, n, r, entry=ANY_OPEN)
+    baseline = _base(FLAT)
+    # First attempts alone: not a candidate (the choosing period's cohort mean is below zero),
+    # with or without the rerun columns at their defaults.
+    old = _decide(firsts, baseline)
+    assert old["rules"]["opened_through"]["outcome"] == NOT_MET
+    default = _decide(_rerun_columns(firsts), _rerun_columns(baseline))
+    assert default["rules"] == old["rules"]
+    assert _decide(_rerun_columns(firsts), baseline)["rules"] == old["rules"]   # an older baseline file
+    # Sixty profitable second attempts in the choosing period would lift the cohort's mean above
+    # zero (40 at -0.1 and 60 at +1.0). They are not read: the rule is not evaluable.
+    seconds = [dict(row, attempt=2 if row["traded"] else 1)   # the traded side is the second attempt
+               for row in _rerun_columns(_opened(CHOOSE, 60, 1.0, start=300, entry=ANY_OPEN), reentry=AFTER_STOP)]
+    with_seconds = _rerun_columns(firsts, reentry=AFTER_STOP) + seconds
+    doc = _decide(with_seconds, _rerun_columns(baseline))
+    for name in ("opened_through", "blank_cards"):
+        rule = doc["rules"][name]
+        assert rule["outcome"] == NOT_EVALUABLE, (name, rule["reason"])
+        assert "reentry_rule" in rule["reason"] and AFTER_STOP in rule["reason"]
+        assert "60 row(s) whose attempt is not 1" in rule["reason"]
+    assert doc["rules"]["card_rates"]["outcome"] == old["rules"]["card_rates"]["outcome"]   # the baseline is clean
+    # A --reentry run that wrote no second attempt is still not the frozen experiment's ledger.
+    named_only = _decide(_rerun_columns(firsts, reentry=AFTER_STOP), _rerun_columns(baseline))
+    assert named_only["rules"]["opened_through"]["outcome"] == NOT_EVALUABLE
+    assert "attempt is not 1" not in named_only["rules"]["opened_through"]["reason"]
+    # A baseline with second attempts: no rule is evaluated, the card rates included.
+    doc = _decide(_rerun_columns(firsts), _rerun_columns(baseline, reentry=AFTER_STOP))
+    for name in ("card_rates", "opened_through", "blank_cards"):
+        rule = doc["rules"][name]
+        assert rule["outcome"] == NOT_EVALUABLE and "the baseline ledger's reentry_rule" in rule["reason"], name
+    # Another trigger rule is named the same way.
+    doc = _decide(_rerun_columns(firsts, trigger=NEAREST_ANY), _rerun_columns(baseline))
+    rule = doc["rules"]["opened_through"]
+    assert rule["outcome"] == NOT_EVALUABLE and "trigger_rule" in rule["reason"] and NEAREST_ANY in rule["reason"]

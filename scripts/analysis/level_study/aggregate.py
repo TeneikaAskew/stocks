@@ -403,6 +403,26 @@ def _ledger_problems(facts: dict, name: str, entry: str, ladder: str) -> list[st
             for column, want in required.items() if facts[column] != [want]]
 
 
+def _rerun_option_problems(ledger: pd.DataFrame, name: str) -> list[str]:
+    """What keeps a ledger of the rerun trades command out of the three frozen
+    rules: they are read on single-attempt ledgers under the brief's trigger,
+    so a ledger written with --reentry, one holding an attempt other than 1,
+    or one under another trigger is named here and no rule is evaluated on
+    it. A ledger from before these columns existed carries none of them and
+    is read as before."""
+    problems = []
+    for column, want in (("trigger_rule", rules.TRIGGER_BRIEF), ("reentry_rule", rules.REENTRY_NONE)):
+        if column in ledger.columns:
+            got = sorted(str(v) for v in ledger[column].dropna().unique())
+            if got != [want]:
+                problems.append(f"the {name} ledger's {column} is {got}, not [{want!r}]")
+    if "attempt" in ledger.columns:
+        other = int((pd.to_numeric(ledger["attempt"], errors="coerce") != 1).sum())
+        if other:
+            problems.append(f"the {name} ledger holds {other} row(s) whose attempt is not 1")
+    return problems
+
+
 def _bucket_rates(rows: pd.DataFrame) -> dict:
     reached, buckets = _distance_buckets(rows, "trigger")
     out = {}
@@ -573,9 +593,13 @@ def decide(variant: pd.DataFrame, baseline: pd.DataFrame) -> dict:
     variant_facts, baseline_facts = ledger_facts(variant), ledger_facts(baseline)
     variant_rows, baseline_rows = traded_rows(variant), traded_rows(baseline)
     per_day = _per_day_both(variant_rows, sessions(variant), baseline_rows, sessions(baseline))
-    base_problems = _ledger_problems(baseline_facts, "baseline", rules.ENTRY_CONFIRMED_CLOSE, rules.LADDER_BRIEF)
-    any_open = _ledger_problems(variant_facts, "variant", rules.ENTRY_CONFIRMED_CLOSE_ANY_OPEN, rules.LADDER_BRIEF)
-    guides = _ledger_problems(variant_facts, "variant", rules.ENTRY_CONFIRMED_CLOSE, rules.LADDER_GUIDES_ON_BLANK)
+    base_problems = (_ledger_problems(baseline_facts, "baseline", rules.ENTRY_CONFIRMED_CLOSE, rules.LADDER_BRIEF)
+                     + _rerun_option_problems(baseline, "baseline"))
+    variant_problems = _rerun_option_problems(variant, "variant")
+    any_open = (_ledger_problems(variant_facts, "variant", rules.ENTRY_CONFIRMED_CLOSE_ANY_OPEN, rules.LADDER_BRIEF)
+                + variant_problems)
+    guides = (_ledger_problems(variant_facts, "variant", rules.ENTRY_CONFIRMED_CLOSE, rules.LADDER_GUIDES_ON_BLANK)
+              + variant_problems)
     return _json_safe({
         "periods": {"choose": CHOOSE, "score": [SCORE, LAST]},
         "r": {"exit_rule": rules.EXIT_RATCHET, "stop_rule": DECISION_STOP, "touch_source": DECISION_TOUCH},
