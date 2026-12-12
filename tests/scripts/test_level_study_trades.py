@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
 import itertools
 import json
 import os
@@ -2116,3 +2117,82 @@ def test_reconciles_with_record(tmp_path):
     explained = explain_differences(ledger, expected, maps, bars_dir)
     (out / "reconciliation.txt").write_text(_report(explained)[0])
     _assert_explained(explained)
+
+
+# --- 9. The record's variant outputs (the reruns spec, Design 6) ---------
+#
+# Three fixtures cut from the record's archived output files (the scratch runs trigger_defs.py and
+# exp3.py wrote them; no archived script is run here or anywhere): E3's prices, E13's ladders and
+# E8's second attempts. tests/fixtures/level_study/provenance.json, key record_outputs, names the
+# archive, the nine source files and each cut. The hashes below are the reruns plan's table
+# (Task 9), so an edit of a fixture, of the provenance or of this table shows.
+
+RECORD_E3 = FIXTURES / "record-e3-prices.csv"
+RECORD_E13 = FIXTURES / "record-e13-ladders.csv"
+RECORD_E8 = FIXTURES / "record-e8-second-attempts.csv"
+RECORD_ARCHIVE_SHA256 = "130c345d779af4a37fa24c0b8f0a45f8564c07f6d4a61b4102633b6a6bd33cf7"
+RECORD_SOURCE_SHA256 = {
+    "trigdefs-clean-min0.10-IWM.csv": "0ed41a07b84cc11fb971bd425a2dcbb7980f46f080eb894588e36cadb47b897f",
+    "trigdefs-clean-min0.10-QQQ.csv": "9b0e1b42055d587b25dc8f65d2d917aa3f0e4b21dac7b66ad643a46bfb16996c",
+    "trigdefs-clean-min0.10-SPY.csv": "884fc4cd2ca81054b047c226c8a1a3d03d62db094d52f3a3d364927c45d818e4",
+    "exp3-struct-ladders2-IWM.csv": "bc4a82a8746063c952123a226aace2d56778e443e7cfae889be99206d803a05b",
+    "exp3-struct-ladders2-QQQ.csv": "497b5e37cb10a248163027fcfbefff536bd9797b7bfcb0f32a4c04cd0b1f84f5",
+    "exp3-struct-ladders2-SPY.csv": "2819092de703bacc28732dde61a8a09f0a21b21fa17dd5dd8608c883e195e7f2",
+    "exp3-struct-reentry-IWM.csv": "3f820cc36f145566e2fbb43c8ddaf6ceae67a5a65be990f9d96334e0c05909cc",
+    "exp3-struct-reentry-QQQ.csv": "155bd6a2a7452efe283bb58bd59d3ef6dd32986352f726c59e0884c72701d116",
+    "exp3-struct-reentry-SPY.csv": "9f6b807cb183604a5650690dc2ee59f3157ff2ed4d67d620da554cff1f6fb5b3",
+}
+RECORD_E3_ROWS = {"nearest-any-v1": 14014, "nearest-any-floored-v1": 13992, "nearest-structural-v1": 13286,
+                  "brief-trigger-v1": 13432}
+RECORD_E13_ROWS = {"nearest-first-v1": 4128, "brief-plus-guides-v1": 4128, "brief-plus-mids-v1": 4128}
+RECORD_E13_MEAN_R = {"nearest-first-v1": 0.041, "brief-plus-guides-v1": 0.062, "brief-plus-mids-v1": 0.027}
+SIDE_KEY = ["symbol", "day", "side"]
+
+
+def _record_fixture(path: Path) -> pd.DataFrame:
+    return pd.read_csv(path, comment="#", dtype={"day": str})
+
+
+def _side_keys(frame: pd.DataFrame) -> set:
+    return set(zip(frame["symbol"], frame["day"], frame["side"]))
+
+
+def test_record_output_fixtures_match_their_provenance():
+    """Each fixture is the file its provenance entry describes (sha256, rows, columns), cut from
+    the nine source files the reruns plan names; E13 holds each of the record's 4,128 trades once a
+    rule, and each of E8's 108 second attempts is on one of those sides."""
+    provenance = json.loads((FIXTURES / "provenance.json").read_text())["record_outputs"]
+    assert provenance["archive_sha256"] == RECORD_ARCHIVE_SHA256
+    assert provenance["source_sha256"] == RECORD_SOURCE_SHA256
+    assert set(provenance["fixtures"]) == {RECORD_E3.name, RECORD_E13.name, RECORD_E8.name}
+    frames = {}
+    for path in (RECORD_E3, RECORD_E13, RECORD_E8):
+        entry = provenance["fixtures"][path.name]
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == entry["sha256"], path.name
+        frames[path.name] = _record_fixture(path)
+        assert list(frames[path.name].columns) == entry["columns"], path.name
+        assert len(frames[path.name]) == entry["rows"], path.name
+        assert set(entry["source_files"]) <= set(RECORD_SOURCE_SHA256), path.name
+        assert not frames[path.name].isna().any().any(), path.name
+    e3, e13, e8 = (frames[path.name] for path in (RECORD_E3, RECORD_E13, RECORD_E8))
+
+    assert e3["rule"].value_counts().to_dict() == RECORD_E3_ROWS
+    assert provenance["fixtures"][RECORD_E3.name]["rows_by_rule"] == RECORD_E3_ROWS
+    assert len(e3) == 54724 and not e3.duplicated(SIDE_KEY + ["rule"]).any()
+    assert set(e3["side"]) == set(trades.SIDES) and set(e3["symbol"]) == {"IWM", "QQQ", "SPY"}
+
+    trades_4128 = _side_keys(pd.read_csv(EXPECTED, comment="#", dtype={"day": str}))
+    assert len(trades_4128) == 4128
+    assert e13["rule"].value_counts().to_dict() == RECORD_E13_ROWS
+    assert provenance["fixtures"][RECORD_E13.name]["rows_by_rule"] == RECORD_E13_ROWS
+    assert len(e13) == 12384 and not e13.duplicated(SIDE_KEY + ["rule"]).any()
+    for rule, mean_r in RECORD_E13_MEAN_R.items():
+        of_rule = e13[e13["rule"] == rule]
+        assert _side_keys(of_rule) == trades_4128, rule
+        assert round(float(of_rule["ratchet_r"].mean()), 3) == mean_r, rule   # the record's E13 rows
+
+    assert len(e8) == 108 and not e8.duplicated(SIDE_KEY).any()
+    assert _side_keys(e8) <= trades_4128
+    assert int((e8["first_ratchet_r"] <= -0.999).sum()) == 78
+    assert provenance["fixtures"][RECORD_E8.name]["rows_after_a_first_attempt_at_or_below_minus_0.999"] == 78
+    assert (e8["first_ratchet_r"] < 0).all()          # the record's gate: a losing first ratchet exit
