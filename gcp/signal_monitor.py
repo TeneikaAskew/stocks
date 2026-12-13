@@ -2030,6 +2030,9 @@ class SignalMonitor:
         # Track the open position for the exit-watcher. alert_ts here is
         # the same naive UTC value written to the DB row, so the UPDATE
         # in _persist_exit can match by (ticker, alert_ts) PK.
+        # AUDIT-2026-05-13: silent fallback — the entry price below is not
+        # `_bar_price`: a bar whose Close is NaN while Last is set opens the
+        # position at NaN. The expression is main's, kept as it is.
         self._open_position(
             ticker, now, sig['direction'],
             float(latest.get('Close', latest.get('Last', 0))),

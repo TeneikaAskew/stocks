@@ -178,6 +178,38 @@ def test_every_getter_answers_from_the_row_in_force(engine):
     assert eco._latest_overrides("IWM") is None
 
 
+def test_a_null_knob_in_the_row_in_force_is_the_default_whatever_other_rows_hold(engine, monkeypatch):
+    """One read now holds every row of the ticker, so a column that is NULL in
+    the row in force and set in another row comes back as NaN (a number
+    column) or None (a JSON one) beside the other row's value. Neither is read
+    as that other row's value, and neither as 0: the knob falls to its
+    default, and a NULL disabled_directions disables nothing."""
+    engine.rows["QQQ"] = [
+        _row(date(2026, 5, 8), call_target=0.0011, call_time_stop=21, consecutive_periods=5,
+             blue_sky_atr_offset=0.20, disabled_directions=["PUT"]),
+        _row(date(2026, 8, 3), call_target=None, call_time_stop=None, consecutive_periods=None,
+             blue_sky_atr_offset=None, disabled_directions=None, put_target=0.0044),
+    ]
+
+    def read() -> tuple:
+        return (eco.get_call_target("QQQ"), eco.get_call_time_stop("QQQ"),
+                eco.get_consecutive_periods("QQQ"), eco.get_blue_sky_atr_offset("QQQ"),
+                eco.get_disabled_directions("QQQ"), eco.get_put_target("QQQ"),
+                eco.get_resolution_tier("QQQ", "call_target"),
+                eco.get_resolution_tier("QQQ", "put_target"))
+
+    newer = (DEFAULTS.call_target, DEFAULTS.call_time_stop, SignalConfig().consecutive_periods,
+             None, set(), 0.0044, "B", "A")
+    eco.set_as_of(date(2026, 8, 3))
+    assert read() == newer
+    eco.set_as_of(date(2026, 8, 2))                 # the older row, whole
+    assert read() == (0.0011, 21, 5, 0.20, {"PUT"}, 0.00202, "A", "A")
+    # Unset, the newest row is the one in force, as on main.
+    _today_is(monkeypatch, date(2026, 8, 10))
+    eco.set_as_of(None)
+    assert read() == newer
+
+
 # ── set_as_of(None) is today's behaviour ──────────────────────────────
 
 

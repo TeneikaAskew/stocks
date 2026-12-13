@@ -510,6 +510,56 @@ def test_the_running_pnl_and_the_position_list_are_the_monitors_own():
     assert not m.active_positions.get('SPY')
 
 
+def test_an_exit_no_captured_fire_holds_stops_the_replay():
+    """A position the capturing stub did not open has no fire to carry its
+    exit. The adapter raises, and `replay_ticker`, which logs and continues
+    past any other evaluation that raises, does not continue past this one:
+    the replay stops instead of reporting fires with an exit missing."""
+    m = hermetic_monitor()
+    captured: list = []
+    m.fire_alert = rsm.make_capturing_fire_alert(captured, m).__get__(m, type(m))
+    frame = to_monitor_frame(quiet(FULL_DAY, "09:00", "10:30"))
+    opened = naive_utc(pd.Timestamp(f"{FULL_DAY} 09:40", tz=ET))
+    foreign = m._open_position("SPY", opened.to_pydatetime(), "CALL", 100.0, 100.30, 30,
+                               4.0, "weak", 0.25)
+
+    with pytest.raises(rsm.ExitWithoutFire, match="SPY position opened at 2026-11-04 14:40:00"):
+        m._persist_exit(foreign, 100.01, 'time_stop', opened + pd.Timedelta(minutes=30))
+
+    scripted_entries(m, {})
+    with pytest.raises(rsm.ExitWithoutFire, match="'time_stop' for a SPY position"):
+        rsm.replay_ticker(m, "SPY", frame, captured, evaluate_rth_only=True)
+    assert captured == []
+    # The replay's own state is cleared on the way out, as after any raise.
+    assert eco.as_of() is None and m.replay_clock_ts is None
+
+
+def test_exits_are_stamped_in_the_frame_of_the_bars():
+    """Bars stamped naive UTC (the frame `replay_ticker` documents for stored
+    bars) give fires and exits stamped naive UTC, at the instants the same
+    bars stamped tz-aware UTC give: the monitor's exit, and the session close
+    of `eod_close`."""
+    bars = quiet(FULL_DAY, "14:30", "16:00")
+    entries = {"15:10": "PUT", "15:45": "CALL"}
+    aware = synthetic(FULL_DAY, bars, entries)
+    naive_frame = to_monitor_frame(bars)
+    naive_frame["Time"] = naive_frame["Time"].dt.tz_localize(None)
+    naive = replay("SPY", naive_frame, entries)
+
+    assert [(et_minute(f.timestamp), f.exit_reason) for f in aware.fires] == [
+        ("15:10", 'time_stop'), ("15:45", 'eod_close')]
+    for a, n in zip(aware.fires, naive.fires, strict=True):
+        assert a.timestamp.tzinfo is not None and a.exit_ts.tzinfo is not None
+        assert n.timestamp.tzinfo is None and n.exit_ts.tzinfo is None
+        assert n.timestamp == naive_utc(a.timestamp)
+        assert n.exit_ts == naive_utc(a.exit_ts)
+        assert (n.exit_reason, n.exit_price, n.exit_return_pct) == (
+            a.exit_reason, a.exit_price, a.exit_return_pct)
+        assert (n.price_at_signal, n.target_price, n.time_stop_minutes) == (
+            a.price_at_signal, a.target_price, a.time_stop_minutes)
+    assert naive.fires[1].exit_ts == naive_utc(pd.Timestamp(session_close(FULL_DAY)))
+
+
 # ── the end of a session ────────────────────────────────────────────────
 
 

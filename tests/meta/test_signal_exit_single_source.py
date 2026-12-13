@@ -34,7 +34,7 @@ REPLAY = "scripts/replay_signal_monitor.py"
 # An identifier that names one of the policy's own terms: the target, the
 # time stop, a fixed horizon, or the RSI and its thresholds.
 _POLICY_TERM = re.compile(r"target|time_stop|horizon|rsi", re.IGNORECASE)
-# A host clock read, as a called attribute or a called bare name.
+# The attribute names a host clock is read through (see host_clock_reads).
 _CLOCK_CALLS = frozenset({"now", "utcnow", "today"})
 
 

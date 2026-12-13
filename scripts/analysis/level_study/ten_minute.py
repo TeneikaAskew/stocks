@@ -14,7 +14,11 @@ it must hold the t1-or-loss-v1 and hold-v1 columns (``t1_or_loss_r``,
 built on one touch source is not read on another. ``--bars-dir``: the
 ``<SYMBOL>-YYYY-MM.parquet`` one-minute bars the ledger was built from, with
 ``volume``. A traded row whose fill bar is not in the bars, or opens at
-another price than the ledger's fill, stops the run.
+another price than the ledger's fill, stops the run. The readings describe a
+side's first attempt: a ledger with an ``attempt`` column holding anything
+but 1 (a second attempt's row, written under the trades command's
+``--reentry``) is refused by name. A ledger without the column (main's) is
+one attempt a side.
 
 Readings
 --------
@@ -38,7 +42,8 @@ closed before j opened, signed so that positive favours the trade:
 
 A reading whose inputs are short is NaN, never 0 or 50 (CLAUDE.md 3.7): no
 close six bars back, fewer than 20 closes for the EMA spread, fewer than 15
-for the RSI, fewer than BASELINE_SESSIONS prior sessions or a minute the
+for the RSI or closes that never changed (``calculate_rsi`` returns its 50
+fill there), fewer than BASELINE_SESSIONS prior sessions or a minute the
 baseline does not hold. Indicators read the stored closes, highs, lows and
 volumes; only the touch decisions read the touch values.
 
@@ -269,7 +274,9 @@ def readings_at(session: Session, j: int, *, sign: int, fill_bar: int, fill: flo
     closes = pd.Series(np.concatenate([session.premarket, close[:j]]))
     # calculate_ema is NaN until its period of closes exists, so a short input is NaN here too.
     out["ema9_20"] = sign * (calculate_ema(closes, EMA_FAST).iloc[-1] - calculate_ema(closes, EMA_SLOW).iloc[-1]) / atr
-    if len(closes) > RSI_PERIOD:        # calculate_rsi answers on any length; 14 changes need 15 closes
+    # calculate_rsi answers on any length, and fills the 0/0 of closes that never changed with 50:
+    # 14 changes need 15 closes, and at least one of them has to be a change.
+    if len(closes) > RSI_PERIOD and np.ptp(closes.to_numpy()) > 0:
         rsi = float(calculate_rsi(closes, RSI_PERIOD).iloc[-1])
         out["rsi14"] = rsi if sign == 1 else 100.0 - rsi
     if j >= RELVOL_BARS and session.baseline is not None:
@@ -592,6 +599,25 @@ def _months_with_history(days) -> set[str]:
     return months
 
 
+def check_first_attempts(ledger: pd.DataFrame, trades_path: Path) -> None:
+    """Refuse, by name, a ledger with a row that is not a first attempt. The
+    readings are of a side's first ten minutes in its trade; a second
+    attempt's row (the trades command's ``--reentry``) is another trade of
+    the same side, which this command was not built to read. A ledger with no
+    ``attempt`` column is one attempt a side."""
+    if "attempt" not in ledger.columns:
+        return
+    other = ledger[~(ledger["attempt"] == 1)]
+    if other.empty:
+        return
+    found = sorted(set(other["attempt"].astype(str)))
+    gates = (sorted(set(other["reentry_rule"].astype(str))) if "reentry_rule" in ledger.columns
+             else "no reentry_rule column")
+    raise ValueError(f"{trades_path}: the ledger holds {len(other)} row(s) whose attempt is not 1 (attempt "
+                     f"{found}, reentry_rule {gates}); the ten-minute readings describe a side's first attempt "
+                     "and do not read a ledger written under --reentry with a second attempt in it")
+
+
 def run(trades_path: Path, bars_dir: Path, touch: str, out_dir: Path, log=None) -> dict:
     if log is None:
         def log(message: str) -> None:
@@ -603,6 +629,7 @@ def run(trades_path: Path, bars_dir: Path, touch: str, out_dir: Path, log=None) 
     if missing:
         raise ValueError(f"{trades_path}: the ledger lacks {missing}; the ten-minute readings need the "
                          "t1-or-loss-v1 and hold-v1 columns of the trades command")
+    check_first_attempts(ledger, trades_path)
     traded = aggregate.traded_rows(ledger)
     sources = sorted(set(traded["touch_source"].astype(str)))
     if sources and sources != [touch]:

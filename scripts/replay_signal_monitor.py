@@ -317,7 +317,14 @@ def replay_ticker(
                 session_evaluated.append((_as_utc(_ts), single_bar['Close'].iloc[0]))
             try:
                 monitor.evaluate_ticker(ticker)
+            except ExitWithoutFire:
+                # INTERNAL: an exit the replay could not record. Logging past
+                # it would report this ticker's fires with an exit missing.
+                raise
             except Exception as e:
+                # AUDIT-2026-05-13: silent fallback — a bar whose evaluation
+                # raises is logged and passed over, and is still counted in
+                # `evaluated`. The catch is main's, kept as it is.
                 logger.warning("replay: ticker=%s bar=%d evaluate_ticker raised: %s",
                                ticker, i, e)
         if session_day is not None:
@@ -742,6 +749,10 @@ def persist_fire_to_signal_alerts(fire: 'FireRecord', monitor, engine, replay_id
     return n
 
 
+class ExitWithoutFire(LookupError):
+    """The monitor exited a position that no captured fire opened."""
+
+
 def capture_exits(captured: list[FireRecord], monitor) -> None:
     """Replace the two outward calls an exit makes, `_fire_exit_alert`
     (Discord) and `_persist_exit` (the database), with one adapter that
@@ -756,8 +767,9 @@ def capture_exits(captured: list[FireRecord], monitor) -> None:
                 _write_exit(fire, exit_ts, exit_reason, exit_price)
                 return
         # INTERNAL: every position in a replay is one the capturing stub
-        # opened. An exit with no fire to carry it would be a lost exit.
-        raise LookupError(
+        # opened. An exit with no fire to carry it would be a lost exit, so
+        # replay_ticker lets this one exception through its log-and-continue.
+        raise ExitWithoutFire(
             f"replay: exit {exit_reason!r} for a {pos.get('ticker')} position "
             f"opened at {pos.get('alert_ts')} that no captured fire holds")
 

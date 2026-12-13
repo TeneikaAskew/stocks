@@ -40,10 +40,31 @@ The variants spec (Design 4) adds:
   to be the confirmed-close-any-open-v1 run and Rule 3 the
   guides-on-blank-v1 run, so each variant is its own invocation.
 
+The reruns spec (docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md,
+Design 5) adds:
+
+- ``--compare BASELINE_TRADES``: ``comparison.json``, that spec's frozen rule
+  evaluated from ``--trades`` (one of its ten variant runs) and the clean
+  baseline under the same stop rule. The file holds, per ledger and period,
+  the traded rows, the sum of ratchet R, the measured ticker-days, R per day,
+  R per trade and R per day in ATR (each trade's R times its ``risk_atr``);
+  the five conditions with every number read and the threshold beside it;
+  and one outcome with its reason: ``candidate`` (all five conditions met
+  and every minimum sample reached), ``not a candidate`` (a condition is not
+  met) or ``not evaluable`` (a minimum is not reached, a number is
+  unavailable, or the two ledgers cannot be compared: another touch source,
+  stop rule or set of measured sessions, a baseline that is not the
+  baseline, a variant that is none of the ten). ``not evaluable`` comes
+  first: such a comparison is never reported as failing a condition. A file
+  that is not a ledger of the rerun trades command (a missing column, a
+  traded row without its R or its risk) is refused by name. ``--decide``
+  and ``decisions.json`` are untouched; both options may be passed together.
+
 Usage::
 
     python -m scripts.analysis.level_study.aggregate --trades <dir>/trades.csv --out <dir> \\
-        [--periods 2017-2021,2022-2025,2026] [--cohort COLUMN ...] [--decide <baseline>/trades.csv]
+        [--periods 2017-2021,2022-2025,2026] [--cohort COLUMN ...] [--decide <baseline>/trades.csv] \\
+        [--compare <baseline>/trades.csv]
 
 Reach is counted on hold-v1's ``max_rung`` (targets touched before the
 original stop), the record's definition; a ledger without the hold rule is
@@ -65,6 +86,8 @@ import pandas as pd
 
 from lib import playbook_rules as rules
 from lib.bar_prints import TOUCH_RULE_VERSION
+from scripts.analysis.level_study.maps import sha256_file
+from scripts.analysis.level_study.study_common import mean_se
 
 DEFAULT_PERIODS = "2017-2021,2022-2025,2026"
 REACH_RULE = "hold"   # the slug of hold-v1 in the ledger
@@ -87,6 +110,35 @@ CARD_POINTS = {SCORE: 0.10, LAST: 0.15}   # a bucket's rate against its 2017-202
 COHORT_MIN_TRADES = 100                   # the opened-through cohort in 2023-2025
 POINTS_TOLERANCE = 1e-12                  # 0.60 - 0.50 is 0.09999999999999998 in floats: still 10 points
 MET, NOT_MET, NOT_EVALUABLE = "met", "not met", "not evaluable"
+
+# The frozen comparison (the reruns spec, Design 5). A changed value is a new spec.
+COMPARE_RULE = "level-study-reruns-compare-v1"
+COMPARE_SPEC = "docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md"
+COMPARE_UNIT = f"{DECISION_SLUG}_r"       # the ratchet exit's R
+COMPARE_Z = 2.58                          # condition 4: standard errors the pooled paired difference must clear
+COMPARE_FROM = "2023-01-01"               # condition 4: the session dates it pools
+COMPARE_MIN_ROWS = {CHOOSE: 100, SCORE: 100, LAST: 30}   # the variant's traded rows (attempt 2 rows for 9 and 10)
+COMPARE_TOUCH = TOUCH_RULE_VERSION
+COMPARE_LEVELS = "map"
+# The ten comparisons: the variant's trigger, ladder, re-entry and stop rule. No other is made.
+COMPARISONS = {
+    1: (rules.TRIGGER_NEAREST_ANY, rules.LADDER_FULL, rules.REENTRY_NONE, rules.STOP_STRUCTURAL),
+    2: (rules.TRIGGER_NEAREST_ANY_FLOORED, rules.LADDER_FULL, rules.REENTRY_NONE, rules.STOP_STRUCTURAL),
+    3: (rules.TRIGGER_NEAREST_STRUCTURAL, rules.LADDER_FULL, rules.REENTRY_NONE, rules.STOP_STRUCTURAL),
+    4: (rules.TRIGGER_BRIEF, rules.LADDER_FULL, rules.REENTRY_NONE, rules.STOP_STRUCTURAL),
+    5: (rules.TRIGGER_BRIEF, rules.LADDER_NEAREST_FIRST, rules.REENTRY_NONE, rules.STOP_STRUCTURAL),
+    6: (rules.TRIGGER_BRIEF, rules.LADDER_BRIEF_PLUS_GUIDES, rules.REENTRY_NONE, rules.STOP_STRUCTURAL),
+    7: (rules.TRIGGER_BRIEF, rules.LADDER_BRIEF_PLUS_MIDS, rules.REENTRY_NONE, rules.STOP_STRUCTURAL),
+    8: (rules.TRIGGER_BRIEF, rules.LADDER_BUILDER_UNSPACED, rules.REENTRY_NONE, rules.STOP_STRUCTURAL),
+    9: (rules.TRIGGER_BRIEF, rules.LADDER_BRIEF, rules.REENTRY_AFTER_STOP, rules.STOP_STRUCTURAL),
+    10: (rules.TRIGGER_BRIEF, rules.LADDER_BRIEF, rules.REENTRY_AFTER_STOP, rules.STOP_FIVE_MINUTE_FLOORED),
+}
+COMPARE_SECOND_ATTEMPTS = (9, 10)         # the comparisons whose minimum sample counts attempt 2 rows
+COMPARE_RULE_COLUMNS = ("trigger_rule", "ladder_rule", "reentry_rule", "stop_rule")   # the order of COMPARISONS
+# Every column the comparison reads. A file without one is not a ledger of the rerun trades command.
+COMPARE_COLUMNS = ("symbol", "day", "skip_reason", "n_bars", COMPARE_UNIT, "risk_atr", "touch_source", "entry_rule",
+                   "filter_rule", "stop_rule", "trigger_rule", "level_set", "ladder_rule", "reentry_rule", "attempt")
+CANDIDATE, NOT_A_CANDIDATE = "candidate", "not a candidate"
 
 
 def _traded_mask(ledger: pd.DataFrame) -> pd.Series:
@@ -351,6 +403,26 @@ def _ledger_problems(facts: dict, name: str, entry: str, ladder: str) -> list[st
             for column, want in required.items() if facts[column] != [want]]
 
 
+def _rerun_option_problems(ledger: pd.DataFrame, name: str) -> list[str]:
+    """What keeps a ledger of the rerun trades command out of the three frozen
+    rules: they are read on single-attempt ledgers under the brief's trigger,
+    so a ledger written with --reentry, one holding an attempt other than 1,
+    or one under another trigger is named here and no rule is evaluated on
+    it. A ledger from before these columns existed carries none of them and
+    is read as before."""
+    problems = []
+    for column, want in (("trigger_rule", rules.TRIGGER_BRIEF), ("reentry_rule", rules.REENTRY_NONE)):
+        if column in ledger.columns:
+            got = sorted(str(v) for v in ledger[column].dropna().unique())
+            if got != [want]:
+                problems.append(f"the {name} ledger's {column} is {got}, not [{want!r}]")
+    if "attempt" in ledger.columns:
+        other = int((pd.to_numeric(ledger["attempt"], errors="coerce") != 1).sum())
+        if other:
+            problems.append(f"the {name} ledger holds {other} row(s) whose attempt is not 1")
+    return problems
+
+
 def _bucket_rates(rows: pd.DataFrame) -> dict:
     reached, buckets = _distance_buckets(rows, "trigger")
     out = {}
@@ -521,9 +593,13 @@ def decide(variant: pd.DataFrame, baseline: pd.DataFrame) -> dict:
     variant_facts, baseline_facts = ledger_facts(variant), ledger_facts(baseline)
     variant_rows, baseline_rows = traded_rows(variant), traded_rows(baseline)
     per_day = _per_day_both(variant_rows, sessions(variant), baseline_rows, sessions(baseline))
-    base_problems = _ledger_problems(baseline_facts, "baseline", rules.ENTRY_CONFIRMED_CLOSE, rules.LADDER_BRIEF)
-    any_open = _ledger_problems(variant_facts, "variant", rules.ENTRY_CONFIRMED_CLOSE_ANY_OPEN, rules.LADDER_BRIEF)
-    guides = _ledger_problems(variant_facts, "variant", rules.ENTRY_CONFIRMED_CLOSE, rules.LADDER_GUIDES_ON_BLANK)
+    base_problems = (_ledger_problems(baseline_facts, "baseline", rules.ENTRY_CONFIRMED_CLOSE, rules.LADDER_BRIEF)
+                     + _rerun_option_problems(baseline, "baseline"))
+    variant_problems = _rerun_option_problems(variant, "variant")
+    any_open = (_ledger_problems(variant_facts, "variant", rules.ENTRY_CONFIRMED_CLOSE_ANY_OPEN, rules.LADDER_BRIEF)
+                + variant_problems)
+    guides = (_ledger_problems(variant_facts, "variant", rules.ENTRY_CONFIRMED_CLOSE, rules.LADDER_GUIDES_ON_BLANK)
+              + variant_problems)
     return _json_safe({
         "periods": {"choose": CHOOSE, "score": [SCORE, LAST]},
         "r": {"exit_rule": rules.EXIT_RATCHET, "stop_rule": DECISION_STOP, "touch_source": DECISION_TOUCH},
@@ -533,6 +609,255 @@ def decide(variant: pd.DataFrame, baseline: pd.DataFrame) -> dict:
             "opened_through": opened_through_rule(variant_rows, per_day, base_problems + any_open),
             "blank_cards": blank_cards_rule(variant_rows, per_day, base_problems + guides),
         },
+    })
+
+
+# --- The frozen comparison (the reruns spec, Design 5) ---
+
+def _refuse_unless_rerun_ledger(ledger: pd.DataFrame, name: str) -> None:
+    """Raise, naming the ledger and the column, for a file the comparison
+    cannot be read from: a column it reads is absent, a day is not an ISO
+    date, or a traded row has no ratchet R or no risk in ATR. No number is
+    taken from such a file."""
+    missing = [column for column in COMPARE_COLUMNS if column not in ledger.columns]
+    if missing:
+        raise ValueError(f"the {name} ledger has no {', '.join(missing)} column: it is not a ledger of the rerun "
+                         "trades command, and no number is read from it")
+    days = ledger["day"].astype(str)
+    undated = days[~days.str.fullmatch(r"\d{4}-\d{2}-\d{2}")]
+    if len(undated):
+        raise ValueError(f"the {name} ledger's day {undated.iloc[0]!r} is not YYYY-MM-DD: its periods and its dates "
+                         f"from {COMPARE_FROM} on cannot be read")
+    rows = ledger[_traded_mask(ledger)]
+    for column in (COMPARE_UNIT, "risk_atr"):
+        unknown = int((~np.isfinite(rows[column].to_numpy(dtype=float))).sum())
+        if unknown:
+            raise ValueError(f"the {name} ledger has {unknown} traded row(s) with no {column}: the comparison "
+                             "cannot be summed over it")
+
+
+def compare_facts(ledger: pd.DataFrame) -> dict:
+    """What a ledger of the rerun trades command says it is: its rows, the
+    values of each rule column (EMPTY_COHORT among them when a row has none)
+    and its traded second attempts."""
+    def values(column: str) -> list:
+        found = sorted(str(v) for v in ledger[column].dropna().unique())
+        return found + [EMPTY_COHORT] if ledger[column].isna().any() else found
+    traded = _traded_mask(ledger)
+    return {"rows": int(len(ledger)), "traded_rows": int(traded.sum()),
+            "trigger_rule": values("trigger_rule"), "level_set": values("level_set"),
+            "entry_rule": values("entry_rule"), "filter_rule": values("filter_rule"),
+            "stop_rule": values("stop_rule"), "ladder_rule": values("ladder_rule"),
+            "reentry_rule": values("reentry_rule"), "touch_source": values("touch_source"),
+            "attempt_2_rows": int((traded & (ledger["attempt"] == 2)).sum())}
+
+
+def _measured_pairs(days: pd.DataFrame) -> set:
+    measured = days[days["kind"] == MEASURED]
+    return set(zip(measured["symbol"], measured["day"]))
+
+
+def _matched_comparison(facts: dict) -> Optional[int]:
+    """The number of the comparison whose rule names the variant ledger
+    carries, each as its one value; None when it is none of the ten."""
+    carried = tuple(facts[column] for column in COMPARE_RULE_COLUMNS)
+    for number, names in COMPARISONS.items():
+        if carried == tuple([name] for name in names):
+            return number
+    return None
+
+
+def _compare_problems(ledgers: dict, facts: dict, measured: dict, number: Optional[int]) -> list[str]:
+    """Why two ledgers cannot be compared under the frozen rule: empty when they can."""
+    problems = []
+    for name in ("variant", "baseline"):
+        if facts[name]["touch_source"] != [COMPARE_TOUCH]:
+            problems.append(f"the {name} ledger's touch_source is {facts[name]['touch_source']}, not [{COMPARE_TOUCH!r}]")
+    stops = {name: facts[name]["stop_rule"] for name in ("variant", "baseline")}
+    for name, found in stops.items():
+        if len(found) != 1 or found == [EMPTY_COHORT]:
+            problems.append(f"the {name} ledger's stop_rule is {found}, not one value")
+    if stops["variant"] != stops["baseline"]:
+        problems.append(f"the ledgers differ in stop_rule: the variant's is {stops['variant']} and the baseline's "
+                        f"{stops['baseline']}")
+    if measured["variant"] != measured["baseline"]:
+        def some(pairs: set) -> str:
+            listed = ", ".join(f"{symbol} {day}" for symbol, day in sorted(pairs)[:5])
+            return f"{len(pairs)} ({listed})" if pairs else "none"
+        problems.append(
+            f"the ledgers differ in measured sessions: the variant has {len(measured['variant'])} measured "
+            f"ticker-days and the baseline {len(measured['baseline'])}; in the variant only: "
+            f"{some(measured['variant'] - measured['baseline'])}; in the baseline only: "
+            f"{some(measured['baseline'] - measured['variant'])}")
+    fixed = {"entry_rule": rules.ENTRY_CONFIRMED_CLOSE, "filter_rule": rules.FILTER_DAY_TYPE, "level_set": COMPARE_LEVELS}
+    for name in ("variant", "baseline"):
+        problems += [f"the {name} ledger's {column} is {facts[name][column]}, not [{want!r}]"
+                     for column, want in fixed.items() if facts[name][column] != [want]]
+    clean = {"trigger_rule": rules.TRIGGER_BRIEF, "ladder_rule": rules.LADDER_BRIEF, "reentry_rule": rules.REENTRY_NONE}
+    problems += [f"the baseline ledger's {column} is {facts['baseline'][column]}, not [{want!r}]"
+                 for column, want in clean.items() if facts["baseline"][column] != [want]]
+    others = int((ledgers["baseline"]["attempt"] != 1).sum())
+    if others:
+        problems.append(f"the baseline ledger holds {others} row(s) whose attempt is not 1")
+    if number is None:
+        carried = ", ".join(f"{column} {facts['variant'][column]}" for column in COMPARE_RULE_COLUMNS)
+        problems.append(f"the variant ledger ({carried}) is none of the ten comparisons of the spec")
+    else:
+        # A comparison without re-entry holds first attempts only; 9 and 10 hold at most a second.
+        allowed = (1, 2) if number in COMPARE_SECOND_ATTEMPTS else (1,)
+        others = int((~ledgers["variant"]["attempt"].isin(allowed)).sum())
+        if others:
+            problems.append(f"the variant ledger holds {others} row(s) whose attempt is not "
+                            f"{' or '.join(str(a) for a in allowed)}, which comparison {number} does not take")
+    return problems
+
+
+def _compare_period(rows: pd.DataFrame, days: pd.DataFrame, first: int, last: int) -> dict:
+    """One ledger's numbers for one period. R per day is ``_per_day``'s, the
+    figure r_per_day.csv is written from. NaN, never 0, for a figure whose
+    divisor is zero: no measured ticker-day, or no traded row."""
+    per_day = _per_day(rows, days, DECISION_SLUG, first, last)
+    block = rows[(rows["year"] >= first) & (rows["year"] <= last)]
+    traded, measured = per_day["traded_rows"], per_day["measured_sessions"]
+    sum_r_atr = float((block[COMPARE_UNIT].astype(float) * block["risk_atr"].astype(float)).sum())
+    return {"traded_rows": traded, "sum_r": per_day["sum_r"], "measured_ticker_days": measured,
+            "r_per_day": per_day["r_per_day"],
+            "r_per_trade": per_day["sum_r"] / traded if traded else math.nan,
+            "sum_r_atr": sum_r_atr,
+            "r_atr_per_day": sum_r_atr / measured if measured else math.nan,
+            "attempt_2_rows": int((block["attempt"] == 2).sum())}
+
+
+def _r_by_date(rows: pd.DataFrame, dates: list[str]) -> np.ndarray:
+    """The sum of ratchet R over the traded rows of each date of *dates*, every
+    ticker and every attempt together. A date without a traded row is the sum
+    over no rows, 0.0: the R of a measured date on which nothing traded, not a
+    stand-in for a missing value."""
+    day = rows["day"].astype(str)
+    late = rows[(day >= COMPARE_FROM).to_numpy()]
+    key = pd.Categorical(late["day"].astype(str), categories=dates)
+    if key.isna().any():
+        raise ValueError(f"a traded row from {COMPARE_FROM} on is dated outside the measured session dates")
+    return late[COMPARE_UNIT].astype(float).groupby(key, observed=False).sum().to_numpy(dtype=float)
+
+
+def _condition_outcome(checks: list[dict]) -> str:
+    if any(check["passed"] is None for check in checks):
+        return NOT_EVALUABLE
+    return MET if all(check["passed"] for check in checks) else NOT_MET
+
+
+def _paired_condition(difference: Optional[np.ndarray]) -> dict:
+    """Condition 4 from the per-date difference (variant minus baseline), or
+    from None when the two ledgers do not share their measured sessions and
+    there is no pairing to read."""
+    if difference is None:
+        dates, mean, se = None, math.nan, math.nan
+    else:
+        dates, mean, se = mean_se(difference)
+        if dates != len(difference):
+            raise ValueError("a paired difference is not finite")
+    sd = se * math.sqrt(dates) if _known(se) else math.nan
+    threshold = COMPARE_Z * se if _known(se) else math.nan
+    checks = [_check(f"mean difference at least {COMPARE_Z} standard errors above zero", mean, ">=", threshold),
+              _check("mean difference above zero", mean, ">", 0.0)]
+    return {"condition": 4, "from": COMPARE_FROM, "dates": dates, "mean": mean, "sd": sd, "se": se, "z": COMPARE_Z,
+            "checks": checks, "outcome": _condition_outcome(checks)}
+
+
+def _not_met(condition: dict) -> str:
+    """One condition that is not met, with each comparison that does not hold."""
+    failing = []
+    for check in condition["checks"]:
+        if check["passed"] is False:
+            where = f" in {check['period']}" if "period" in check and "period" not in condition else ""
+            failing.append(f"{check['check']}{where} ({check['value']:.6g} {check['comparison']} "
+                           f"{check['threshold']:.6g} does not hold)")
+    period = f" ({condition['period']})" if "period" in condition else ""
+    return f"condition {condition['condition']}{period} is not met: {', '.join(failing)}"
+
+
+def compare(variant: pd.DataFrame, baseline: pd.DataFrame) -> dict:
+    """The reruns spec's frozen rule from two ledgers: *variant* (``--trades``)
+    and the clean *baseline* (``--compare``). The tree is what comparison.json
+    holds: an unavailable number is None. ``variant`` and ``baseline`` carry
+    ``trades`` and ``sha256`` as None; the command fills them from the files."""
+    ledgers = {"variant": variant, "baseline": baseline}
+    for name, ledger in ledgers.items():
+        _refuse_unless_rerun_ledger(ledger, name)
+    facts = {name: compare_facts(ledger) for name, ledger in ledgers.items()}
+    rows = {name: traded_rows(ledger) for name, ledger in ledgers.items()}
+    days = {name: sessions(ledger) for name, ledger in ledgers.items()}
+    measured = {name: _measured_pairs(days[name]) for name in ledgers}
+    number = _matched_comparison(facts["variant"])
+    problems = _compare_problems(ledgers, facts, measured, number)
+    periods = {label: {name: _compare_period(rows[name], days[name], first, last) for name in ledgers}
+               for label, first, last in DECISION_PERIODS}
+
+    # The minimum sample, counted on the variant.
+    seconds = (number in COMPARE_SECOND_ATTEMPTS if number is not None
+               else facts["variant"]["reentry_rule"] != [rules.REENTRY_NONE])
+    counted, column = ("attempt 2 traded rows", "attempt_2_rows") if seconds else ("traded rows", "traded_rows")
+    minimum = [_check(f"variant {counted}", periods[label]["variant"][column], ">=", COMPARE_MIN_ROWS[label],
+                      period=label) for label, _, _ in DECISION_PERIODS]
+    short = [f"{check['period']}: {check['value']} {counted} of the variant, {check['threshold']} required"
+             for check in minimum if not check["passed"]]
+
+    # Conditions 1, 2 and 3: one per period.
+    conditions, unavailable = [], []
+    for position, (label, _, _) in enumerate(DECISION_PERIODS, start=1):
+        ours, theirs = periods[label]["variant"], periods[label]["baseline"]
+        checks = [_check("R per day above the baseline's", ours["r_per_day"], ">", theirs["r_per_day"], period=label),
+                  _check("R per trade at or above the baseline's", ours["r_per_trade"], ">=", theirs["r_per_trade"],
+                         period=label)]
+        conditions.append({"condition": position, "period": label, "checks": checks,
+                           "outcome": _condition_outcome(checks)})
+        for name in ledgers:
+            if periods[label][name]["measured_ticker_days"] == 0:
+                unavailable.append(f"no measured ticker-day in {label} in the {name} ledger")
+            elif periods[label][name]["traded_rows"] == 0:
+                unavailable.append(f"no traded row in {label} in the {name} ledger: its R per trade is unavailable")
+
+    # Condition 4: the paired difference per session date from COMPARE_FROM on.
+    difference = None
+    if measured["variant"] == measured["baseline"]:
+        dates = sorted({day for _, day in measured["variant"] if day >= COMPARE_FROM})
+        difference = _r_by_date(rows["variant"], dates) - _r_by_date(rows["baseline"], dates)
+    paired = _paired_condition(difference)
+    conditions.append(paired)
+    if difference is not None and paired["dates"] < 2:
+        unavailable.append(f"{paired['dates']} session date(s) from {COMPARE_FROM} on: the standard error of the "
+                           "paired difference is unavailable")
+
+    # Condition 5: R per day as price move in ATR, in each period.
+    checks = [_check("R per day in ATR above the baseline's", periods[label]["variant"]["r_atr_per_day"], ">",
+                     periods[label]["baseline"]["r_atr_per_day"], period=label) for label, _, _ in DECISION_PERIODS]
+    conditions.append({"condition": 5, "checks": checks, "outcome": _condition_outcome(checks)})
+
+    unread = [c["condition"] for c in conditions if c["outcome"] == NOT_EVALUABLE]
+    if problems:
+        # Two ledgers that cannot be compared: no condition is read as met or not met.
+        for condition in conditions:
+            condition["outcome"] = NOT_EVALUABLE
+    causes = problems + short + unavailable
+    if unread and not causes:
+        raise AssertionError(f"conditions {unread} are not evaluable and no cause was named")
+    if causes:
+        outcome, reason = NOT_EVALUABLE, "; ".join(causes)
+    elif all(condition["outcome"] == MET for condition in conditions):
+        outcome = CANDIDATE
+        reason = ("all five conditions are met and every minimum sample is reached: the variant goes to the owner "
+                  "as a proposal")
+    else:
+        outcome = NOT_A_CANDIDATE
+        reason = "; ".join(_not_met(condition) for condition in conditions if condition["outcome"] == NOT_MET)
+    return _json_safe({
+        "rule": COMPARE_RULE, "spec": COMPARE_SPEC, "unit": COMPARE_UNIT, "comparison": number,
+        "variant": {"trades": None, "sha256": None, "facts": facts["variant"]},
+        "baseline": {"trades": None, "sha256": None, "facts": facts["baseline"]},
+        "comparable": {"outcome": NOT_EVALUABLE if problems else MET, "problems": problems},
+        "minimum_sample": {"counted": counted, "checks": minimum, "outcome": NOT_EVALUABLE if short else MET},
+        "periods": periods, "conditions": conditions, "outcome": outcome, "reason": reason,
     })
 
 
@@ -560,6 +885,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                    help="a ledger column to split the mean R and trigger-to-T1 tables by (repeatable)")
     p.add_argument("--decide", type=Path, metavar="BASELINE_TRADES",
                    help="the clean baseline's trades.csv: evaluate the frozen decision rules into decisions.json")
+    p.add_argument("--compare", type=Path, metavar="BASELINE_TRADES",
+                   help="the clean baseline's trades.csv under the same stop rule: evaluate the reruns spec's "
+                        "frozen comparison into comparison.json")
     args = p.parse_args(argv)
 
     ledger = pd.read_csv(args.trades)
@@ -574,6 +902,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         decisions = decide(ledger, pd.read_csv(args.decide))
         decisions["ledgers"]["baseline"]["trades"] = str(args.decide)
         decisions["ledgers"]["variant"]["trades"] = str(args.trades)
+    comparison = None
+    if args.compare is not None:
+        comparison = compare(ledger, pd.read_csv(args.compare))
+        comparison["variant"].update(trades=str(args.trades), sha256=sha256_file(args.trades))
+        comparison["baseline"].update(trades=str(args.compare), sha256=sha256_file(args.compare))
     args.out.mkdir(parents=True, exist_ok=True)
 
     reach = reach_rates(rows)
@@ -618,6 +951,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         (args.out / "decisions.json").write_text(json.dumps(decisions, indent=2, allow_nan=False) + "\n")
         for name, rule in decisions["rules"].items():
             print(f"{name}: {rule['outcome']} ({rule['reason']})")
+    if comparison is not None:
+        (args.out / "comparison.json").write_text(json.dumps(comparison, indent=2, allow_nan=False) + "\n")
+        print(f"comparison {comparison['comparison']}: {comparison['outcome']} ({comparison['reason']})")
     return 0
 
 

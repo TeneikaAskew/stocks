@@ -154,6 +154,31 @@ def test_persist_fire_strength_label_is_the_fires_own_production_label():
                       5.5: 'strong', 6.0: 'strong', 6.5: 'perfect'}
 
 
+def test_persist_writes_null_for_what_a_fire_does_not_carry():
+    """A fire built without entry terms or an exit (a caller of
+    persist_fire_to_signal_alerts that is not the replay) is written with NULL
+    in each of those columns and open: no 0, no default label, no size of 1.0
+    standing in for a value nobody computed."""
+    from scripts.replay_signal_monitor import persist_fire_to_signal_alerts, FireRecord
+    fire = FireRecord(
+        timestamp=pd.Timestamp('2026-05-06T14:00:00', tz='UTC'),
+        ticker='SPY', direction='CALL',
+        base_score=3, total_score=4.0,
+        timeframe_tag='30m', expected_hold_min=60,
+        strategy_agreement=None, conditions_met=['rsi_oversold'],
+        embed_title='test',
+    )
+    engine = MagicMock()
+    conn = MagicMock()
+    engine.begin.return_value.__enter__.return_value = conn
+    persist_fire_to_signal_alerts(fire, MagicMock(), engine, 'test-id')
+    params = conn.execute.call_args[0][1]
+    for name in ('price_at_signal', 'target_price', 'time_stop', 'size', 'strength',
+                 'exit_ts', 'exit_reason', 'exit_price', 'exit_return_pct'):
+        assert params[name] is None, f"{name} was written as {params[name]!r}"
+    assert params['is_open'] is True
+
+
 # ── --persist writes the replay's real entry terms and its exit ──
 
 
