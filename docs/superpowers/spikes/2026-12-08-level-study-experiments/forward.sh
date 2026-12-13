@@ -46,3 +46,8 @@ for FILL in touch next-open; do
 done
 
 python "$HERE/forward_summary.py" "$WORK" "$START" | tee "$WORK/forward.md"
+
+# The Strat lead beside production (owner's request of 2026-12-13): appended to the report, and the
+# cumulative summary and trade list beside the T1 reach study are rewritten from this run.
+LEAD="$HERE/../2026-12-13-t1-reach"
+python "$LEAD/forward_strat.py" "$WORK" "$START" --write "$LEAD" | tee -a "$WORK/forward.md"
