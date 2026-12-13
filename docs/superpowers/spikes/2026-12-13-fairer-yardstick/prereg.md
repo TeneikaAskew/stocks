@@ -124,10 +124,15 @@ stops.
 | A7 | Opposite signal: ratchet-v1, plus out at the next bar's open after the first complete five-minute group (production's groups) whose closing bar closes strictly beyond the opposite side's trigger |
 | A8 | E11, close back through the trigger: ratchet-v1, plus, while T1 is untouched, out at the next bar's open after a five-minute group's closing bar closes at or behind the side's own trigger |
 | A9 | E11, noon: ratchet-v1, plus out at the open of the first bar at or after 12:00 ET when T1 is untouched by then |
-| A10 | E11, nearest level as the first rung: production's ladder nearest-first-v1 (level set `map`) under ratchet-v1, paired on the trades both ladders take |
-| A11 | E11, a third off at the nearest level: the first rung of nearest-first-v1 when it lies before T1; a third of the position is booked there when it is touched before the exit (stop first on a shared bar), the rest follows ratchet-v1 on the brief ladder. No nearer level: the baseline's trade unchanged |
+| A10 | E11, nearest level as the first rung: the level of the session's level set (`map`: the map's levels and its ATR guides) nearest the fill, strictly beyond the fill in the trade's direction and strictly before T1, is put in front of the brief ladder under ratchet-v1, so the stop goes to the fill when it is touched. No such level: the baseline's trade unchanged. A session whose level set is unavailable is left out of the pair and counted |
+| A11 | E11, a third off at the nearest level: the same level as A10; a third of the position is booked there when it is touched before the original stop (stop first on a shared bar), the rest follows ratchet-v1 on the brief ladder. No such level: the baseline's trade unchanged |
 
 The choice in A6 is the k with the highest mean per-date paired difference on P1 and P2.
+
+**Amended before any run (second commit of this file, still 2026-12-13, nothing computed).** A10 and
+A11 first named production's nearest-first-v1 ladder. That ladder takes the nearest level beyond the
+trigger, which can sit at or behind the fill; the ratchet would then move the stop to the fill on the
+fill bar. The level is now the nearest one strictly beyond the fill, which is what E11 describes.
 
 ## Group B: stops, on the baseline's own entries
 
