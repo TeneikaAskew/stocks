@@ -1,0 +1,2431 @@
+{
+ "blocks": {
+  "P1": {
+   "first": "2017-01-04",
+   "last": "2018-12-27",
+   "sessions": 499
+  },
+  "P2": {
+   "first": "2018-12-28",
+   "last": "2020-12-18",
+   "sessions": 499
+  },
+  "P3": {
+   "first": "2020-12-21",
+   "last": "2022-12-13",
+   "sessions": 499
+  },
+  "P4": {
+   "first": "2022-12-14",
+   "last": "2024-12-09",
+   "sessions": 499
+  },
+  "P5": {
+   "first": "2024-12-10",
+   "last": "2026-12-07",
+   "sessions": 499
+  }
+ },
+ "checks": {
+  "sim_parity": {
+   "what": "sim.py loop, production's choices",
+   "rows_compared": 14088,
+   "baseline_rows": 14976,
+   "traded_other": 3609,
+   "traded_baseline": 3609,
+   "traded_equal": true,
+   "ratchet_r_equal": true,
+   "entry_status_equal": true
+  },
+  "interval_5": {
+   "what": "intervals.py, group of 5",
+   "rows_compared": 14976,
+   "baseline_rows": 14976,
+   "traded_other": 3609,
+   "traded_baseline": 3609,
+   "traded_equal": true,
+   "ratchet_r_equal": true,
+   "entry_status_equal": true
+  },
+  "feature_coverage": {
+   "baseline_trades": 3609,
+   "ftfc_available": 3524,
+   "vix_prior_present": 3609,
+   "gap_present": 3609
+  },
+  "ftfc_against_stored_brief": {
+   "rows": 534,
+   "first": "2026-02-18",
+   "last": "2026-12-07",
+   "direction_agrees": 0.9962546816479401,
+   "label_1d_agrees": 0.9962546816479401,
+   "label_1w_agrees": 0.9925093632958801,
+   "label_1mo_agrees": 1.0
+  }
+ },
+ "thresholds": {
+  "abs_gap_atr": [
+   0.15576221613476038,
+   0.3620974318168013
+  ],
+  "atr_pct_by_symbol": {
+   "IWM": [
+    1.1790496424425154,
+    1.65146921573799
+   ],
+   "QQQ": [
+    1.063619425288939,
+    1.7204266237301082
+   ],
+   "SPY": [
+    0.7218364284726961,
+    1.2652022697432974
+   ]
+  },
+  "vix_prior_close": [
+   12.65,
+   18.04666666666666
+  ],
+  "fit_symbol_sessions": 2714,
+  "fit_dates": 989
+ },
+ "variants": [
+  {
+   "variant": "1a",
+   "label": "FTFC aligned (CALL when bullish, PUT when bearish)",
+   "blocks": {
+    "P1": {
+     "trades": 183,
+     "sum_r": 6.5871114790987555,
+     "r_per_day": 0.013200624206610733,
+     "r_per_trade": 0.03599514469452872,
+     "t1_reach": 0.34972677595628415,
+     "t1_or_loss_r_per_trade": -0.050940392725351225,
+     "hold_r_per_trade": 0.011245560708018278
+    },
+    "P2": {
+     "trades": 212,
+     "sum_r": 8.052966542159172,
+     "r_per_day": 0.016138209503324993,
+     "r_per_trade": 0.03798569123659987,
+     "t1_reach": 0.330188679245283,
+     "t1_or_loss_r_per_trade": 0.002182217372490316,
+     "hold_r_per_trade": 0.04786066622320607
+    },
+    "P3": {
+     "trades": 296,
+     "sum_r": 3.555123881090993,
+     "r_per_day": 0.007124496755693373,
+     "r_per_trade": 0.012010553652334437,
+     "t1_reach": 0.3108108108108108,
+     "t1_or_loss_r_per_trade": -0.01988617858312431,
+     "hold_r_per_trade": 0.02685709477242794
+    },
+    "P4": {
+     "trades": 270,
+     "sum_r": 5.723991018984115,
+     "r_per_day": 0.01147092388573971,
+     "r_per_trade": 0.021199966736978205,
+     "t1_reach": 0.3296296296296296,
+     "t1_or_loss_r_per_trade": 0.042107792823148145,
+     "hold_r_per_trade": 0.024626682829338126
+    },
+    "P5": {
+     "trades": 298,
+     "sum_r": -5.590855636340329,
+     "r_per_day": -0.011204119511704067,
+     "r_per_trade": -0.01876126052463198,
+     "t1_reach": 0.28859060402684567,
+     "t1_or_loss_r_per_trade": -0.12774944853938888,
+     "hold_r_per_trade": -0.02863225005216091
+    }
+   },
+   "per_date_diff_mean": -0.10489835821496207,
+   "per_date_diff_se": 0.03770896025557346,
+   "needed": 0.09728911745937953,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "1b",
+   "label": "FTFC not against (skip CALL when bearish, PUT when bullish)",
+   "blocks": {
+    "P1": {
+     "trades": 318,
+     "sum_r": 3.4554411462775363,
+     "r_per_day": 0.006924731756067207,
+     "r_per_trade": 0.010866167126658919,
+     "t1_reach": 0.3742138364779874,
+     "t1_or_loss_r_per_trade": -0.05560673590313285,
+     "hold_r_per_trade": 0.04918142866988324
+    },
+    "P2": {
+     "trades": 386,
+     "sum_r": 11.563791526303259,
+     "r_per_day": 0.023173930914435387,
+     "r_per_trade": 0.02995800913550067,
+     "t1_reach": 0.33678756476683935,
+     "t1_or_loss_r_per_trade": 0.029111351723355758,
+     "hold_r_per_trade": 0.02530657345630861
+    },
+    "P3": {
+     "trades": 478,
+     "sum_r": 15.2954492349719,
+     "r_per_day": 0.03065220287569519,
+     "r_per_trade": 0.031998847771907736,
+     "t1_reach": 0.3179916317991632,
+     "t1_or_loss_r_per_trade": -0.0032362292279014423,
+     "hold_r_per_trade": 0.042280119887587946
+    },
+    "P4": {
+     "trades": 449,
+     "sum_r": 8.334720601148549,
+     "r_per_day": 0.016702846896089276,
+     "r_per_trade": 0.018562852118370932,
+     "t1_reach": 0.36080178173719374,
+     "t1_or_loss_r_per_trade": 0.0621873218086884,
+     "hold_r_per_trade": 0.022649342660046257
+    },
+    "P5": {
+     "trades": 465,
+     "sum_r": 25.557758241847573,
+     "r_per_day": 0.05121795238847209,
+     "r_per_trade": 0.05496292095020983,
+     "t1_reach": 0.3247311827956989,
+     "t1_or_loss_r_per_trade": -0.05137903649029695,
+     "hold_r_per_trade": 0.05067866867182542
+    }
+   },
+   "per_date_diff_mean": -0.07450445787145286,
+   "per_date_diff_se": 0.03071955324543396,
+   "needed": 0.07925644737321963,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "1c",
+   "label": "All three labels agree (2U for a CALL, 2D for a PUT)",
+   "blocks": {
+    "P1": {
+     "trades": 17,
+     "sum_r": 4.411502397338296,
+     "r_per_day": 0.008840686167010614,
+     "r_per_trade": 0.25950014101989977,
+     "t1_reach": 0.35294117647058826,
+     "t1_or_loss_r_per_trade": 0.2754782091157577,
+     "hold_r_per_trade": 0.1564531668345422
+    },
+    "P2": {
+     "trades": 10,
+     "sum_r": -3.447727272727395,
+     "r_per_day": -0.006909273091638066,
+     "r_per_trade": -0.3447727272727395,
+     "t1_reach": 0.3,
+     "t1_or_loss_r_per_trade": -0.4593233107994587,
+     "hold_r_per_trade": -0.3447727272727395
+    },
+    "P3": {
+     "trades": 13,
+     "sum_r": -0.678903490732711,
+     "r_per_day": -0.001360528037540503,
+     "r_per_trade": -0.052223345440977766,
+     "t1_reach": 0.3076923076923077,
+     "t1_or_loss_r_per_trade": 0.01702197878763258,
+     "hold_r_per_trade": -0.12914642236405469
+    },
+    "P4": {
+     "trades": 32,
+     "sum_r": -4.871479840354281,
+     "r_per_day": -0.00976248465000858,
+     "r_per_trade": -0.1522337450110713,
+     "t1_reach": 0.375,
+     "t1_or_loss_r_per_trade": -0.035101162570744304,
+     "hold_r_per_trade": -0.19685728823958293
+    },
+    "P5": {
+     "trades": 42,
+     "sum_r": -7.056847391815188,
+     "r_per_day": -0.014141978741112601,
+     "r_per_trade": -0.1680201759955997,
+     "t1_reach": 0.2857142857142857,
+     "t1_or_loss_r_per_trade": -0.19135003047090843,
+     "hold_r_per_trade": -0.17300701975834631
+    }
+   },
+   "per_date_diff_mean": -0.11578378906775895,
+   "per_date_diff_se": 0.04759879527854685,
+   "needed": 0.12280489181865088,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": false
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "1d",
+   "label": "Price against every period open (above for a CALL, below for a PUT)",
+   "blocks": {
+    "P1": {
+     "trades": 147,
+     "sum_r": -5.19482744662967,
+     "r_per_day": -0.01041047584494924,
+     "r_per_trade": -0.03533896222197055,
+     "t1_reach": 0.3197278911564626,
+     "t1_or_loss_r_per_trade": -0.08479570850282522,
+     "hold_r_per_trade": -0.06248471815942071
+    },
+    "P2": {
+     "trades": 188,
+     "sum_r": 13.06543424128186,
+     "r_per_day": 0.026183234952468656,
+     "r_per_trade": 0.06949699064511627,
+     "t1_reach": 0.35638297872340424,
+     "t1_or_loss_r_per_trade": 0.0571048256899491,
+     "hold_r_per_trade": 0.07960426313957512
+    },
+    "P3": {
+     "trades": 250,
+     "sum_r": -2.4623877947584223,
+     "r_per_day": -0.004934644879275396,
+     "r_per_trade": -0.009849551179033689,
+     "t1_reach": 0.288,
+     "t1_or_loss_r_per_trade": -0.006648201608750185,
+     "hold_r_per_trade": 0.017263435800152292
+    },
+    "P4": {
+     "trades": 204,
+     "sum_r": -7.776496791754861,
+     "r_per_day": -0.01558416190732437,
+     "r_per_trade": -0.038120082312523826,
+     "t1_reach": 0.28431372549019607,
+     "t1_or_loss_r_per_trade": 0.03597484478436394,
+     "hold_r_per_trade": -0.02780423401300214
+    },
+    "P5": {
+     "trades": 206,
+     "sum_r": 8.140434492773037,
+     "r_per_day": 0.016313495977501077,
+     "r_per_trade": 0.039516672295014744,
+     "t1_reach": 0.33495145631067963,
+     "t1_or_loss_r_per_trade": -0.026537881317679732,
+     "hold_r_per_trade": 0.03848006453586456
+    }
+   },
+   "per_date_diff_mean": -0.10876389552790461,
+   "per_date_diff_se": 0.0416209309627991,
+   "needed": 0.10738200188402168,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "2a",
+   "label": "Enter by 10:00 only",
+   "blocks": {
+    "P1": {
+     "trades": 482,
+     "sum_r": 14.635391834949154,
+     "r_per_day": 0.029329442555008325,
+     "r_per_trade": 0.030363883474998243,
+     "t1_reach": 0.37136929460580914,
+     "t1_or_loss_r_per_trade": -0.01820505874792334,
+     "hold_r_per_trade": 0.051203515561080507
+    },
+    "P2": {
+     "trades": 538,
+     "sum_r": 14.734524225410784,
+     "r_per_day": 0.02952810466014185,
+     "r_per_trade": 0.027387591497046067,
+     "t1_reach": 0.34386617100371747,
+     "t1_or_loss_r_per_trade": -0.011976135179480677,
+     "hold_r_per_trade": 0.030816094532824318
+    },
+    "P3": {
+     "trades": 683,
+     "sum_r": 45.02532082428217,
+     "r_per_day": 0.09023110385627689,
+     "r_per_trade": 0.06592287089938824,
+     "t1_reach": 0.33821376281112736,
+     "t1_or_loss_r_per_trade": 0.025945490611353195,
+     "hold_r_per_trade": 0.08705908882385674
+    },
+    "P4": {
+     "trades": 578,
+     "sum_r": 11.909905215854183,
+     "r_per_day": 0.023867545522753872,
+     "r_per_trade": 0.020605372345768484,
+     "t1_reach": 0.34429065743944637,
+     "t1_or_loss_r_per_trade": 0.039777297902505296,
+     "hold_r_per_trade": 0.016650500397941557
+    },
+    "P5": {
+     "trades": 603,
+     "sum_r": 86.19933983043317,
+     "r_per_day": 0.17274416799686007,
+     "r_per_trade": 0.14295081232244308,
+     "t1_reach": 0.3747927031509121,
+     "t1_or_loss_r_per_trade": 0.0488394893032272,
+     "hold_r_per_trade": 0.15749341038275622
+    }
+   },
+   "per_date_diff_mean": -0.011747852799574774,
+   "per_date_diff_se": 0.01655949530076944,
+   "needed": 0.04272349787598516,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "2b",
+   "label": "After 10:00 only with the first half hour's direction",
+   "blocks": {
+    "P1": {
+     "trades": 550,
+     "sum_r": 29.230187839332675,
+     "r_per_day": 0.05857753074014564,
+     "r_per_trade": 0.05314579607151396,
+     "t1_reach": 0.3836363636363636,
+     "t1_or_loss_r_per_trade": -0.009310269931129258,
+     "hold_r_per_trade": 0.07827484417230625
+    },
+    "P2": {
+     "trades": 625,
+     "sum_r": 20.77236456196061,
+     "r_per_day": 0.04162798509410944,
+     "r_per_trade": 0.03323578329913698,
+     "t1_reach": 0.3392,
+     "t1_or_loss_r_per_trade": 0.007387598283437454,
+     "hold_r_per_trade": 0.034839366271717666
+    },
+    "P3": {
+     "trades": 764,
+     "sum_r": 41.72377647849294,
+     "r_per_day": 0.08361478252202993,
+     "r_per_trade": 0.05461227287760856,
+     "t1_reach": 0.3337696335078534,
+     "t1_or_loss_r_per_trade": 0.015304631254891921,
+     "hold_r_per_trade": 0.07573174874185605
+    },
+    "P4": {
+     "trades": 701,
+     "sum_r": 25.691382378638885,
+     "r_per_day": 0.05148573622973724,
+     "r_per_trade": 0.03664961822915675,
+     "t1_reach": 0.35235378031383735,
+     "t1_or_loss_r_per_trade": 0.0568459016204429,
+     "hold_r_per_trade": 0.027740999979493784
+    },
+    "P5": {
+     "trades": 729,
+     "sum_r": 73.9886315685947,
+     "r_per_day": 0.1482738107587068,
+     "r_per_trade": 0.10149332176761962,
+     "t1_reach": 0.3497942386831276,
+     "t1_or_loss_r_per_trade": 0.023406803253306213,
+     "hold_r_per_trade": 0.1138386357400364
+    }
+   },
+   "per_date_diff_mean": -0.012904015421380397,
+   "per_date_diff_se": 0.011012649999948856,
+   "needed": 0.028412636999868048,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "2c",
+   "label": "Wait for 10:00 (rerun)",
+   "blocks": {
+    "P1": {
+     "trades": 468,
+     "sum_r": 12.916338578042025,
+     "r_per_day": 0.02588444604818041,
+     "r_per_trade": 0.02759901405564535,
+     "t1_reach": 0.452991452991453,
+     "t1_or_loss_r_per_trade": -0.026856550704966987,
+     "hold_r_per_trade": 0.05662100011782243
+    },
+    "P2": {
+     "trades": 544,
+     "sum_r": 19.583089855247174,
+     "r_per_day": 0.03924466904859153,
+     "r_per_trade": 0.0359983269397926,
+     "t1_reach": 0.3952205882352941,
+     "t1_or_loss_r_per_trade": -0.021644194088550308,
+     "hold_r_per_trade": 0.04238247580589333
+    },
+    "P3": {
+     "trades": 669,
+     "sum_r": 12.113454433356665,
+     "r_per_day": 0.024275459786285904,
+     "r_per_trade": 0.018106807822655703,
+     "t1_reach": 0.38863976083707025,
+     "t1_or_loss_r_per_trade": -0.029688342532730533,
+     "hold_r_per_trade": 0.050723258267984385
+    },
+    "P4": {
+     "trades": 633,
+     "sum_r": 54.11081256089554,
+     "r_per_day": 0.10843850212604317,
+     "r_per_trade": 0.08548311620994556,
+     "t1_reach": 0.41706161137440756,
+     "t1_or_loss_r_per_trade": 0.09162764916781177,
+     "hold_r_per_trade": 0.08419885876725149
+    },
+    "P5": {
+     "trades": 655,
+     "sum_r": 34.71811292714469,
+     "r_per_day": 0.06957537660750439,
+     "r_per_trade": 0.05300475256052624,
+     "t1_reach": 0.40610687022900765,
+     "t1_or_loss_r_per_trade": -0.004766787724134052,
+     "hold_r_per_trade": 0.07987952030422858
+    }
+   },
+   "per_date_diff_mean": -0.039932345751593906,
+   "per_date_diff_se": 0.029157736276060126,
+   "needed": 0.07522695959223513,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "2d",
+   "label": "Wait for 10:00, with the first half hour's direction (rerun)",
+   "blocks": {
+    "P1": {
+     "trades": 410,
+     "sum_r": 20.71093005284007,
+     "r_per_day": 0.041504869845370884,
+     "r_per_trade": 0.05051446354351236,
+     "t1_reach": 0.47804878048780486,
+     "t1_or_loss_r_per_trade": -0.012440661666482585,
+     "hold_r_per_trade": 0.08702290616448784
+    },
+    "P2": {
+     "trades": 485,
+     "sum_r": 0.5057933724783821,
+     "r_per_day": 0.0010136139729025693,
+     "r_per_trade": 0.0010428729329451177,
+     "t1_reach": 0.4061855670103093,
+     "t1_or_loss_r_per_trade": -0.027070609772552864,
+     "hold_r_per_trade": 0.007001623725017469
+    },
+    "P3": {
+     "trades": 586,
+     "sum_r": 22.18580227657217,
+     "r_per_day": 0.04446052560435304,
+     "r_per_trade": 0.03785973084739278,
+     "t1_reach": 0.40955631399317405,
+     "t1_or_loss_r_per_trade": -0.008523807133232628,
+     "hold_r_per_trade": 0.06604866798606504
+    },
+    "P4": {
+     "trades": 551,
+     "sum_r": 16.74057723025489,
+     "r_per_day": 0.03354825096243465,
+     "r_per_trade": 0.030382172831678565,
+     "t1_reach": 0.41742286751361163,
+     "t1_or_loss_r_per_trade": 0.04373648910375293,
+     "hold_r_per_trade": 0.031210815503398097
+    },
+    "P5": {
+     "trades": 557,
+     "sum_r": 33.114946230468895,
+     "r_per_day": 0.06636261769633045,
+     "r_per_trade": 0.05945232716421705,
+     "t1_reach": 0.43087971274685816,
+     "t1_or_loss_r_per_trade": -0.00733778923786682,
+     "hold_r_per_trade": 0.09397748909421515
+    }
+   },
+   "per_date_diff_mean": -0.05923832717049901,
+   "per_date_diff_se": 0.031850957106512506,
+   "needed": 0.08217546933480227,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "3a",
+   "label": "ORB 15 min, brief targets beyond the fill",
+   "blocks": {
+    "P1": {
+     "trades": 720,
+     "sum_r": 38.47276908749516,
+     "r_per_day": 0.0770997376502909,
+     "r_per_trade": 0.05343440151040994,
+     "t1_reach": 0.3416666666666667,
+     "t1_or_loss_r_per_trade": 0.01687188641117678,
+     "hold_r_per_trade": 0.05723829494198033
+    },
+    "P2": {
+     "trades": 856,
+     "sum_r": 5.527320364305725,
+     "r_per_day": 0.01107679431724594,
+     "r_per_trade": 0.0064571499583010806,
+     "t1_reach": 0.27920560747663553,
+     "t1_or_loss_r_per_trade": 0.007708158473642956,
+     "hold_r_per_trade": 0.002933147431438955
+    },
+    "P3": {
+     "trades": 955,
+     "sum_r": 109.34028841298453,
+     "r_per_day": 0.21911881445487882,
+     "r_per_trade": 0.11449244859998381,
+     "t1_reach": 0.31413612565445026,
+     "t1_or_loss_r_per_trade": 0.06721016866971641,
+     "hold_r_per_trade": 0.1248016703975828
+    },
+    "P4": {
+     "trades": 952,
+     "sum_r": 50.37509623017963,
+     "r_per_day": 0.1009520966536666,
+     "r_per_trade": 0.05291501704850801,
+     "t1_reach": 0.2804621848739496,
+     "t1_or_loss_r_per_trade": 0.04876730626533976,
+     "hold_r_per_trade": 0.03719660732207153
+    },
+    "P5": {
+     "trades": 977,
+     "sum_r": 17.020729565966747,
+     "r_per_day": 0.03410967848891132,
+     "r_per_trade": 0.01742142227836924,
+     "t1_reach": 0.2743091095189355,
+     "t1_or_loss_r_per_trade": -0.013996292744341103,
+     "hold_r_per_trade": 0.02824747538508115
+    }
+   },
+   "per_date_diff_mean": 0.01069807127428053,
+   "per_date_diff_se": 0.05223641870034176,
+   "needed": 0.13476996024688173,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "3b",
+   "label": "ORB 15 min, range-height targets",
+   "blocks": {
+    "P1": {
+     "trades": 1072,
+     "sum_r": 47.000451619248636,
+     "r_per_day": 0.09418928180210148,
+     "r_per_trade": 0.04384370486870209,
+     "t1_reach": 0.5513059701492538,
+     "t1_or_loss_r_per_trade": -0.002909605579542535,
+     "hold_r_per_trade": 0.06242582433131257
+    },
+    "P2": {
+     "trades": 1047,
+     "sum_r": 33.42569200075487,
+     "r_per_day": 0.0669853547109316,
+     "r_per_trade": 0.03192520725955575,
+     "t1_reach": 0.5644699140401146,
+     "t1_or_loss_r_per_trade": 0.020473381948669316,
+     "hold_r_per_trade": 0.015604461005697881
+    },
+    "P3": {
+     "trades": 1124,
+     "sum_r": 88.18690800735145,
+     "r_per_day": 0.17672727055581453,
+     "r_per_trade": 0.07845810320938741,
+     "t1_reach": 0.5711743772241993,
+     "t1_or_loss_r_per_trade": 0.02646711870505564,
+     "hold_r_per_trade": 0.11219578449958183
+    },
+    "P4": {
+     "trades": 1155,
+     "sum_r": 21.372014512805627,
+     "r_per_day": 0.042829688402416084,
+     "r_per_trade": 0.01850390866909578,
+     "t1_reach": 0.5445887445887446,
+     "t1_or_loss_r_per_trade": 0.0013023944053486196,
+     "hold_r_per_trade": 0.03796109212878221
+    },
+    "P5": {
+     "trades": 1176,
+     "sum_r": 15.675192952857252,
+     "r_per_day": 0.03141321233037525,
+     "r_per_trade": 0.01332924570821195,
+     "t1_reach": 0.5569727891156463,
+     "t1_or_loss_r_per_trade": 0.023059499476997723,
+     "hold_r_per_trade": 0.030733108873607275
+    }
+   },
+   "per_date_diff_mean": -0.02370540149533644,
+   "per_date_diff_se": 0.05222931209276733,
+   "needed": 0.1347516251993397,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "3c",
+   "label": "ORB 30 min, brief targets beyond the fill",
+   "blocks": {
+    "P1": {
+     "trades": 636,
+     "sum_r": 24.27063582322571,
+     "r_per_day": 0.048638548743939296,
+     "r_per_trade": 0.03816137708054357,
+     "t1_reach": 0.36792452830188677,
+     "t1_or_loss_r_per_trade": 0.008410260305358071,
+     "hold_r_per_trade": 0.02725430682851685
+    },
+    "P2": {
+     "trades": 744,
+     "sum_r": 6.587916732788326,
+     "r_per_day": 0.01320223794145957,
+     "r_per_trade": 0.008854726791382158,
+     "t1_reach": 0.3010752688172043,
+     "t1_or_loss_r_per_trade": -0.003910137876167467,
+     "hold_r_per_trade": 0.003471815241699318
+    },
+    "P3": {
+     "trades": 832,
+     "sum_r": 55.74503152680416,
+     "r_per_day": 0.11171349003367567,
+     "r_per_trade": 0.06700123981587039,
+     "t1_reach": 0.3112980769230769,
+     "t1_or_loss_r_per_trade": 0.020733820863906405,
+     "hold_r_per_trade": 0.08627572242773345
+    },
+    "P4": {
+     "trades": 848,
+     "sum_r": 80.17451191979737,
+     "r_per_day": 0.1606703645687322,
+     "r_per_trade": 0.09454541499976105,
+     "t1_reach": 0.30424528301886794,
+     "t1_or_loss_r_per_trade": 0.08837611173246757,
+     "hold_r_per_trade": 0.08403005184527176
+    },
+    "P5": {
+     "trades": 854,
+     "sum_r": 41.622744902106575,
+     "r_per_day": 0.08341231443307931,
+     "r_per_trade": 0.04873857716874306,
+     "t1_reach": 0.3185011709601874,
+     "t1_or_loss_r_per_trade": 0.006706495416207994,
+     "hold_r_per_trade": 0.06732476729312457
+    }
+   },
+   "per_date_diff_mean": 0.011236597753623994,
+   "per_date_diff_se": 0.051522777194380434,
+   "needed": 0.1329287651615015,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "3d",
+   "label": "ORB 30 min, range-height targets",
+   "blocks": {
+    "P1": {
+     "trades": 959,
+     "sum_r": 20.97608885089064,
+     "r_per_day": 0.042036250202185654,
+     "r_per_trade": 0.021872876799677414,
+     "t1_reach": 0.4744525547445255,
+     "t1_or_loss_r_per_trade": 0.008657420869658948,
+     "hold_r_per_trade": 0.014254626603082066
+    },
+    "P2": {
+     "trades": 919,
+     "sum_r": 33.8684693930722,
+     "r_per_day": 0.06787268415445331,
+     "r_per_trade": 0.036853611961993694,
+     "t1_reach": 0.47116430903155604,
+     "t1_or_loss_r_per_trade": 0.022281386235391585,
+     "hold_r_per_trade": 0.005164756119980378
+    },
+    "P3": {
+     "trades": 991,
+     "sum_r": 47.0246856573897,
+     "r_per_day": 0.094237847008797,
+     "r_per_trade": 0.047451751420171245,
+     "t1_reach": 0.4318869828456105,
+     "t1_or_loss_r_per_trade": 0.007518786713913572,
+     "hold_r_per_trade": 0.07358806845063122
+    },
+    "P4": {
+     "trades": 1031,
+     "sum_r": 62.33014331359803,
+     "r_per_day": 0.12491010684087782,
+     "r_per_trade": 0.06045600709369353,
+     "t1_reach": 0.47914645974781767,
+     "t1_or_loss_r_per_trade": 0.03203948698045062,
+     "hold_r_per_trade": 0.09263464814119267
+    },
+    "P5": {
+     "trades": 1046,
+     "sum_r": 22.571840108579188,
+     "r_per_day": 0.04523414851418675,
+     "r_per_trade": 0.021579197044530773,
+     "t1_reach": 0.4435946462715105,
+     "t1_or_loss_r_per_trade": 0.02034077518845936,
+     "hold_r_per_trade": 0.045795542167599394
+    }
+   },
+   "per_date_diff_mean": -0.019234757803584537,
+   "per_date_diff_se": 0.05167342036918578,
+   "needed": 0.13331742455249931,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "4a",
+   "label": "Skip flat opens (gap at or above q33)",
+   "blocks": {
+    "P1": {
+     "trades": 380,
+     "sum_r": 39.781767579936435,
+     "r_per_day": 0.0797229811221171,
+     "r_per_trade": 0.1046888620524643,
+     "t1_reach": 0.38421052631578945,
+     "t1_or_loss_r_per_trade": 0.014255196691544516,
+     "hold_r_per_trade": 0.13091903497568985
+    },
+    "P2": {
+     "trades": 419,
+     "sum_r": 28.577035098417547,
+     "r_per_day": 0.05726860741165841,
+     "r_per_trade": 0.06820294772892016,
+     "t1_reach": 0.3747016706443914,
+     "t1_or_loss_r_per_trade": 0.00929137103136094,
+     "hold_r_per_trade": 0.08360106152407623
+    },
+    "P3": {
+     "trades": 532,
+     "sum_r": 64.00455591597559,
+     "r_per_day": 0.12826564311818756,
+     "r_per_trade": 0.12030931563153306,
+     "t1_reach": 0.3684210526315789,
+     "t1_or_loss_r_per_trade": 0.06490617099920158,
+     "hold_r_per_trade": 0.15733277919708172
+    },
+    "P4": {
+     "trades": 497,
+     "sum_r": 43.068352623095414,
+     "r_per_day": 0.08630932389397879,
+     "r_per_trade": 0.08665664511689218,
+     "t1_reach": 0.36619718309859156,
+     "t1_or_loss_r_per_trade": 0.08766045481560372,
+     "hold_r_per_trade": 0.0881527599290939
+    },
+    "P5": {
+     "trades": 543,
+     "sum_r": 44.41772942992058,
+     "r_per_day": 0.08901348583150416,
+     "r_per_trade": 0.0818006066849366,
+     "t1_reach": 0.3333333333333333,
+     "t1_or_loss_r_per_trade": 0.022768722536661283,
+     "hold_r_per_trade": 0.09458563767257387
+    }
+   },
+   "per_date_diff_mean": -0.006165974310314892,
+   "per_date_diff_se": 0.027151663697929564,
+   "needed": 0.07005129234065828,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "4b",
+   "label": "Large gaps only (at or above q67)",
+   "blocks": {
+    "P1": {
+     "trades": 186,
+     "sum_r": 26.94793318902937,
+     "r_per_day": 0.054003874126311364,
+     "r_per_trade": 0.1448813612313407,
+     "t1_reach": 0.43010752688172044,
+     "t1_or_loss_r_per_trade": 0.0373917535221088,
+     "hold_r_per_trade": 0.18437762957800055
+    },
+    "P2": {
+     "trades": 218,
+     "sum_r": 21.343073784628984,
+     "r_per_day": 0.04277169095116029,
+     "r_per_trade": 0.09790400818637149,
+     "t1_reach": 0.39908256880733944,
+     "t1_or_loss_r_per_trade": 0.008686458122378634,
+     "hold_r_per_trade": 0.10478591445583178
+    },
+    "P3": {
+     "trades": 248,
+     "sum_r": 10.67582006023715,
+     "r_per_day": 0.021394428978431163,
+     "r_per_trade": 0.043047661533214314,
+     "t1_reach": 0.3790322580645161,
+     "t1_or_loss_r_per_trade": 0.02073940020627275,
+     "hold_r_per_trade": 0.081678588714424
+    },
+    "P4": {
+     "trades": 243,
+     "sum_r": 27.041940417729226,
+     "r_per_day": 0.05419226536619083,
+     "r_per_trade": 0.11128370542275401,
+     "t1_reach": 0.36213991769547327,
+     "t1_or_loss_r_per_trade": 0.08250933539431882,
+     "hold_r_per_trade": 0.14005258398252976
+    },
+    "P5": {
+     "trades": 281,
+     "sum_r": 4.979917227926393,
+     "r_per_day": 0.009979794043940667,
+     "r_per_trade": 0.017722125366286097,
+     "t1_reach": 0.33807829181494664,
+     "t1_or_loss_r_per_trade": -0.014366001626032921,
+     "hold_r_per_trade": 0.028558320147104622
+    }
+   },
+   "per_date_diff_mean": -0.07883996246201748,
+   "per_date_diff_se": 0.04013224141200683,
+   "needed": 0.10354118284297763,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "4c",
+   "label": "Flat opens only (below q33)",
+   "blocks": {
+    "P1": {
+     "trades": 196,
+     "sum_r": -11.498082198686072,
+     "r_per_day": -0.02304224889516247,
+     "r_per_trade": -0.05866368468717384,
+     "t1_reach": 0.3673469387755102,
+     "t1_or_loss_r_per_trade": -0.06540063573341955,
+     "hold_r_per_trade": -0.04031228888886545
+    },
+    "P2": {
+     "trades": 240,
+     "sum_r": -8.17430415924349,
+     "r_per_day": -0.016381371060608198,
+     "r_per_trade": -0.034059600663514544,
+     "t1_reach": 0.275,
+     "t1_or_loss_r_per_trade": -0.002764149076564881,
+     "hold_r_per_trade": -0.054059270691169115
+    },
+    "P3": {
+     "trades": 282,
+     "sum_r": -23.35014012782306,
+     "r_per_day": -0.04679386799162938,
+     "r_per_trade": -0.08280191534689028,
+     "t1_reach": 0.25886524822695034,
+     "t1_or_loss_r_per_trade": -0.09908782230933177,
+     "hold_r_per_trade": -0.07631044636548286
+    },
+    "P4": {
+     "trades": 263,
+     "sum_r": 11.132249214753628,
+     "r_per_day": 0.02230911666283292,
+     "r_per_trade": 0.042327943782333184,
+     "t1_reach": 0.34600760456273766,
+     "t1_or_loss_r_per_trade": 0.06987246347210303,
+     "hold_r_per_trade": 0.019151929793876185
+    },
+    "P5": {
+     "trades": 257,
+     "sum_r": 21.448354455610826,
+     "r_per_day": 0.04298267425974114,
+     "r_per_trade": 0.08345663212299932,
+     "t1_reach": 0.3463035019455253,
+     "t1_or_loss_r_per_trade": -0.004090428184072778,
+     "hold_r_per_trade": 0.08948955719225694
+    }
+   },
+   "per_date_diff_mean": -0.10119615094789015,
+   "per_date_diff_se": 0.03687360005582504,
+   "needed": 0.09513388814402861,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "4d",
+   "label": "With the gap (at or above q33)",
+   "blocks": {
+    "P1": {
+     "trades": 225,
+     "sum_r": 14.856142726422053,
+     "r_per_day": 0.02977182911106624,
+     "r_per_trade": 0.06602730100632023,
+     "t1_reach": 0.3511111111111111,
+     "t1_or_loss_r_per_trade": -0.017424263490245433,
+     "hold_r_per_trade": 0.06545846149920685
+    },
+    "P2": {
+     "trades": 243,
+     "sum_r": 19.028598377516044,
+     "r_per_day": 0.03813346368239688,
+     "r_per_trade": 0.07830698920788495,
+     "t1_reach": 0.3497942386831276,
+     "t1_or_loss_r_per_trade": 0.009835773842085926,
+     "hold_r_per_trade": 0.08699243999127323
+    },
+    "P3": {
+     "trades": 348,
+     "sum_r": 48.23070168885879,
+     "r_per_day": 0.09665471280332422,
+     "r_per_trade": 0.13859397037028387,
+     "t1_reach": 0.3275862068965517,
+     "t1_or_loss_r_per_trade": 0.05837679697747323,
+     "hold_r_per_trade": 0.13881305668663144
+    },
+    "P4": {
+     "trades": 360,
+     "sum_r": 32.700489163292815,
+     "r_per_day": 0.06553204241140845,
+     "r_per_trade": 0.09083469212025783,
+     "t1_reach": 0.3472222222222222,
+     "t1_or_loss_r_per_trade": 0.09082071831626616,
+     "hold_r_per_trade": 0.08482560982111166
+    },
+    "P5": {
+     "trades": 346,
+     "sum_r": 32.483868141448724,
+     "r_per_day": 0.06509793214719183,
+     "r_per_trade": 0.09388401196950498,
+     "t1_reach": 0.3352601156069364,
+     "t1_or_loss_r_per_trade": 0.05032862466933003,
+     "hold_r_per_trade": 0.11139439907665893
+    }
+   },
+   "per_date_diff_mean": -0.03160056280423023,
+   "per_date_diff_se": 0.03470266178103431,
+   "needed": 0.08953286739506852,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": true,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "4e",
+   "label": "Against the gap (at or above q33)",
+   "blocks": {
+    "P1": {
+     "trades": 155,
+     "sum_r": 24.925624853514382,
+     "r_per_day": 0.04995115201105087,
+     "r_per_trade": 0.16081048292589925,
+     "t1_reach": 0.432258064516129,
+     "t1_or_loss_r_per_trade": 0.060241509858658955,
+     "hold_r_per_trade": 0.2259424480867136
+    },
+    "P2": {
+     "trades": 176,
+     "sum_r": 9.548436720901508,
+     "r_per_day": 0.01913514372926154,
+     "r_per_trade": 0.05425248136875857,
+     "t1_reach": 0.4090909090909091,
+     "t1_or_loss_r_per_trade": 0.008539723968825892,
+     "hold_r_per_trade": 0.078918646935844
+    },
+    "P3": {
+     "trades": 184,
+     "sum_r": 15.773854227116795,
+     "r_per_day": 0.03161093031486332,
+     "r_per_trade": 0.08572746862563475,
+     "t1_reach": 0.44565217391304346,
+     "t1_or_loss_r_per_trade": 0.07725520447507911,
+     "hold_r_per_trade": 0.19235921090162894
+    },
+    "P4": {
+     "trades": 137,
+     "sum_r": 10.367863459802614,
+     "r_per_day": 0.020777281482570367,
+     "r_per_trade": 0.07567783547301178,
+     "t1_reach": 0.41605839416058393,
+     "t1_or_loss_r_per_trade": 0.07935611277006731,
+     "hold_r_per_trade": 0.09689563612525161
+    },
+    "P5": {
+     "trades": 197,
+     "sum_r": 11.933861288471848,
+     "r_per_day": 0.02391555368431232,
+     "r_per_trade": 0.06057797608361344,
+     "t1_reach": 0.3299492385786802,
+     "t1_or_loss_r_per_trade": -0.025635978670970127,
+     "hold_r_per_trade": 0.06506365063798793
+    }
+   },
+   "per_date_diff_mean": -0.08192753676428972,
+   "per_date_diff_se": 0.04361942959449276,
+   "needed": 0.11253812835379133,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5a",
+   "label": "ATR percent: low tercile only",
+   "blocks": {
+    "P1": {
+     "trades": 247,
+     "sum_r": 17.82721880299897,
+     "r_per_day": 0.03572588938476748,
+     "r_per_trade": 0.072174974910927,
+     "t1_reach": 0.3724696356275304,
+     "t1_or_loss_r_per_trade": -0.02825288549671445,
+     "hold_r_per_trade": 0.08566458244650639
+    },
+    "P2": {
+     "trades": 82,
+     "sum_r": 21.3939280691472,
+     "r_per_day": 0.04287360334498437,
+     "r_per_trade": 0.2609015618188683,
+     "t1_reach": 0.4268292682926829,
+     "t1_or_loss_r_per_trade": 0.21615741113566214,
+     "hold_r_per_trade": 0.28759853820460585
+    },
+    "P3": {
+     "trades": 20,
+     "sum_r": -10.397986471632935,
+     "r_per_day": -0.02083764823974536,
+     "r_per_trade": -0.5198993235816467,
+     "t1_reach": 0.2,
+     "t1_or_loss_r_per_trade": -0.46941967050592553,
+     "hold_r_per_trade": -0.5483526740286687
+    },
+    "P4": {
+     "trades": 3,
+     "sum_r": 4.462849657390599,
+     "r_per_day": 0.008943586487756712,
+     "r_per_trade": 1.487616552463533,
+     "t1_reach": 0.3333333333333333,
+     "t1_or_loss_r_per_trade": 0.755437982245584,
+     "hold_r_per_trade": 1.487616552463533
+    },
+    "P5": {
+     "trades": 29,
+     "sum_r": 2.249684724983862,
+     "r_per_day": 0.004508386222412549,
+     "r_per_trade": 0.0775753353442711,
+     "t1_reach": 0.3793103448275862,
+     "t1_or_loss_r_per_trade": 0.012009761792116451,
+     "hold_r_per_trade": 0.025364530435657836
+    }
+   },
+   "per_date_diff_mean": -0.1098240171013971,
+   "per_date_diff_se": 0.04772801225368872,
+   "needed": 0.1231382716145169,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": false
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5b",
+   "label": "ATR percent: middle tercile only",
+   "blocks": {
+    "P1": {
+     "trades": 172,
+     "sum_r": 10.553099283676325,
+     "r_per_day": 0.02114849555846959,
+     "r_per_trade": 0.06135522839346701,
+     "t1_reach": 0.4069767441860465,
+     "t1_or_loss_r_per_trade": 0.08885095718769045,
+     "hold_r_per_trade": 0.10275369988577981
+    },
+    "P2": {
+     "trades": 248,
+     "sum_r": -3.7133692144046178,
+     "r_per_day": -0.007441621672153543,
+     "r_per_trade": -0.014973262961308943,
+     "t1_reach": 0.3588709677419355,
+     "t1_or_loss_r_per_trade": -0.024356953309585955,
+     "hold_r_per_trade": 0.022856342084635127
+    },
+    "P3": {
+     "trades": 191,
+     "sum_r": 4.595121385074411,
+     "r_per_day": 0.009208660090329482,
+     "r_per_trade": 0.024058227146986445,
+     "t1_reach": 0.41361256544502617,
+     "t1_or_loss_r_per_trade": 0.007647645712688716,
+     "hold_r_per_trade": 0.005856829111511401
+    },
+    "P4": {
+     "trades": 430,
+     "sum_r": 48.92281424041418,
+     "r_per_day": 0.09804171190463765,
+     "r_per_trade": 0.11377398660561439,
+     "t1_reach": 0.3813953488372093,
+     "t1_or_loss_r_per_trade": 0.13049698655197786,
+     "hold_r_per_trade": 0.1181755304866555
+    },
+    "P5": {
+     "trades": 436,
+     "sum_r": 63.57141257937652,
+     "r_per_day": 0.12739762039955216,
+     "r_per_trade": 0.1458059921545333,
+     "t1_reach": 0.34174311926605505,
+     "t1_or_loss_r_per_trade": 0.03656449429745311,
+     "hold_r_per_trade": 0.15761731952549532
+    }
+   },
+   "per_date_diff_mean": -0.029146127793365305,
+   "per_date_diff_se": 0.03486831426948003,
+   "needed": 0.08996025081525849,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5c",
+   "label": "ATR percent: high tercile only",
+   "blocks": {
+    "P1": {
+     "trades": 157,
+     "sum_r": -0.09663270542493185,
+     "r_per_day": -0.00019365271628242857,
+     "r_per_trade": -0.0006154949390123048,
+     "t1_reach": 0.35668789808917195,
+     "t1_or_loss_r_per_trade": -0.10003472471055795,
+     "hold_r_per_trade": 0.01920532754078543
+    },
+    "P2": {
+     "trades": 329,
+     "sum_r": 2.7221720844314703,
+     "r_per_day": 0.00545525467821938,
+     "r_per_trade": 0.008274079283986232,
+     "t1_reach": 0.3009118541033435,
+     "t1_or_loss_r_per_trade": -0.025698159904505507,
+     "hold_r_per_trade": -0.021874872817811076
+    },
+    "P3": {
+     "trades": 603,
+     "sum_r": 46.45728087471104,
+     "r_per_day": 0.09310076327597402,
+     "r_per_trade": 0.07704358354015098,
+     "t1_reach": 0.30845771144278605,
+     "t1_or_loss_r_per_trade": 0.024071326964077336,
+     "hold_r_per_trade": 0.119452556845864
+    },
+    "P4": {
+     "trades": 327,
+     "sum_r": 0.8149379400442687,
+     "r_per_day": 0.001633142164417372,
+     "r_per_trade": 0.0024921649542638184,
+     "t1_reach": 0.3302752293577982,
+     "t1_or_loss_r_per_trade": 0.010898121628229066,
+     "hold_r_per_trade": -0.01966192215933747
+    },
+    "P5": {
+     "trades": 335,
+     "sum_r": 0.04498658117101151,
+     "r_per_day": 9.015346928058419e-05,
+     "r_per_trade": 0.00013428830200301942,
+     "t1_reach": 0.3283582089552239,
+     "t1_or_loss_r_per_trade": -0.014860377049434508,
+     "hold_r_per_trade": 0.014633118683186891
+    }
+   },
+   "per_date_diff_mean": -0.07575410562164771,
+   "per_date_diff_se": 0.032029767217563315,
+   "needed": 0.08263679942131336,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5d",
+   "label": "ATR percent: skip the low tercile",
+   "blocks": {
+    "P1": {
+     "trades": 329,
+     "sum_r": 10.456466578251398,
+     "r_per_day": 0.02095484284218717,
+     "r_per_trade": 0.03178257318617446,
+     "t1_reach": 0.3829787234042553,
+     "t1_or_loss_r_per_trade": -0.0012859791588901012,
+     "hold_r_per_trade": 0.06288411186704386
+    },
+    "P2": {
+     "trades": 577,
+     "sum_r": -0.9911971299731501,
+     "r_per_day": -0.0019863669939341687,
+     "r_per_trade": -0.0017178459791562393,
+     "t1_reach": 0.32582322357019067,
+     "t1_or_loss_r_per_trade": -0.02512169675798897,
+     "hold_r_per_trade": -0.0026489780243853273
+    },
+    "P3": {
+     "trades": 794,
+     "sum_r": 51.05240225978545,
+     "r_per_day": 0.10230942336630351,
+     "r_per_trade": 0.06429773584355851,
+     "t1_reach": 0.3337531486146096,
+     "t1_or_loss_r_per_trade": 0.020120542179423394,
+     "hold_r_per_trade": 0.09212663241606382
+    },
+    "P4": {
+     "trades": 757,
+     "sum_r": 49.73775218045846,
+     "r_per_day": 0.09967485406905502,
+     "r_per_trade": 0.06570376774168885,
+     "t1_reach": 0.35931307793923384,
+     "t1_or_loss_r_per_trade": 0.07883406867870724,
+     "hold_r_per_trade": 0.05863412095529526
+    },
+    "P5": {
+     "trades": 771,
+     "sum_r": 63.61639916054754,
+     "r_per_day": 0.12748777386883273,
+     "r_per_trade": 0.08251154236128085,
+     "t1_reach": 0.3359273670557717,
+     "t1_or_loss_r_per_trade": 0.014220354347767826,
+     "hold_r_per_trade": 0.09549059153305263
+    }
+   },
+   "per_date_diff_mean": 0.0024618918431920348,
+   "per_date_diff_se": 0.005363805086084736,
+   "needed": 0.013838617122098619,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5e",
+   "label": "ATR percent: skip the high tercile",
+   "blocks": {
+    "P1": {
+     "trades": 419,
+     "sum_r": 28.380318086675288,
+     "r_per_day": 0.05687438494323705,
+     "r_per_trade": 0.06773345605411764,
+     "t1_reach": 0.38663484486873506,
+     "t1_or_loss_r_per_trade": 0.019818381667289466,
+     "hold_r_per_trade": 0.09267968554806968
+    },
+    "P2": {
+     "trades": 330,
+     "sum_r": 17.680558854742586,
+     "r_per_day": 0.035431981672830834,
+     "r_per_trade": 0.05357745107497753,
+     "t1_reach": 0.37575757575757573,
+     "t1_or_loss_r_per_trade": 0.03540722209802115,
+     "hold_r_per_trade": 0.08864076657505211
+    },
+    "P3": {
+     "trades": 211,
+     "sum_r": -5.802865086558526,
+     "r_per_day": -0.011628988149415884,
+     "r_per_trade": -0.027501730268049886,
+     "t1_reach": 0.3933649289099526,
+     "t1_or_loss_r_per_trade": -0.03757200511372022,
+     "hold_r_per_trade": -0.04667487734727346
+    },
+    "P4": {
+     "trades": 433,
+     "sum_r": 53.38566389780478,
+     "r_per_day": 0.10698529839239436,
+     "r_per_trade": 0.12329252632287478,
+     "t1_reach": 0.3810623556581986,
+     "t1_or_loss_r_per_trade": 0.1348268317877303,
+     "hold_r_per_trade": 0.12766357451882784
+    },
+    "P5": {
+     "trades": 465,
+     "sum_r": 65.82109730436039,
+     "r_per_day": 0.13190600662196472,
+     "r_per_trade": 0.14155074689109762,
+     "t1_reach": 0.34408602150537637,
+     "t1_or_loss_r_per_trade": 0.03503312388314178,
+     "hold_r_per_trade": 0.14936929611989258
+    }
+   },
+   "per_date_diff_mean": -0.031608019636557336,
+   "per_date_diff_se": 0.034441921639804134,
+   "needed": 0.08886015783069466,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5f",
+   "label": "prior VIX close: low tercile only",
+   "blocks": {
+    "P1": {
+     "trades": 282,
+     "sum_r": 13.750895201125056,
+     "r_per_day": 0.027556904210671456,
+     "r_per_trade": 0.04876203972030162,
+     "t1_reach": 0.3617021276595745,
+     "t1_or_loss_r_per_trade": -0.020051437384144576,
+     "hold_r_per_trade": 0.052120855661103964
+    },
+    "P2": {
+     "trades": 46,
+     "sum_r": 12.38541853153616,
+     "r_per_day": 0.024820478019110543,
+     "r_per_trade": 0.2692482289464383,
+     "t1_reach": 0.45652173913043476,
+     "t1_or_loss_r_per_trade": 0.2322733958223853,
+     "hold_r_per_trade": 0.2488306318445435
+    },
+    "P3": {
+     "trades": 0,
+     "sum_r": 0.0,
+     "r_per_day": 0.0,
+     "r_per_trade": NaN,
+     "t1_reach": NaN,
+     "t1_or_loss_r_per_trade": NaN,
+     "hold_r_per_trade": NaN
+    },
+    "P4": {
+     "trades": 49,
+     "sum_r": 1.4990606539964384,
+     "r_per_day": 0.003004129567127131,
+     "r_per_trade": 0.030593074571355884,
+     "t1_reach": 0.46938775510204084,
+     "t1_or_loss_r_per_trade": 0.12794292556779804,
+     "hold_r_per_trade": 0.0709098035167783
+    },
+    "P5": {
+     "trades": 0,
+     "sum_r": 0.0,
+     "r_per_day": 0.0,
+     "r_per_trade": NaN,
+     "t1_reach": NaN,
+     "t1_or_loss_r_per_trade": NaN,
+     "hold_r_per_trade": NaN
+    }
+   },
+   "per_date_diff_mean": -0.10636074873582935,
+   "per_date_diff_se": 0.04806546468634792,
+   "needed": 0.12400889889077764,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": false
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5g",
+   "label": "prior VIX close: middle tercile only",
+   "blocks": {
+    "P1": {
+     "trades": 173,
+     "sum_r": 33.515556349145946,
+     "r_per_day": 0.06716544358546282,
+     "r_per_trade": 0.19373153959043898,
+     "t1_reach": 0.43352601156069365,
+     "t1_or_loss_r_per_trade": 0.12572799228269005,
+     "hold_r_per_trade": 0.22704126381654047
+    },
+    "P2": {
+     "trades": 266,
+     "sum_r": -11.53342131587338,
+     "r_per_day": -0.02311306876928533,
+     "r_per_trade": -0.04335872675140368,
+     "t1_reach": 0.34210526315789475,
+     "t1_or_loss_r_per_trade": -0.02820846797418169,
+     "hold_r_per_trade": -0.005463922627190384
+    },
+    "P3": {
+     "trades": 155,
+     "sum_r": -14.999812740761135,
+     "r_per_day": -0.0300597449714652,
+     "r_per_trade": -0.09677298542426538,
+     "t1_reach": 0.3032258064516129,
+     "t1_or_loss_r_per_trade": -0.0880334520760913,
+     "hold_r_per_trade": -0.13227832307316478
+    },
+    "P4": {
+     "trades": 459,
+     "sum_r": 33.869645619921116,
+     "r_per_day": 0.0678750413224872,
+     "r_per_trade": 0.07379007760331398,
+     "t1_reach": 0.35947712418300654,
+     "t1_or_loss_r_per_trade": 0.06842740935019179,
+     "hold_r_per_trade": 0.0564457600701429
+    },
+    "P5": {
+     "trades": 455,
+     "sum_r": 69.88371951086421,
+     "r_per_day": 0.14004753408990825,
+     "r_per_trade": 0.1535905923315697,
+     "t1_reach": 0.33406593406593404,
+     "t1_or_loss_r_per_trade": 0.043305281238274235,
+     "hold_r_per_trade": 0.15276453428941997
+    }
+   },
+   "per_date_diff_mean": -0.04807451511122831,
+   "per_date_diff_se": 0.03598794794848138,
+   "needed": 0.09284890570708197,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5h",
+   "label": "prior VIX close: high tercile only",
+   "blocks": {
+    "P1": {
+     "trades": 121,
+     "sum_r": -18.982766169020643,
+     "r_per_day": -0.03804161556917964,
+     "r_per_trade": -0.15688236503322844,
+     "t1_reach": 0.33884297520661155,
+     "t1_or_loss_r_per_trade": -0.19419824118628026,
+     "hold_r_per_trade": -0.10023301874502734
+    },
+    "P2": {
+     "trades": 347,
+     "sum_r": 19.550733723511275,
+     "r_per_day": 0.039179827101225,
+     "r_per_trade": 0.056342172113865344,
+     "t1_reach": 0.31988472622478387,
+     "t1_or_loss_r_per_trade": 0.0001399566486088669,
+     "hold_r_per_trade": 0.03476027137374927
+    },
+    "P3": {
+     "trades": 659,
+     "sum_r": 55.654228528913656,
+     "r_per_day": 0.11153152009802336,
+     "r_per_trade": 0.08445254708484622,
+     "t1_reach": 0.33687405159332323,
+     "t1_or_loss_r_per_trade": 0.03070182420658244,
+     "hold_r_per_trade": 0.12546985240382677
+    },
+    "P4": {
+     "trades": 252,
+     "sum_r": 18.831895563931496,
+     "r_per_day": 0.037739269667197387,
+     "r_per_trade": 0.07472974430131546,
+     "t1_reach": 0.3373015873015873,
+     "t1_or_loss_r_per_trade": 0.09629491941253172,
+     "hold_r_per_trade": 0.07724482133345785
+    },
+    "P5": {
+     "trades": 345,
+     "sum_r": -4.017635625332813,
+     "r_per_day": -0.008051373998662953,
+     "r_per_trade": -0.011645320653138589,
+     "t1_reach": 0.34202898550724636,
+     "t1_or_loss_r_per_trade": -0.024323845418302622,
+     "hold_r_per_trade": 0.014060737254874096
+    }
+   },
+   "per_date_diff_mean": -0.06028898666935245,
+   "per_date_diff_se": 0.03228669926712775,
+   "needed": 0.0832996841091896,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5i",
+   "label": "prior VIX close: skip the low tercile",
+   "blocks": {
+    "P1": {
+     "trades": 294,
+     "sum_r": 14.532790180125303,
+     "r_per_day": 0.029123828016283174,
+     "r_per_trade": 0.04943125911607246,
+     "t1_reach": 0.3945578231292517,
+     "t1_or_loss_r_per_trade": -0.0059423282946753165,
+     "hold_r_per_trade": 0.09234674616365032
+    },
+    "P2": {
+     "trades": 613,
+     "sum_r": 8.017312407637895,
+     "r_per_day": 0.01606675833193967,
+     "r_per_trade": 0.013078813063030825,
+     "t1_reach": 0.3295269168026101,
+     "t1_or_loss_r_per_trade": -0.012161317331264371,
+     "hold_r_per_trade": 0.017305727158007097
+    },
+    "P3": {
+     "trades": 814,
+     "sum_r": 40.65441578815252,
+     "r_per_day": 0.08147177512655815,
+     "r_per_trade": 0.04994399973974511,
+     "t1_reach": 0.33046683046683045,
+     "t1_or_loss_r_per_trade": 0.008092527125729335,
+     "hold_r_per_trade": 0.07639004012012446
+    },
+    "P4": {
+     "trades": 711,
+     "sum_r": 52.70154118385262,
+     "r_per_day": 0.1056143109896846,
+     "r_per_trade": 0.07412312402792211,
+     "t1_reach": 0.35161744022503516,
+     "t1_or_loss_r_per_trade": 0.0783045015241857,
+     "hold_r_per_trade": 0.06381757925207732
+    },
+    "P5": {
+     "trades": 800,
+     "sum_r": 65.8660838855314,
+     "r_per_day": 0.1319961600912453,
+     "r_per_trade": 0.08233260485691424,
+     "t1_reach": 0.3375,
+     "t1_or_loss_r_per_trade": 0.014140220367625472,
+     "hold_r_per_trade": 0.09294852181827207
+    }
+   },
+   "per_date_diff_mean": -0.00100137652237571,
+   "per_date_diff_se": 0.0034413480464736274,
+   "needed": 0.008878677959901958,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": true,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5j",
+   "label": "prior VIX close: skip the high tercile",
+   "blocks": {
+    "P1": {
+     "trades": 455,
+     "sum_r": 47.26645155027101,
+     "r_per_day": 0.09472234779613428,
+     "r_per_trade": 0.10388231109949672,
+     "t1_reach": 0.389010989010989,
+     "t1_or_loss_r_per_trade": 0.03537678532434418,
+     "hold_r_per_trade": 0.1186290548059183
+    },
+    "P2": {
+     "trades": 312,
+     "sum_r": 0.8519972156627746,
+     "r_per_day": 0.0017074092498251996,
+     "r_per_trade": 0.002730760306611457,
+     "t1_reach": 0.358974358974359,
+     "t1_or_loss_r_per_trade": 0.010195909380440321,
+     "hold_r_per_trade": 0.032028223224411394
+    },
+    "P3": {
+     "trades": 155,
+     "sum_r": -14.999812740761135,
+     "r_per_day": -0.0300597449714652,
+     "r_per_trade": -0.09677298542426538,
+     "t1_reach": 0.3032258064516129,
+     "t1_or_loss_r_per_trade": -0.0880334520760913,
+     "hold_r_per_trade": -0.13227832307316478
+    },
+    "P4": {
+     "trades": 508,
+     "sum_r": 35.368706273917546,
+     "r_per_day": 0.07087917088961432,
+     "r_per_trade": 0.06962343754708178,
+     "t1_reach": 0.3700787401574803,
+     "t1_or_loss_r_per_trade": 0.07416807922157508,
+     "hold_r_per_trade": 0.05784091386716088
+    },
+    "P5": {
+     "trades": 455,
+     "sum_r": 69.88371951086421,
+     "r_per_day": 0.14004753408990825,
+     "r_per_trade": 0.1535905923315697,
+     "t1_reach": 0.33406593406593404,
+     "t1_or_loss_r_per_trade": 0.043305281238274235,
+     "hold_r_per_trade": 0.15276453428941997
+    }
+   },
+   "per_date_diff_mean": -0.0470731385888526,
+   "per_date_diff_se": 0.03582391016899759,
+   "needed": 0.09242568823601378,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5k",
+   "label": "ATR(5) at or above ATR(14) (expanding)",
+   "blocks": {
+    "P1": {
+     "trades": 284,
+     "sum_r": 1.703502259453182,
+     "r_per_day": 0.0034138321832729098,
+     "r_per_trade": 0.005998247392440781,
+     "t1_reach": 0.3485915492957746,
+     "t1_or_loss_r_per_trade": -0.06805223875183389,
+     "hold_r_per_trade": 0.0186146872824889
+    },
+    "P2": {
+     "trades": 246,
+     "sum_r": 7.57458871700776,
+     "r_per_day": 0.01517953650702958,
+     "r_per_trade": 0.03079101104474699,
+     "t1_reach": 0.4146341463414634,
+     "t1_or_loss_r_per_trade": 0.007279179457434123,
+     "hold_r_per_trade": 0.034211314600964805
+    },
+    "P3": {
+     "trades": 376,
+     "sum_r": 28.334084960729697,
+     "r_per_day": 0.05678173338823587,
+     "r_per_trade": 0.0753566089381109,
+     "t1_reach": 0.3537234042553192,
+     "t1_or_loss_r_per_trade": 0.012756443321074567,
+     "hold_r_per_trade": 0.11830400076950293
+    },
+    "P4": {
+     "trades": 329,
+     "sum_r": 1.2703294010906694,
+     "r_per_day": 0.0025457503027869126,
+     "r_per_trade": 0.0038611835899412445,
+     "t1_reach": 0.3768996960486322,
+     "t1_or_loss_r_per_trade": 0.03035397805089371,
+     "hold_r_per_trade": 0.00216761844499864
+    },
+    "P5": {
+     "trades": 401,
+     "sum_r": 39.514030396220136,
+     "r_per_day": 0.07918643365975979,
+     "r_per_trade": 0.09853872916763126,
+     "t1_reach": 0.36658354114713215,
+     "t1_or_loss_r_per_trade": 0.03859848716148925,
+     "hold_r_per_trade": 0.13189997274697046
+    }
+   },
+   "per_date_diff_mean": -0.06119081947461086,
+   "per_date_diff_se": 0.03547972757594599,
+   "needed": 0.09153769714594065,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "5l",
+   "label": "ATR(5) below ATR(14) (contracting)",
+   "blocks": {
+    "P1": {
+     "trades": 292,
+     "sum_r": 26.580183121797177,
+     "r_per_day": 0.05326690004368172,
+     "r_per_trade": 0.09102802438971636,
+     "t1_reach": 0.4075342465753425,
+     "t1_or_loss_r_per_trade": 0.04084002035807367,
+     "hold_r_per_trade": 0.12521045712437553
+    },
+    "P2": {
+     "trades": 413,
+     "sum_r": 12.828142222166287,
+     "r_per_day": 0.025707699844020614,
+     "r_per_trade": 0.031060877051250088,
+     "t1_reach": 0.2929782082324455,
+     "t1_or_loss_r_per_trade": 0.0034842870150989624,
+     "hold_r_per_trade": 0.03302333273818404
+    },
+    "P3": {
+     "trades": 438,
+     "sum_r": 12.320330827422818,
+     "r_per_day": 0.02469004173832228,
+     "r_per_trade": 0.028128609195029266,
+     "t1_reach": 0.3105022831050228,
+     "t1_or_loss_r_per_trade": 0.004088799980866757,
+     "hold_r_per_trade": 0.04040910586403699
+    },
+    "P4": {
+     "trades": 431,
+     "sum_r": 52.93027243675838,
+     "r_per_day": 0.10607269025402481,
+     "r_per_trade": 0.12280805669781526,
+     "t1_reach": 0.345707656612529,
+     "t1_or_loss_r_per_trade": 0.1205504528022601,
+     "hold_r_per_trade": 0.11168383469175072
+    },
+    "P5": {
+     "trades": 399,
+     "sum_r": 26.352053489311253,
+     "r_per_day": 0.052809726431485474,
+     "r_per_trade": 0.06604524684037907,
+     "t1_reach": 0.3082706766917293,
+     "t1_or_loss_r_per_trade": -0.010440644254778985,
+     "hold_r_per_trade": 0.053801825521510006
+    }
+   },
+   "per_date_diff_mean": -0.04617130578359419,
+   "per_date_diff_se": 0.03078209227257394,
+   "needed": 0.07941779806324077,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "6a",
+   "label": "Confirming group of 1 one-minute bars",
+   "blocks": {
+    "P1": {
+     "trades": 658,
+     "sum_r": 57.889174901399265,
+     "r_per_day": 0.1160103705438863,
+     "r_per_trade": 0.08797746945501408,
+     "t1_reach": 0.32978723404255317,
+     "t1_or_loss_r_per_trade": -0.0043955652004219236,
+     "hold_r_per_trade": 0.08719440960873955
+    },
+    "P2": {
+     "trades": 730,
+     "sum_r": 19.83684547767669,
+     "r_per_day": 0.03975319735005348,
+     "r_per_trade": 0.02717376092832423,
+     "t1_reach": 0.3,
+     "t1_or_loss_r_per_trade": -0.006277831401873768,
+     "hold_r_per_trade": 0.02129839381447073
+    },
+    "P3": {
+     "trades": 896,
+     "sum_r": 71.70868763120103,
+     "r_per_day": 0.1437047848320662,
+     "r_per_trade": 0.08003201744553687,
+     "t1_reach": 0.30245535714285715,
+     "t1_or_loss_r_per_trade": 0.023801643191266177,
+     "hold_r_per_trade": 0.09506121999845939
+    },
+    "P4": {
+     "trades": 852,
+     "sum_r": 49.457187016549696,
+     "r_per_day": 0.09911259923156251,
+     "r_per_trade": 0.0580483415687203,
+     "t1_reach": 0.318075117370892,
+     "t1_or_loss_r_per_trade": 0.07627530105681236,
+     "hold_r_per_trade": 0.05175079740442492
+    },
+    "P5": {
+     "trades": 893,
+     "sum_r": 73.68750677807515,
+     "r_per_day": 0.14767035426467964,
+     "r_per_trade": 0.08251680490265974,
+     "t1_reach": 0.303471444568869,
+     "t1_or_loss_r_per_trade": 0.009350712575394647,
+     "hold_r_per_trade": 0.09029356793620395
+    }
+   },
+   "per_date_diff_mean": 0.022800454184564393,
+   "per_date_diff_se": 0.01882959173361622,
+   "needed": 0.04858034667272985,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "6b",
+   "label": "Confirming group of 2 one-minute bars",
+   "blocks": {
+    "P1": {
+     "trades": 633,
+     "sum_r": 27.862074761012074,
+     "r_per_day": 0.05583582116435285,
+     "r_per_trade": 0.04401591589417389,
+     "t1_reach": 0.34281200631911535,
+     "t1_or_loss_r_per_trade": -0.016201866527471687,
+     "hold_r_per_trade": 0.06770114167797255
+    },
+    "P2": {
+     "trades": 708,
+     "sum_r": 16.116950470668407,
+     "r_per_day": 0.032298497937211235,
+     "r_per_trade": 0.02276405433710227,
+     "t1_reach": 0.3107344632768362,
+     "t1_or_loss_r_per_trade": -0.01413797549918462,
+     "hold_r_per_trade": 0.017029654671170402
+    },
+    "P3": {
+     "trades": 871,
+     "sum_r": 52.426608501434224,
+     "r_per_day": 0.10506334369024894,
+     "r_per_trade": 0.06019128415778901,
+     "t1_reach": 0.3099885189437428,
+     "t1_or_loss_r_per_trade": 0.008562550931988103,
+     "hold_r_per_trade": 0.08077586968502946
+    },
+    "P4": {
+     "trades": 826,
+     "sum_r": 34.82382370672177,
+     "r_per_day": 0.06978722185715786,
+     "r_per_trade": 0.04215959286528059,
+     "t1_reach": 0.3268765133171913,
+     "t1_or_loss_r_per_trade": 0.06159706703429515,
+     "hold_r_per_trade": 0.038522487854723245
+    },
+    "P5": {
+     "trades": 863,
+     "sum_r": 62.90973642550499,
+     "r_per_day": 0.12607161608317632,
+     "r_per_trade": 0.07289656596234645,
+     "t1_reach": 0.3093858632676709,
+     "t1_or_loss_r_per_trade": 0.0047080329644401675,
+     "hold_r_per_trade": 0.08074213540133642
+    }
+   },
+   "per_date_diff_mean": -0.007054731381343989,
+   "per_date_diff_se": 0.016643989617165095,
+   "needed": 0.04294149321228594,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "6c",
+   "label": "Confirming group of 3 one-minute bars",
+   "blocks": {
+    "P1": {
+     "trades": 612,
+     "sum_r": 38.5676448098051,
+     "r_per_day": 0.07728986935832687,
+     "r_per_trade": 0.0630190274670018,
+     "t1_reach": 0.35947712418300654,
+     "t1_or_loss_r_per_trade": -0.006994740974431,
+     "hold_r_per_trade": 0.07605066610854679
+    },
+    "P2": {
+     "trades": 683,
+     "sum_r": 26.99348015705796,
+     "r_per_day": 0.054095150615346616,
+     "r_per_trade": 0.0395219328800263,
+     "t1_reach": 0.3235724743777452,
+     "t1_or_loss_r_per_trade": -0.0036162046341482183,
+     "hold_r_per_trade": 0.031672926111282695
+    },
+    "P3": {
+     "trades": 856,
+     "sum_r": 27.21799403467628,
+     "r_per_day": 0.05454507822580417,
+     "r_per_trade": 0.0317967220031265,
+     "t1_reach": 0.316588785046729,
+     "t1_or_loss_r_per_trade": -0.01945812996014742,
+     "hold_r_per_trade": 0.04506647084112419
+    },
+    "P4": {
+     "trades": 794,
+     "sum_r": 47.79320860612922,
+     "r_per_day": 0.09577797315857559,
+     "r_per_trade": 0.06019295794222824,
+     "t1_reach": 0.34005037783375314,
+     "t1_or_loss_r_per_trade": 0.07934592962673916,
+     "hold_r_per_trade": 0.05566778943884866
+    },
+    "P5": {
+     "trades": 835,
+     "sum_r": 63.17480555903613,
+     "r_per_day": 0.12660281675157542,
+     "r_per_trade": 0.07565844977130075,
+     "t1_reach": 0.3221556886227545,
+     "t1_or_loss_r_per_trade": 0.00638515043082856,
+     "hold_r_per_trade": 0.09261401614276879
+    }
+   },
+   "per_date_diff_mean": -0.015053502546219996,
+   "per_date_diff_se": 0.015079774231820005,
+   "needed": 0.03890581751809561,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "6d",
+   "label": "Confirming group of 10 one-minute bars",
+   "blocks": {
+    "P1": {
+     "trades": 538,
+     "sum_r": 23.252012874532706,
+     "r_per_day": 0.0465972201894443,
+     "r_per_trade": 0.04321935478537678,
+     "t1_reach": 0.4033457249070632,
+     "t1_or_loss_r_per_trade": -0.023128960939837597,
+     "hold_r_per_trade": 0.06492024106228812
+    },
+    "P2": {
+     "trades": 606,
+     "sum_r": 34.77696458666379,
+     "r_per_day": 0.06969331580493746,
+     "r_per_trade": 0.057387730341029355,
+     "t1_reach": 0.3613861386138614,
+     "t1_or_loss_r_per_trade": 0.009226391659318782,
+     "hold_r_per_trade": 0.05587164283830208
+    },
+    "P3": {
+     "trades": 771,
+     "sum_r": 31.002142175306115,
+     "r_per_day": 0.06212854143347919,
+     "r_per_trade": 0.04021030113528679,
+     "t1_reach": 0.3553826199740597,
+     "t1_or_loss_r_per_trade": 0.0009800454171298618,
+     "hold_r_per_trade": 0.07564223603716802
+    },
+    "P4": {
+     "trades": 717,
+     "sum_r": 61.12338282621911,
+     "r_per_day": 0.1224917491507397,
+     "r_per_trade": 0.08524879055260684,
+     "t1_reach": 0.38354253835425384,
+     "t1_or_loss_r_per_trade": 0.08992643583419052,
+     "hold_r_per_trade": 0.07531789643836215
+    },
+    "P5": {
+     "trades": 752,
+     "sum_r": 45.80839986141307,
+     "r_per_day": 0.09180040052387389,
+     "r_per_trade": 0.060915425347623765,
+     "t1_reach": 0.3603723404255319,
+     "t1_or_loss_r_per_trade": -0.0047678898725452955,
+     "hold_r_per_trade": 0.07371588892936277
+    }
+   },
+   "per_date_diff_mean": -0.015221894888840796,
+   "per_date_diff_se": 0.014122598274810062,
+   "needed": 0.03643630354900996,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  },
+  {
+   "variant": "6e",
+   "label": "Confirming group of 15 one-minute bars",
+   "blocks": {
+    "P1": {
+     "trades": 497,
+     "sum_r": 24.866237644667088,
+     "r_per_day": 0.049832139568471115,
+     "r_per_trade": 0.0500326713172376,
+     "t1_reach": 0.4346076458752515,
+     "t1_or_loss_r_per_trade": -0.0010350654911256197,
+     "hold_r_per_trade": 0.08387126333760851
+    },
+    "P2": {
+     "trades": 594,
+     "sum_r": 21.39594337342511,
+     "r_per_day": 0.042877642030912044,
+     "r_per_trade": 0.03602010668926786,
+     "t1_reach": 0.37542087542087543,
+     "t1_or_loss_r_per_trade": -0.012891174727922288,
+     "hold_r_per_trade": 0.03371460329269599
+    },
+    "P3": {
+     "trades": 708,
+     "sum_r": 49.76120313157553,
+     "r_per_day": 0.0997218499630772,
+     "r_per_trade": 0.07028418521408973,
+     "t1_reach": 0.3785310734463277,
+     "t1_or_loss_r_per_trade": 0.0214415914499192,
+     "hold_r_per_trade": 0.09016357909155245
+    },
+    "P4": {
+     "trades": 677,
+     "sum_r": 46.951344697305835,
+     "r_per_day": 0.09409087113688544,
+     "r_per_trade": 0.06935206011418883,
+     "t1_reach": 0.4017725258493353,
+     "t1_or_loss_r_per_trade": 0.0874250455049439,
+     "hold_r_per_trade": 0.0713725436771846
+    },
+    "P5": {
+     "trades": 704,
+     "sum_r": 28.43274629245538,
+     "r_per_day": 0.05697945148788654,
+     "r_per_trade": 0.04038742371087412,
+     "t1_reach": 0.3821022727272727,
+     "t1_or_loss_r_per_trade": -0.015008908625543306,
+     "hold_r_per_trade": 0.05793972126053118
+    }
+   },
+   "per_date_diff_mean": -0.023764734395588665,
+   "per_date_diff_se": 0.023083260745275266,
+   "needed": 0.05955481272281019,
+   "conditions": {
+    "1_r_per_day": false,
+    "2_r_per_trade": false,
+    "3_per_date": false,
+    "4_min_trades": true
+   },
+   "outcome": "REJECTED"
+  }
+ ],
+ "descriptive": {
+  "ftfc_direction_share": {
+   "bullish": 0.4341712824882829,
+   "bearish": 0.34270700184632863,
+   "mixed": 0.19485868484590257,
+   "NaN": 0.02826303081948587
+  },
+  "first_half_hour": {
+   "P1": {
+    "symbol_sessions": 1389,
+    "median_range_atr": 0.3550999612868954,
+    "median_share_of_day_range": 0.43793388429751595,
+    "day_high_or_low_set_in_window": 0.593952483801296,
+    "rest_of_day_same_direction": 0.5054784514243974,
+    "trigger_first_touched_in_window": 0.4900990099009901,
+    "trigger_touched_at_all": 0.7277227722772277
+   },
+   "P2": {
+    "symbol_sessions": 1325,
+    "median_range_atr": 0.3276453912858544,
+    "median_share_of_day_range": 0.4519230769230799,
+    "day_high_or_low_set_in_window": 0.6045283018867924,
+    "rest_of_day_same_direction": 0.5469107551487414,
+    "trigger_first_touched_in_window": 0.4491493383742911,
+    "trigger_touched_at_all": 0.6752362948960302
+   },
+   "P3": {
+    "symbol_sessions": 1371,
+    "median_range_atr": 0.3735107290572083,
+    "median_share_of_day_range": 0.4576348751673736,
+    "day_high_or_low_set_in_window": 0.611962071480671,
+    "rest_of_day_same_direction": 0.5285923753665689,
+    "trigger_first_touched_in_window": 0.46917183509668003,
+    "trigger_touched_at_all": 0.7074060561838745
+   },
+   "P4": {
+    "symbol_sessions": 1465,
+    "median_range_atr": 0.3493059883915913,
+    "median_share_of_day_range": 0.43842364532019007,
+    "day_high_or_low_set_in_window": 0.6095563139931741,
+    "rest_of_day_same_direction": 0.5171232876712328,
+    "trigger_first_touched_in_window": 0.3980184489238128,
+    "trigger_touched_at_all": 0.6504953877690468
+   },
+   "P5": {
+    "symbol_sessions": 1491,
+    "median_range_atr": 0.3641975183577222,
+    "median_share_of_day_range": 0.4637681159420206,
+    "day_high_or_low_set_in_window": 0.6324614352783366,
+    "rest_of_day_same_direction": 0.5238735709482178,
+    "trigger_first_touched_in_window": 0.38743279569892475,
+    "trigger_touched_at_all": 0.6374327956989247
+   }
+  },
+  "baseline_by_fill_time": {
+   "09:35": {
+    "P1": {
+     "trades": 193,
+     "t1_reach": 0.41968911917098445,
+     "r_per_trade": 0.2054048769810273
+    },
+    "P2": {
+     "trades": 212,
+     "t1_reach": 0.3632075471698113,
+     "r_per_trade": 0.02465290657704363
+    },
+    "P3": {
+     "trades": 312,
+     "t1_reach": 0.33974358974358976,
+     "r_per_trade": 0.015687172471388636
+    },
+    "P4": {
+     "trades": 261,
+     "t1_reach": 0.36398467432950193,
+     "r_per_trade": 0.051865807430741505
+    },
+    "P5": {
+     "trades": 236,
+     "t1_reach": 0.3559322033898305,
+     "r_per_trade": 0.13215907873807992
+    }
+   },
+   "09:40 to 10:00": {
+    "P1": {
+     "trades": 289,
+     "t1_reach": 0.3391003460207612,
+     "r_per_trade": -0.08653200492176165
+    },
+    "P2": {
+     "trades": 326,
+     "t1_reach": 0.3312883435582822,
+     "r_per_trade": 0.029165975555452566
+    },
+    "P3": {
+     "trades": 371,
+     "t1_reach": 0.33692722371967654,
+     "r_per_trade": 0.10816960380918843
+    },
+    "P4": {
+     "trades": 317,
+     "t1_reach": 0.3280757097791798,
+     "r_per_trade": -0.005132714585392267
+    },
+    "P5": {
+     "trades": 367,
+     "t1_reach": 0.3869209809264305,
+     "r_per_trade": 0.1498904557172924
+    }
+   },
+   "10:05 to 10:30": {
+    "P1": {
+     "trades": 76,
+     "t1_reach": 0.3684210526315789,
+     "r_per_trade": 0.031427535349159985
+    },
+    "P2": {
+     "trades": 100,
+     "t1_reach": 0.28,
+     "r_per_trade": 0.07546225805850466
+    },
+    "P3": {
+     "trades": 103,
+     "t1_reach": 0.3300970873786408,
+     "r_per_trade": 0.022004141967931885
+    },
+    "P4": {
+     "trades": 145,
+     "t1_reach": 0.3931034482758621,
+     "r_per_trade": 0.24451799832502677
+    },
+    "P5": {
+     "trades": 154,
+     "t1_reach": 0.22727272727272727,
+     "r_per_trade": -0.08122942130438746
+    }
+   },
+   "10:35 to 11:30": {
+    "P1": {
+     "trades": 18,
+     "t1_reach": 0.6111111111111112,
+     "r_per_trade": 0.6255444922091695
+    },
+    "P2": {
+     "trades": 21,
+     "t1_reach": 0.47619047619047616,
+     "r_per_trade": -0.08942948057558102
+    },
+    "P3": {
+     "trades": 28,
+     "t1_reach": 0.14285714285714285,
+     "r_per_trade": -0.23704755924380816
+    },
+    "P4": {
+     "trades": 37,
+     "t1_reach": 0.4594594594594595,
+     "r_per_trade": 0.18474559094232393
+    },
+    "P5": {
+     "trades": 43,
+     "t1_reach": 0.20930232558139536,
+     "r_per_trade": -0.18195174567502592
+    }
+   }
+  },
+  "calendar_rows_by_year": {
+   "2017": 51,
+   "2018": 51,
+   "2019": 85,
+   "2020": 62,
+   "2021": 82,
+   "2022": 65,
+   "2024": 1092,
+   "2025": 1160,
+   "2026": 532
+  },
+  "calendar_fomc_dates_by_year": {
+   "2017": 15,
+   "2018": 16,
+   "2019": 16,
+   "2020": 15,
+   "2021": 15,
+   "2022": 15,
+   "2024": 366,
+   "2025": 349
+  },
+  "calendar_7b": {
+   "FOMC rows, 2017 to 2022": {
+    "event_days": {
+     "trades": 138,
+     "t1_reach": 0.26811594202898553,
+     "r_per_trade": -0.29196805951957217,
+     "se": 0.08629852474978346
+    },
+    "other_days": {
+     "trades": 1939,
+     "t1_reach": 0.35275915420319753,
+     "r_per_trade": 0.0677376856013927,
+     "se": 0.028353450636688662
+    }
+   },
+   "CPI, NFP and PCE rows, 2024 and 2025": {
+    "event_days": {
+     "trades": 121,
+     "t1_reach": 0.38016528925619836,
+     "r_per_trade": 0.10566405612708862,
+     "se": 0.09721341209963798
+    },
+    "other_days": {
+     "trades": 641,
+     "t1_reach": 0.33229329173166927,
+     "r_per_trade": 0.06428175466095551,
+     "se": 0.047443329038964574
+    }
+   }
+  }
+ },
+ "baseline": {
+  "P1": {
+   "trades": 576,
+   "sum_r": 28.28368538125035,
+   "r_per_day": 0.05668073222695461,
+   "r_per_trade": 0.049103620453559635,
+   "t1_reach": 0.3784722222222222,
+   "t1_or_loss_r_per_trade": -0.012849912953061317,
+   "hold_r_per_trade": 0.072652820605112
+  },
+  "P2": {
+   "trades": 659,
+   "sum_r": 20.40273093917405,
+   "r_per_day": 0.040887236351050196,
+   "r_per_trade": 0.030960137995711758,
+   "t1_reach": 0.33839150227617604,
+   "t1_or_loss_r_per_trade": 0.00490089329858069,
+   "hold_r_per_trade": 0.033466797894851824
+  },
+  "P3": {
+   "trades": 814,
+   "sum_r": 40.65441578815252,
+   "r_per_day": 0.08147177512655815,
+   "r_per_trade": 0.04994399973974511,
+   "t1_reach": 0.33046683046683045,
+   "t1_or_loss_r_per_trade": 0.008092527125729335,
+   "hold_r_per_trade": 0.07639004012012446
+  },
+  "P4": {
+   "trades": 760,
+   "sum_r": 54.20060183784905,
+   "r_per_day": 0.10861844055681172,
+   "r_per_trade": 0.07131658136559085,
+   "t1_reach": 0.3592105263157895,
+   "t1_or_loss_r_per_trade": 0.08150487360068175,
+   "hold_r_per_trade": 0.06427484107966988
+  },
+  "P5": {
+   "trades": 800,
+   "sum_r": 65.8660838855314,
+   "r_per_day": 0.1319961600912453,
+   "r_per_trade": 0.08233260485691424,
+   "t1_reach": 0.3375,
+   "t1_or_loss_r_per_trade": 0.014140220367625472,
+   "hold_r_per_trade": 0.09294852181827207
+  }
+ }
+}
