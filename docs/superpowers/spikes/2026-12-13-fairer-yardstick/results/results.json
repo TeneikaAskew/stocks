@@ -1,0 +1,4612 @@
+{
+ "blocks": {
+  "P1": {
+   "first": "2017-01-04",
+   "last": "2018-12-27",
+   "dates": 499,
+   "trades": 576,
+   "r_per_day": 0.05668073222695461,
+   "r_per_trade": 0.049103620453559635
+  },
+  "P2": {
+   "first": "2018-12-28",
+   "last": "2020-12-18",
+   "dates": 499,
+   "trades": 659,
+   "r_per_day": 0.040887236351050196,
+   "r_per_trade": 0.030960137995711758
+  },
+  "P3": {
+   "first": "2020-12-21",
+   "last": "2022-12-13",
+   "dates": 499,
+   "trades": 814,
+   "r_per_day": 0.08147177512655815,
+   "r_per_trade": 0.04994399973974511
+  },
+  "P4": {
+   "first": "2022-12-14",
+   "last": "2024-12-09",
+   "dates": 499,
+   "trades": 760,
+   "r_per_day": 0.10861844055681172,
+   "r_per_trade": 0.07131658136559085
+  },
+  "P5": {
+   "first": "2024-12-10",
+   "last": "2026-12-07",
+   "dates": 499,
+   "trades": 800,
+   "r_per_day": 0.1319961600912453,
+   "r_per_trade": 0.08233260485691424
+  }
+ },
+ "checks": {
+  "parity": {
+   "rows_compared": 14088,
+   "traded_baseline": 3609,
+   "traded_parity": 3609,
+   "traded_equal": true,
+   "ratchet_r_equal": true
+  },
+  "paired_rows": {
+   "paired_rows": 3609,
+   "baseline_trades_all_dates": 3609,
+   "matched_in_blocks": 3609,
+   "ratchet_max_abs_diff": 0.0,
+   "hold_max_abs_diff": 0.0,
+   "t1_max_abs_diff": 0.0
+  }
+ },
+ "choices": {
+  "A6_trail_k": {
+   "chosen": "1.00",
+   "fit_mean_diff_per_date": {
+    "0.25": -0.030276436115183315,
+    "0.50": 0.0008021872460096635,
+    "0.75": 0.011719494607924591,
+    "1.00": 0.014615669596358636
+   }
+  },
+  "B1_stop_k": {
+   "chosen": "0.75",
+   "fit_mean_atr_diff_per_date": {
+    "0.15": -0.0007441445948889125,
+    "0.25": 0.0033301321354393862,
+    "0.35": -0.003143704997020401,
+    "0.50": -0.004357674937595599,
+    "0.75": 0.004124086989837738,
+    "1.00": 0.0008426977066270414
+   }
+  },
+  "B3_minutes": {
+   "chosen": 60,
+   "fit_mean_diff_per_date": {
+    "15": -0.06998824766306443,
+    "30": -0.022560130338375572,
+    "60": -0.014979314393709647,
+    "90": -0.046661209099140816,
+    "120": -0.0463296460854737
+   }
+  },
+  "B4_minutes": {
+   "chosen": 30,
+   "fit_mean_diff_per_date": {
+    "15": -0.026218922997655495,
+    "30": -0.0008350613560950291,
+    "60": -0.007080084175995779,
+    "90": -0.004820556889344355,
+    "120": -0.0037650649889275963
+   }
+  },
+  "E3b_classes": {
+   "fit_baseline_r_per_trade": 0.04914028482586154,
+   "kept": [
+    "1",
+    "2D against",
+    "2D with"
+   ],
+   "fit_by_class": [
+    {
+     "label_1d": "1",
+     "mean": 0.12706081997724414,
+     "size": 123
+    },
+    {
+     "label_1d": "2D against",
+     "mean": 0.08963898358532171,
+     "size": 231
+    },
+    {
+     "label_1d": "2D with",
+     "mean": 0.07688138198782245,
+     "size": 184
+    },
+    {
+     "label_1d": "2U against",
+     "mean": 0.04320192813211436,
+     "size": 300
+    },
+    {
+     "label_1d": "2U with",
+     "mean": 0.002340775997623682,
+     "size": 211
+    },
+    {
+     "label_1d": "3",
+     "mean": -0.04399944257243786,
+     "size": 133
+    }
+   ]
+  },
+  "E4_stop_width": {
+   "cuts_risk_atr": [
+    0.29582977008645905,
+    0.43818622739536894
+   ],
+   "chosen": "wide only",
+   "fit_z": {
+    "skip narrow": 0.025671290911188874,
+    "skip wide": -0.8602276558350836,
+    "narrow only": -0.025671290911188874,
+    "wide only": 0.8602276558350836,
+    "middle only": -0.8229713653628176
+   }
+  },
+  "E5a_volume": {
+   "cuts": [
+    0.628239457095118,
+    1.080542108558282
+   ],
+   "chosen": "high only",
+   "fit_z": {
+    "skip low": 1.649761121714627,
+    "skip high": -1.87320848666158,
+    "low only": -1.649761121714627,
+    "high only": 1.87320848666158
+   }
+  },
+  "E5b_volume": {
+   "cuts": [
+    0.7713284113186769,
+    1.072901876951785
+   ],
+   "chosen": "skip low",
+   "fit_z": {
+    "skip low": 1.182197612579757,
+    "skip high": -1.0020344893723319,
+    "low only": -1.182197612579757,
+    "high only": 1.0020344893723319
+   }
+  },
+  "F1_pair": {
+   "chosen": [
+    "E1 not IWM",
+    "E5a premarket relative volume, high only"
+   ],
+   "fit_z": {
+    "E1 not IWM + E2a with the gap": 0.8767864332597902,
+    "E1 not IWM + E3a prior day agrees": 0.3777881435441993,
+    "E1 not IWM + E4 stop width, wide only": 0.95821861857606,
+    "E1 not IWM + E5a premarket relative volume, high only": 2.2644010761394595,
+    "E2a with the gap + E3a prior day agrees": -0.11283009109504112,
+    "E2a with the gap + E4 stop width, wide only": 0.2528606880638149,
+    "E2a with the gap + E5a premarket relative volume, high only": 0.8387472554556042,
+    "E3a prior day agrees + E4 stop width, wide only": 0.08321315275474662,
+    "E3a prior day agrees + E5a premarket relative volume, high only": 0.9607458714373932,
+    "E4 stop width, wide only + E5a premarket relative volume, high only": 1.3759152235978187
+   }
+  },
+  "F2_survivors": [
+   "E1 not IWM"
+  ]
+ },
+ "tests": [
+  {
+   "group": "A",
+   "id": "A1",
+   "label": "Hold to the close (hold-v1)",
+   "rule": "P",
+   "day": {
+    "estimate": 0.016478348578099586,
+    "se": 0.01377437205113149,
+    "z": 1.1963048854009994,
+    "p": 0.11578880149894405,
+    "blocks": {
+     "P3": 0.04314043460847452,
+     "P4": -0.010724895024649184,
+     "P5": 0.017019506150473433
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": 0.010390938425195905,
+    "se": 0.008678111848410788,
+    "z": 1.1973731851703184,
+    "p": 0.11558056523650631,
+    "blocks": {
+     "P3": 0.026446040380379343,
+     "P4": -0.0070417402859209765,
+     "P5": 0.010615916961357804
+    },
+    "blocks_positive": 2,
+    "a": 0.010390938425195905,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.07809148666088798,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 330,
+   "holm_day": false,
+   "holm_bar_day": 0.0006944444444444445,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0007352941176470588,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.03856824174316817,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "A",
+   "id": "A2",
+   "label": "Out at T1 or the stop (t1-or-loss-v1)",
+   "rule": "P",
+   "day": {
+    "estimate": -0.05402665611260573,
+    "se": 0.021611339827773645,
+    "z": -2.4999216403590947,
+    "p": 0.9937889610283493,
+    "blocks": {
+     "P3": -0.0682707388934045,
+     "P4": 0.015517238674687546,
+     "P5": -0.10932646811910024
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.03406819890504245,
+    "se": 0.01361546658056522,
+    "z": -2.5021690372088723,
+    "p": 0.9938282512843486,
+    "blocks": {
+     "P3": -0.04185147261401578,
+     "P4": 0.010188292235090901,
+     "P5": -0.06819238448928877
+    },
+    "blocks_positive": 1,
+    "a": -0.03406819890504245,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.03363234933064961,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 781,
+   "holm_day": false,
+   "holm_bar_day": 0.003125,
+   "holm_trade": false,
+   "holm_bar_trade": 0.00625,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.0605117515177662,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "A",
+   "id": "A3",
+   "label": "Half off at T1, half under the ratchet",
+   "rule": "P",
+   "day": {
+    "estimate": -0.027013328056302865,
+    "se": 0.01080566991388682,
+    "z": -2.499921640359095,
+    "p": 0.9937889610283493,
+    "blocks": {
+     "P3": -0.03413536944670226,
+     "P4": 0.007758619337343777,
+     "P5": -0.05466323405955012
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.017034099452521226,
+    "se": 0.006807733290282609,
+    "z": -2.5021690372088723,
+    "p": 0.9938282512843486,
+    "blocks": {
+     "P3": -0.020925736307007895,
+     "P4": 0.005094146117545453,
+     "P5": -0.034096192244644385
+    },
+    "blocks_positive": 1,
+    "a": -0.017034099452521226,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.05066644878317084,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 781,
+   "holm_day": false,
+   "holm_bar_day": 0.0035714285714285718,
+   "holm_trade": false,
+   "holm_bar_trade": 0.008333333333333333,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.030255875758883097,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "A",
+   "id": "A4",
+   "label": "Half off at T1, half held with the stop at the fill",
+   "rule": "P",
+   "day": {
+    "estimate": -0.026884084474196802,
+    "se": 0.010840954141712144,
+    "z": -2.4798633148678664,
+    "p": 0.9934283622449553,
+    "blocks": {
+     "P3": -0.03226657658667068,
+     "P4": 0.008680451184933864,
+     "P5": -0.057066128020853576
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.016952600866837662,
+    "se": 0.006830785875886563,
+    "z": -2.4817936288534876,
+    "p": 0.9934638520427523,
+    "blocks": {
+     "P3": -0.019780124959150703,
+     "P4": 0.005699401501686839,
+     "P5": -0.03559499735300742
+    },
+    "blocks_positive": 1,
+    "a": -0.016952600866837662,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.0507479473688544,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 810,
+   "holm_day": false,
+   "holm_bar_day": 0.002777777777777778,
+   "holm_trade": false,
+   "holm_bar_trade": 0.005,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.030354671596794,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "A",
+   "id": "A5",
+   "label": "Thirds at T1 and T2, last third under the ratchet",
+   "rule": "P",
+   "day": {
+    "estimate": -0.016806649580751867,
+    "se": 0.008615041089725805,
+    "z": -1.9508496135665883,
+    "p": 0.9744625310236203,
+    "blocks": {
+     "P3": -0.0170989401616,
+     "P4": 0.006709934140226063,
+     "P5": -0.04003094272088167
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.010597958897382284,
+    "se": 0.0054301021664482285,
+    "z": -1.9517052483589448,
+    "p": 0.9745133954296507,
+    "blocks": {
+     "P3": -0.010482028428302703,
+     "P4": 0.00440560149470106,
+     "P5": -0.02496930052214994
+    },
+    "blocks_positive": 1,
+    "a": -0.010597958897382284,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.05710258933830978,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 810,
+   "holm_day": false,
+   "holm_bar_day": 0.0019230769230769232,
+   "holm_trade": false,
+   "holm_bar_trade": 0.003125,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.024122115051232254,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "A",
+   "id": "A6",
+   "label": "ATR trail, 1.00 ATR (chosen on P1 and P2)",
+   "rule": "P",
+   "day": {
+    "estimate": 0.012028816198854637,
+    "se": 0.013238800097264946,
+    "z": 0.9086032050094718,
+    "p": 0.18177980708895553,
+    "blocks": {
+     "P3": 0.04152391768337741,
+     "P4": -0.011119984113986108,
+     "P5": 0.005682515027172629
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": 0.007585146524720047,
+    "se": 0.00834432423104101,
+    "z": 0.9090186712188376,
+    "p": 0.18167013508922447,
+    "blocks": {
+     "P3": 0.025455079759220307,
+     "P4": -0.007301147464314563,
+     "P5": 0.003544468748198927
+    },
+    "blocks_positive": 2,
+    "a": 0.007585146524720047,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.07528569476041211,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 363,
+   "holm_day": false,
+   "holm_bar_day": 0.0007142857142857143,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0007575757575757576,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.03706864027234185,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "A",
+   "id": "A7",
+   "label": "Ratchet plus out on the opposite side's confirmed close",
+   "rule": "P",
+   "day": {
+    "estimate": 0.0,
+    "se": 0.0,
+    "z": null,
+    "p": 1.0,
+    "blocks": {
+     "P3": 0.0,
+     "P4": 0.0,
+     "P5": 0.0
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": 0.0,
+    "se": 0.0,
+    "z": null,
+    "p": 1.0,
+    "blocks": {
+     "P3": 0.0,
+     "P4": 0.0,
+     "P5": 0.0
+    },
+    "blocks_positive": 0,
+    "a": 0.0,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.06770054823569206,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 0,
+   "holm_day": false,
+   "holm_bar_day": 0.025,
+   "holm_trade": false,
+   "holm_bar_trade": 0.025,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.0,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "A",
+   "id": "A8",
+   "label": "E11: out on a five-minute close back through the trigger before T1",
+   "rule": "P",
+   "day": {
+    "estimate": -0.052349930630155965,
+    "se": 0.03137134863610109,
+    "z": -1.6687178876942967,
+    "p": 0.9524133487880981,
+    "blocks": {
+     "P3": 0.02501506221646121,
+     "P4": -0.15763628234907115,
+     "P5": -0.024428571757857943
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.03301088717495513,
+    "se": 0.01977663114817003,
+    "z": -1.6691865731646458,
+    "p": 0.9524597948933686,
+    "blocks": {
+     "P3": 0.015334786297314672,
+     "P4": -0.10350066433182435,
+     "P5": -0.015237321633963892
+    },
+    "blocks_positive": 1,
+    "a": -0.03301088717495513,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.03468966106073694,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 1692,
+   "holm_day": false,
+   "holm_bar_day": 0.001388888888888889,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0017857142857142859,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.08783977618108305,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "A",
+   "id": "A9",
+   "label": "E11: out at 12:00 if T1 is untouched",
+   "rule": "P",
+   "day": {
+    "estimate": -0.0485264574906875,
+    "se": 0.023853095331125205,
+    "z": -2.034388276114704,
+    "p": 0.9790437685075739,
+    "blocks": {
+     "P3": -0.006955248684398373,
+     "P4": -0.09106557040696633,
+     "P5": -0.04755855338069779
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.030599876522139507,
+    "se": 0.015040427074259087,
+    "z": -2.0345084864318523,
+    "p": 0.9790498230827412,
+    "blocks": {
+     "P3": -0.0042637212451041625,
+     "P4": -0.059791736359310795,
+     "P5": -0.029664647671210246
+    },
+    "blocks_positive": 0,
+    "a": -0.030599876522139507,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.03710067171355256,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 1174,
+   "holm_day": false,
+   "holm_bar_day": 0.002272727272727273,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0035714285714285718,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.06678866692715058,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "A",
+   "id": "A10",
+   "label": "E11: nearest level ahead as the first rung",
+   "rule": "P",
+   "day": {
+    "estimate": -0.025448702105614777,
+    "se": 0.023915553620251474,
+    "z": -1.064106752856645,
+    "p": 0.8563598289524414,
+    "blocks": {
+     "P3": -0.023480183542651478,
+     "P4": -0.05995606176794347,
+     "P5": 0.007090138993750626
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.016047475590608814,
+    "se": 0.015076304116415199,
+    "z": -1.064417079059595,
+    "p": 0.8564300999222485,
+    "blocks": {
+     "P3": -0.014393871729463251,
+     "P4": -0.03936588792395236,
+     "P5": 0.004422474197351953
+    },
+    "blocks_positive": 1,
+    "a": -0.016047475590608814,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.05165307264508325,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 956,
+   "holm_day": false,
+   "holm_bar_day": 0.0010416666666666667,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0010869565217391304,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.06696355013670412,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "A",
+   "id": "A11",
+   "label": "E11: a third off at the nearest level ahead",
+   "rule": "P",
+   "day": {
+    "estimate": -0.021186142151996427,
+    "se": 0.01118257263381283,
+    "z": -1.894567810624876,
+    "p": 0.970925158649699,
+    "blocks": {
+     "P3": -0.015530205169207804,
+     "P4": -0.025919785626474543,
+     "P5": -0.022108435660306923
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.013359585004860427,
+    "se": 0.007042914978539635,
+    "z": -1.896882902259679,
+    "p": 0.9710783027455787,
+    "blocks": {
+     "P3": -0.00952035918849471,
+     "P4": -0.017018385562645785,
+     "P5": -0.013790136743116443
+    },
+    "blocks_positive": 0,
+    "a": -0.013359585004860427,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.054340963230831645,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 1270,
+   "holm_day": false,
+   "holm_bar_day": 0.0015625,
+   "holm_trade": false,
+   "holm_bar_trade": 0.002272727272727273,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.031311203374675925,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "B",
+   "id": "B1",
+   "label": "Stop 0.75 ATR from the fill (chosen on P1 and P2)",
+   "rule": "P",
+   "day": {
+    "estimate": -0.07911734677911783,
+    "se": 0.028974130517656117,
+    "z": -2.7306202245104707,
+    "p": 0.9968392364318315,
+    "blocks": {
+     "P3": -0.10885264221150552,
+     "P4": -0.05254692868484468,
+     "P5": -0.0759524694410033
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.049889919177902024,
+    "se": 0.018228688297069605,
+    "z": -2.736890244918072,
+    "p": 0.9968988508891599,
+    "blocks": {
+     "P3": -0.06672907673653716,
+     "P4": -0.03450120712333881,
+     "P5": -0.04737535281382581
+    },
+    "blocks_positive": 0,
+    "a": -0.049889919177902024,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": {
+    "estimate": -0.012479522466173938,
+    "se": 0.008560106227330652,
+    "z": -1.457870046790938,
+    "p": 0.9275618168900752,
+    "blocks": {
+     "P3": -0.031200886762324662,
+     "P4": -0.0033665157583580756,
+     "P5": -0.0028711648778390656
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "atr_trade": {
+    "estimate": -0.007869353467507324,
+    "se": 0.005397455865526205,
+    "z": -1.4579745835013196,
+    "p": 0.9275762255734077,
+    "blocks": {
+     "P3": -0.019126833531203938,
+     "P4": -0.002210383372921947,
+     "P5": -0.001790889092552117
+    },
+    "blocks_positive": 0,
+    "a": -0.007869353467507324,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.01781062905779005,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 1755,
+   "holm_day": false,
+   "holm_bar_day": 0.0125,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0125,
+   "raw_pass": false,
+   "atr_pass": false,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.08112756544943713,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "B",
+   "id": "B2",
+   "label": "five-minute-floored-v1 stop",
+   "rule": "P",
+   "day": {
+    "estimate": 0.018811190038428585,
+    "se": 0.057739176630077126,
+    "z": 0.32579595235567627,
+    "p": 0.37228937067691825,
+    "blocks": {
+     "P3": 0.20755700148727,
+     "P4": -0.11733456561586747,
+     "P5": -0.03378886575611678
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": 0.011861984619851555,
+    "se": 0.03639921800270956,
+    "z": 0.32588569949410856,
+    "p": 0.37225541787138927,
+    "blocks": {
+     "P3": 0.12723703162426012,
+     "P4": -0.07703940558199719,
+     "P5": -0.02107580501537784
+    },
+    "blocks_positive": 1,
+    "a": 0.011861984619851555,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": {
+    "estimate": -0.02122054695183102,
+    "se": 0.011554052073943711,
+    "z": -1.8366324486010277,
+    "p": 0.9668679131457669,
+    "blocks": {
+     "P3": 0.014432803293845274,
+     "P4": -0.05437584449588932,
+     "P5": -0.02371859965344902
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "atr_trade": {
+    "estimate": -0.013381280028176512,
+    "se": 0.007278357838519201,
+    "z": -1.838502629996956,
+    "p": 0.9670058126639346,
+    "blocks": {
+     "P3": 0.008847627572025542,
+     "P4": -0.035702034741379965,
+     "P5": -0.014794476533838828
+    },
+    "blocks_positive": 1,
+    "a": -0.013381280028176512,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.07956253285554366,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 1282,
+   "holm_day": false,
+   "holm_bar_day": 0.0007352941176470588,
+   "holm_trade": false,
+   "holm_bar_trade": 0.00078125,
+   "raw_pass": false,
+   "atr_pass": false,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.16166969456421595,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "B",
+   "id": "B3",
+   "label": "Time stop: out after N minutes if T1 is untouched, N = 60 (chosen on P1 and P2)",
+   "rule": "P",
+   "day": {
+    "estimate": -0.03677122620204772,
+    "se": 0.030816925017276803,
+    "z": -1.193215292617053,
+    "p": 0.8836074665089761,
+    "blocks": {
+     "P3": -0.004135592088777654,
+     "P4": -0.059537691748554104,
+     "P5": -0.0466403947688114
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.02318724752504863,
+    "se": 0.019431429275430668,
+    "z": -1.1932857432348976,
+    "p": 0.8836212579760908,
+    "blocks": {
+     "P3": -0.0025352094008600115,
+     "P4": -0.03909119497701118,
+     "P5": -0.02909194623704611
+    },
+    "blocks_positive": 0,
+    "a": -0.02318724752504863,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.04451330071064343,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 1540,
+   "holm_day": false,
+   "holm_bar_day": 0.0010869565217391304,
+   "holm_trade": false,
+   "holm_bar_trade": 0.00125,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.08628739004837505,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "B",
+   "id": "B4",
+   "label": "Time stop: out after N minutes if behind the fill, N = 30 (chosen on P1 and P2)",
+   "rule": "P",
+   "day": {
+    "estimate": -0.012244228900458775,
+    "se": 0.01915760426076287,
+    "z": -0.6391315288590892,
+    "p": 0.7386313146765384,
+    "blocks": {
+     "P3": 0.021631419796734722,
+     "P4": -0.02723107240128023,
+     "P5": -0.031133034096830815
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.007720981745571519,
+    "se": 0.012081472505053948,
+    "z": -0.6390762171036404,
+    "p": 0.7386133246045712,
+    "blocks": {
+     "P3": 0.013260538671462685,
+     "P4": -0.017879348852945835,
+     "P5": -0.01941923001789822
+    },
+    "blocks_positive": 1,
+    "a": -0.007720981745571519,
+    "b": null,
+    "trades_a": 2374,
+    "trades_b": null
+   },
+   "test_trades": 2374,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "variant_r_per_trade": 0.059979566490120546,
+   "baseline_r_per_trade": 0.06770054823569206,
+   "changed_trades": 881,
+   "holm_day": false,
+   "holm_bar_day": 0.0008620689655172415,
+   "holm_trade": false,
+   "holm_bar_trade": 0.001,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.05364129193013604,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "C",
+   "id": "C1",
+   "label": "Prior-month 50% cluster before 11:00, touch fill",
+   "rule": "E (added entry)",
+   "day": {
+    "estimate": 0.04544936443124489,
+    "se": 0.014768783164731542,
+    "z": 3.07739398190772,
+    "p": 0.0010440955210584395,
+    "blocks": {
+     "P3": 0.030611728330786948,
+     "P4": 0.04643686343962059,
+     "P5": 0.05929950152332715
+    },
+    "blocks_positive": 3,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": 0.27215079421429444,
+    "se": 0.08785872578442136,
+    "z": 3.0975955067009493,
+    "p": 0.0009754875984845146,
+    "blocks": {
+     "P3": 0.19335762578560362,
+     "P4": 0.3564922285595488,
+     "P5": 0.2791552005673608
+    },
+    "blocks_positive": 3,
+    "a": 0.27215079421429444,
+    "b": null,
+    "trades_a": 250,
+    "trades_b": null
+   },
+   "test_trades": 250,
+   "atr_day": {
+    "estimate": 0.008123888840561588,
+    "se": 0.0024064320471512937,
+    "z": 3.3759061886574164,
+    "p": 0.0003678650042754048,
+    "blocks": {
+     "P3": 0.005377439926497879,
+     "P4": 0.008367610400959425,
+     "P5": 0.01062661619422746
+    },
+    "blocks_positive": 3,
+    "dates": 1497
+   },
+   "atr_trade": {
+    "estimate": 0.048645846377282795,
+    "se": 0.014263904772576622,
+    "z": 3.410415812001768,
+    "p": 0.0003243195294088687,
+    "blocks": {
+     "P3": 0.03396636105471445,
+     "P4": 0.06423750138582696,
+     "P5": 0.050025296989806636
+    },
+    "blocks_positive": 3,
+    "a": 0.048645846377282795,
+    "b": null,
+    "trades_a": 250,
+    "trades_b": null
+   },
+   "deciding": "day",
+   "never_kept": false,
+   "note": "found on all ten years on 2026-11-29; P3 to P5 is not untouched by that search",
+   "judged": true,
+   "by_block_trades": {
+    "P1": 53,
+    "P2": 57,
+    "P3": 79,
+    "P4": 65,
+    "P5": 106
+   },
+   "by_block_r_per_trade": {
+    "P1": 0.06248918648607123,
+    "P2": 0.4349929884041365,
+    "P3": 0.19335762578560362,
+    "P4": 0.3564922285595488,
+    "P5": 0.2791552005673609
+   },
+   "holm_day": false,
+   "holm_bar_day": 0.0006578947368421052,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0006578947368421052,
+   "raw_pass": true,
+   "atr_pass": true,
+   "other_metric_raw_pass": true,
+   "detectable_edge": 0.041352592861248316,
+   "verdict": "CANDIDATE"
+  },
+  {
+   "group": "C",
+   "id": "C2",
+   "label": "Prior-month 50% cluster before 11:00, next-open fill",
+   "rule": "E (added entry)",
+   "day": {
+    "estimate": 0.04313290432960249,
+    "se": 0.014716341926208514,
+    "z": 2.930952851318749,
+    "p": 0.0016896203260305864,
+    "blocks": {
+     "P3": 0.01664117379220703,
+     "P4": 0.055918638098615144,
+     "P5": 0.0568389010979853
+    },
+    "blocks_positive": 3,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": 0.26141683312313735,
+    "se": 0.08888423992730135,
+    "z": 2.9410931942147545,
+    "p": 0.0016352805972698731,
+    "blocks": {
+     "P3": 0.10511323699128239,
+     "P4": 0.4429111176382374,
+     "P5": 0.2701201109323301
+    },
+    "blocks_positive": 3,
+    "a": 0.26141683312313735,
+    "b": null,
+    "trades_a": 247,
+    "trades_b": null
+   },
+   "test_trades": 247,
+   "atr_day": {
+    "estimate": 0.007700848545907655,
+    "se": 0.0023882870227010483,
+    "z": 3.224423393298152,
+    "p": 0.0006311331183914417,
+    "blocks": {
+     "P3": 0.004240377697212961,
+     "P4": 0.008313730752320446,
+     "P5": 0.01054843718818956
+    },
+    "blocks_positive": 3,
+    "dates": 1497
+   },
+   "atr_trade": {
+    "estimate": 0.04667275414260631,
+    "se": 0.014380108128058875,
+    "z": 3.245646953901349,
+    "p": 0.0005859203283461,
+    "blocks": {
+     "P3": 0.026784157859610982,
+     "P4": 0.06585002611758575,
+     "P5": 0.05013019197053895
+    },
+    "blocks_positive": 3,
+    "a": 0.04667275414260631,
+    "b": null,
+    "trades_a": 247,
+    "trades_b": null
+   },
+   "deciding": "day",
+   "never_kept": false,
+   "note": "found on all ten years on 2026-11-29; P3 to P5 is not untouched by that search",
+   "judged": true,
+   "by_block_trades": {
+    "P1": 53,
+    "P2": 57,
+    "P3": 79,
+    "P4": 63,
+    "P5": 105
+   },
+   "by_block_r_per_trade": {
+    "P1": 0.07412609258359551,
+    "P2": 0.35504646389718747,
+    "P3": 0.10511323699128239,
+    "P4": 0.4429111176382375,
+    "P5": 0.2701201109323301
+   },
+   "holm_day": false,
+   "holm_bar_day": 0.0006756756756756757,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0006756756756756757,
+   "raw_pass": true,
+   "atr_pass": true,
+   "other_metric_raw_pass": true,
+   "detectable_edge": 0.041205757393383835,
+   "verdict": "CANDIDATE"
+  },
+  {
+   "group": "D",
+   "id": "D-T 5m",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 5 minute bars at the trigger, brief plan",
+   "rule": "E",
+   "day": {
+    "estimate": -0.023041318697916785,
+    "se": 0.042557092335518756,
+    "z": -0.5414213573676454,
+    "p": 0.7058914051866838,
+    "blocks": {
+     "P3": -0.023272274542564565,
+     "P4": -0.03382379271326655,
+     "P5": -0.012027888837919262
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.015301939924877828,
+    "se": 0.0265831305906099,
+    "z": -0.5756259546903408,
+    "p": 0.7175659830830217,
+    "blocks": {
+     "P3": -0.011781646531581105,
+     "P4": -0.026295436282443636,
+     "P5": -0.009238383421737592
+    },
+    "blocks_positive": 0,
+    "a": 0.05239860831081425,
+    "b": 0.06770054823569208,
+    "trades_a": 2409,
+    "trades_b": 2374
+   },
+   "test_trades": 2409,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": 0.08432080656028826,
+    "se": 0.05125797420638047,
+    "z": 1.6450280735010436,
+    "p": 0.04998201092449746,
+    "blocks": {
+     "P3": 0.05819950058399358,
+     "P4": 0.07479464784354517,
+     "P5": 0.119968271253326
+    },
+    "blocks_positive": 3,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": 0.05239860831081425,
+    "se": 0.03186094961804175,
+    "z": 1.6446028426328743,
+    "p": 0.05002587013641763,
+    "blocks": {
+     "P3": 0.03816235320816399,
+     "P4": 0.04502114508314722,
+     "P5": 0.07309422143517665
+    },
+    "blocks_positive": 3,
+    "a": 0.05239860831081425,
+    "b": null,
+    "trades_a": 2409,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 647,
+     "r_per_trade": 0.15057308765991115,
+     "se": 0.05531414431406974,
+     "t1_reach": 0.3106646058732612
+    },
+    "2-2": {
+     "trades": 1660,
+     "r_per_trade": 0.01355481384114435,
+     "se": 0.036303217786663705,
+     "t1_reach": 0.2740963855421687
+    },
+    "3-1-2": {
+     "trades": 102,
+     "r_per_trade": 0.061828124789111746,
+     "se": 0.12218494067646515,
+     "t1_reach": 0.3235294117647059
+    }
+   },
+   "t1_reach": 0.28601079286010794,
+   "mean_risk_atr": 0.4151438292706015,
+   "holm_day": false,
+   "holm_bar_day": 0.0008333333333333334,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0009615384615384616,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.1191598585394525,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "D",
+   "id": "D-T 5m TFC",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 5 minute bars at the trigger, brief plan, with intraday continuity",
+   "rule": "E",
+   "day": {
+    "estimate": -0.03597032286001556,
+    "se": 0.038853452261541854,
+    "z": -0.925794768966255,
+    "p": 0.8227236768993593,
+    "blocks": {
+     "P3": 0.013582182861909525,
+     "P4": -0.01904799726756164,
+     "P5": -0.10244515417439455
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.011123773121827774,
+    "se": 0.026433537001267125,
+    "z": -0.42082045703132887,
+    "p": 0.6630569038180432,
+    "blocks": {
+     "P3": 0.030859961139718915,
+     "P4": -0.00180545974609507,
+     "P5": -0.05995634999726551
+    },
+    "blocks_positive": 1,
+    "a": 0.0565767751138643,
+    "b": 0.06770054823569208,
+    "trades_a": 1889,
+    "trades_b": 2374
+   },
+   "test_trades": 1889,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": 0.0713918023981895,
+    "se": 0.03780993051298423,
+    "z": 1.8881759746602282,
+    "p": 0.02950116502627128,
+    "blocks": {
+     "P3": 0.09505395798846768,
+     "P4": 0.08957044328925007,
+     "P5": 0.029551005916850722
+    },
+    "blocks_positive": 3,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": 0.0565767751138643,
+    "se": 0.02992563706301797,
+    "z": 1.8905788035430577,
+    "p": 0.029340295981232205,
+    "blocks": {
+     "P3": 0.08080396087946401,
+     "P4": 0.06951112161949578,
+     "P5": 0.022376254859648725
+    },
+    "blocks_positive": 3,
+    "a": 0.0565767751138643,
+    "b": null,
+    "trades_a": 1889,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 554,
+     "r_per_trade": 0.1265673130286774,
+     "se": 0.05204060116753587,
+     "t1_reach": 0.315884476534296
+    },
+    "2-2": {
+     "trades": 1234,
+     "r_per_trade": 0.022555586852600333,
+     "se": 0.035457097460593764,
+     "t1_reach": 0.2901134521880065
+    },
+    "3-1-2": {
+     "trades": 101,
+     "r_per_trade": 0.08833309501082749,
+     "se": 0.1181572000948354,
+     "t1_reach": 0.33663366336633666
+    }
+   },
+   "t1_reach": 0.30015881418740076,
+   "mean_risk_atr": 0.4386762060375957,
+   "holm_day": false,
+   "holm_bar_day": 0.0009615384615384616,
+   "holm_trade": false,
+   "holm_bar_trade": 0.000925925925925926,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.10878966633231718,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "D",
+   "id": "D-T 15m",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 15 minute bars at the trigger, brief plan",
+   "rule": "E",
+   "day": {
+    "estimate": -0.08778478076817878,
+    "se": 0.04604974599739979,
+    "z": -1.9063032567679215,
+    "p": 0.9716945640199623,
+    "blocks": {
+     "P3": -0.13215523803291213,
+     "P4": -0.1028420230489659,
+     "P5": -0.028357081222658266
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.04323703846810498,
+    "se": 0.035464610118070145,
+    "z": -1.2191601239703063,
+    "p": 0.8886082882296291,
+    "blocks": {
+     "P3": -0.11580610388107487,
+     "P4": -0.06437096127784372,
+     "P5": 0.04728118049502797
+    },
+    "blocks_positive": 1,
+    "a": 0.024463509767587103,
+    "b": 0.06770054823569208,
+    "trades_a": 1198,
+    "trades_b": 2374
+   },
+   "test_trades": 1198,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": 0.019577344490026287,
+    "se": 0.02534390487105538,
+    "z": 0.7724675652639884,
+    "p": 0.21991877501206325,
+    "blocks": {
+     "P3": -0.05068346290635398,
+     "P4": 0.005776417507845806,
+     "P5": 0.10363907886858705
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": 0.024463509767587103,
+    "se": 0.03166797197156743,
+    "z": 0.7725000448260869,
+    "p": 0.2199091601802644,
+    "blocks": {
+     "P3": -0.06586210414132977,
+     "P4": 0.006945620087747126,
+     "P5": 0.1296137853519422
+    },
+    "blocks_positive": 2,
+    "a": 0.024463509767587103,
+    "b": null,
+    "trades_a": 1198,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 272,
+     "r_per_trade": -0.05310785961488615,
+     "se": 0.05001176031044422,
+     "t1_reach": 0.21691176470588236
+    },
+    "2-2": {
+     "trades": 888,
+     "r_per_trade": 0.04331891398733593,
+     "se": 0.038229714110872316,
+     "t1_reach": 0.31981981981981983
+    },
+    "3-1-2": {
+     "trades": 38,
+     "r_per_trade": 0.1390901814753707,
+     "se": 0.14953930415881314,
+     "t1_reach": 0.2894736842105263
+    }
+   },
+   "t1_reach": 0.29549248747913187,
+   "mean_risk_atr": 0.49050283706306624,
+   "holm_day": false,
+   "holm_bar_day": 0.0016666666666666668,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0013157894736842105,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.1289392887927194,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "D",
+   "id": "D-T 15m TFC",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 15 minute bars at the trigger, brief plan, with intraday continuity",
+   "rule": "E",
+   "day": {
+    "estimate": -0.08037741520891463,
+    "se": 0.045170624508576576,
+    "z": -1.7794178425328904,
+    "p": 0.9624143583133292,
+    "blocks": {
+     "P3": -0.11961981898839948,
+     "P4": -0.056205649727959134,
+     "P5": -0.06530677691038528
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.026437922143978318,
+    "se": 0.035242215743372225,
+    "z": -0.7501776374248071,
+    "p": 0.7734261373375666,
+    "blocks": {
+     "P3": -0.11297669473000607,
+     "P4": 0.005157052036740814,
+     "P5": 0.017004715164725
+    },
+    "blocks_positive": 2,
+    "a": 0.04126262609171376,
+    "b": 0.06770054823569208,
+    "trades_a": 979,
+    "trades_b": 2374
+   },
+   "test_trades": 979,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": 0.026984710049290428,
+    "se": 0.020807445811755983,
+    "z": 1.2968775837947566,
+    "p": 0.0973366552441228,
+    "blocks": {
+     "P3": -0.038148043861841306,
+     "P4": 0.05241279082885257,
+     "P5": 0.06668938318086001
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": 0.04126262609171376,
+    "se": 0.031804207917942466,
+    "z": 1.2973951811085755,
+    "p": 0.09724762486672586,
+    "blocks": {
+     "P3": -0.06303269499026097,
+     "P4": 0.07647363340233167,
+     "P5": 0.09933732002163924
+    },
+    "blocks_positive": 2,
+    "a": 0.04126262609171376,
+    "b": null,
+    "trades_a": 979,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 237,
+     "r_per_trade": -0.0035166092308819685,
+     "se": 0.053311850375651254,
+     "t1_reach": 0.2489451476793249
+    },
+    "2-2": {
+     "trades": 703,
+     "r_per_trade": 0.051723081093782396,
+     "se": 0.03826962550939113,
+     "t1_reach": 0.32147937411095306
+    },
+    "3-1-2": {
+     "trades": 39,
+     "r_per_trade": 0.12482618775840401,
+     "se": 0.140808647607885,
+     "t1_reach": 0.2564102564102564
+    }
+   },
+   "t1_reach": 0.30132788559754853,
+   "mean_risk_atr": 0.5140927183762934,
+   "holm_day": false,
+   "holm_bar_day": 0.0014705882352941176,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0010416666666666667,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.1264777486240144,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "D",
+   "id": "D-T 60m",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 60 minute bars at the trigger, brief plan",
+   "rule": "E",
+   "day": {
+    "estimate": -0.09261844374667103,
+    "se": 0.04796374243089418,
+    "z": -1.93100953037839,
+    "p": 0.9732590630775163,
+    "blocks": {
+     "P3": -0.06964579322702273,
+     "P4": -0.09461080664861041,
+     "P5": -0.11359873136437995
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.015768098299771056,
+    "se": 0.046794064286057764,
+    "z": -0.3369679154898529,
+    "p": 0.6319294565981934,
+    "blocks": {
+     "P3": -0.0034781338510193396,
+     "P4": -0.02533099373274568,
+     "P5": -0.01945372174249098
+    },
+    "blocks_positive": 0,
+    "a": 0.05193244993592102,
+    "b": 0.06770054823569208,
+    "trades_a": 425,
+    "trades_b": 2374
+   },
+   "test_trades": 425,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": 0.014743681511534023,
+    "se": 0.011456993016259248,
+    "z": 1.2868718249727877,
+    "p": 0.09906948356435039,
+    "blocks": {
+     "P3": 0.011825981899535412,
+     "P4": 0.014007633908201336,
+     "P5": 0.018397428726865325
+    },
+    "blocks_positive": 3,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": 0.05193244993592102,
+    "se": 0.04019695187512167,
+    "z": 1.2919499492712176,
+    "p": 0.09818723908894259,
+    "blocks": {
+     "P3": 0.046465865888725755,
+     "P4": 0.045985587632845173,
+     "P5": 0.06287888311442326
+    },
+    "blocks_positive": 3,
+    "a": 0.05193244993592102,
+    "b": null,
+    "trades_a": 425,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 114,
+     "r_per_trade": 0.056004581388570736,
+     "se": 0.10249157524007287,
+     "t1_reach": 0.23684210526315788
+    },
+    "2-2": {
+     "trades": 304,
+     "r_per_trade": 0.05450615492516081,
+     "se": 0.04027701705742879,
+     "t1_reach": 0.2565789473684211
+    },
+    "3-1-2": {
+     "trades": 7,
+     "r_per_trade": -0.12615745039707416,
+     "se": 0.19553632546822688,
+     "t1_reach": 0.14285714285714285
+    }
+   },
+   "t1_reach": 0.24941176470588236,
+   "mean_risk_atr": 0.5641539129801356,
+   "holm_day": false,
+   "holm_bar_day": 0.0017857142857142859,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0008928571428571429,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.1342984788065037,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "D",
+   "id": "D-T 60m TFC",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 60 minute bars at the trigger, brief plan, with intraday continuity",
+   "rule": "E",
+   "day": {
+    "estimate": -0.09402595545863514,
+    "se": 0.04793558006646326,
+    "z": -1.9615065746209188,
+    "p": 0.9750900205955745,
+    "blocks": {
+     "P3": -0.07295186587437362,
+     "P4": -0.09635939193341769,
+     "P5": -0.11276660856811413
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.016113348778441068,
+    "se": 0.04875458098688971,
+    "z": -0.3304991746883028,
+    "p": 0.6294885919357505,
+    "blocks": {
+     "P3": -0.01232068366151428,
+     "P4": -0.026336689725343594,
+     "P5": -0.012799661305882115
+    },
+    "blocks_positive": 0,
+    "a": 0.05158719945725101,
+    "b": 0.06770054823569208,
+    "trades_a": 387,
+    "trades_b": 2374
+   },
+   "test_trades": 387,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": 0.013336169799569898,
+    "se": 0.011071783533695043,
+    "z": 1.2045186540166353,
+    "p": 0.11419458826602752,
+    "blocks": {
+     "P3": 0.008519909252184533,
+     "P4": 0.012259048623394043,
+     "P5": 0.019229551523131126
+    },
+    "blocks_positive": 3,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": 0.05158719945725101,
+    "se": 0.04267685097010114,
+    "z": 1.2087864564654114,
+    "p": 0.11337244806359406,
+    "blocks": {
+     "P3": 0.037623316078230815,
+     "P4": 0.04497989164024726,
+     "P5": 0.06953294355103212
+    },
+    "blocks_positive": 3,
+    "a": 0.05158719945725101,
+    "b": null,
+    "trades_a": 387,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 105,
+     "r_per_trade": 0.06731063806163368,
+     "se": 0.1104032146716656,
+     "t1_reach": 0.22857142857142856
+    },
+    "2-2": {
+     "trades": 275,
+     "r_per_trade": 0.050108113986414994,
+     "se": 0.041996664443453395,
+     "t1_reach": 0.26545454545454544
+    },
+    "3-1-2": {
+     "trades": 7,
+     "r_per_trade": -0.12615745039707416,
+     "se": 0.19553632546822688,
+     "t1_reach": 0.14285714285714285
+    }
+   },
+   "t1_reach": 0.2532299741602067,
+   "mean_risk_atr": 0.5669620901268928,
+   "holm_day": false,
+   "holm_bar_day": 0.0020833333333333333,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0008620689655172415,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.13421962418609712,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "D",
+   "id": "D-L 5m",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 5 minute bars at any brief level, setup-bar stop",
+   "rule": "E",
+   "day": {
+    "estimate": -0.08111842049366304,
+    "se": 0.1087668791287768,
+    "z": -0.7458007542684129,
+    "p": 0.7721061078709188,
+    "blocks": {
+     "P3": -0.007052725260529393,
+     "P4": 0.012185403984393973,
+     "P5": -0.24848794020485362
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.06283048178812552,
+    "se": 0.03245870091207784,
+    "z": -1.935705373986375,
+    "p": 0.97354810204687,
+    "blocks": {
+     "P3": -0.03533538216179532,
+     "P4": -0.04940414282467423,
+     "P5": -0.1032876871484393
+    },
+    "blocks_positive": 0,
+    "a": 0.004870066447566553,
+    "b": 0.06770054823569208,
+    "trades_a": 8067,
+    "trades_b": 2374
+   },
+   "test_trades": 8067,
+   "atr_day": {
+    "estimate": -0.02945680936404906,
+    "se": 0.02139741948289709,
+    "z": -1.376652422391112,
+    "p": 0.9156901324989906,
+    "blocks": {
+     "P3": -0.013434474404515192,
+     "P4": -0.014130452558035066,
+     "P5": -0.060805501129596914
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "atr_trade": {
+    "estimate": -0.02044675918284365,
+    "se": 0.011619936309580029,
+    "z": -1.7596274745487517,
+    "p": 0.960764505005659,
+    "blocks": {
+     "P3": -0.007081633077077495,
+     "P4": -0.024146320141472187,
+     "P5": -0.030869276057014845
+    },
+    "blocks_positive": 0,
+    "a": 0.0007805660780062122,
+    "b": 0.02122732526084986,
+    "trades_a": 8067,
+    "trades_b": 2374
+   },
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": 0.02624370476454201,
+    "se": 0.1088335998111651,
+    "z": 0.24113605366428117,
+    "p": 0.4047248351472958,
+    "blocks": {
+     "P3": 0.07441904986602871,
+     "P4": 0.12080384454120566,
+     "P5": -0.11649178011360833
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": 0.004870066447566553,
+    "se": 0.02019656459426511,
+    "z": 0.24113340785439455,
+    "p": 0.40472586042725,
+    "blocks": {
+     "P3": 0.014608617577949774,
+     "P4": 0.02191243854091662,
+     "P5": -0.020955082291525075
+    },
+    "blocks_positive": 2,
+    "a": 0.004870066447566553,
+    "b": null,
+    "trades_a": 8067,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 1689,
+     "r_per_trade": 0.019272889436920116,
+     "se": 0.046601818093177795,
+     "t1_reach": 0.48253404381290704
+    },
+    "2-2": {
+     "trades": 6129,
+     "r_per_trade": 0.00198542092044179,
+     "se": 0.021775355918088414,
+     "t1_reach": 0.49518681677271986
+    },
+    "3-1-2": {
+     "trades": 249,
+     "r_per_trade": -0.021822205011350942,
+     "se": 0.11468317596388955,
+     "t1_reach": 0.4497991967871486
+    }
+   },
+   "t1_reach": 0.49113672988719476,
+   "mean_risk_atr": 0.13746626767942072,
+   "holm_day": false,
+   "holm_bar_day": 0.0008928571428571429,
+   "holm_trade": false,
+   "holm_bar_trade": 0.002777777777777778,
+   "raw_pass": false,
+   "atr_pass": false,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.30454726156057504,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "D",
+   "id": "D-L 5m TFC",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 5 minute bars at any brief level, setup-bar stop, with intraday continuity",
+   "rule": "E",
+   "day": {
+    "estimate": -0.1511079318216817,
+    "se": 0.10563312877502998,
+    "z": -1.4304975491495737,
+    "p": 0.9237128656328374,
+    "blocks": {
+     "P3": -0.17278881613255007,
+     "P4": -0.059395756803901655,
+     "P5": -0.22113922252859333
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.07656818160407725,
+    "se": 0.03328706564883716,
+    "z": -2.300238249049509,
+    "p": 0.9892826370193113,
+    "blocks": {
+     "P3": -0.0695512301450764,
+     "P4": -0.061526976266865416,
+     "P5": -0.09976300773945211
+    },
+    "blocks_positive": 0,
+    "a": -0.00886763336838517,
+    "b": 0.06770054823569208,
+    "trades_a": 7385,
+    "trades_b": 2374
+   },
+   "test_trades": 7385,
+   "atr_day": {
+    "estimate": -0.036508985723156605,
+    "se": 0.02069360251411464,
+    "z": -1.7642643758260383,
+    "p": 0.9611562606246404,
+    "blocks": {
+     "P3": -0.025454114888123953,
+     "P4": -0.031884078958035765,
+     "P5": -0.05218876332331008
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "atr_trade": {
+    "estimate": -0.021804208329002584,
+    "se": 0.011591948849259346,
+    "z": -1.8809786527306613,
+    "p": 0.9700125886034732,
+    "blocks": {
+     "P3": -0.009713434708444406,
+     "P4": -0.027129805931277194,
+     "P5": -0.029433252262187015
+    },
+    "blocks_positive": 0,
+    "a": -0.0005768830681527244,
+    "b": 0.02122732526084986,
+    "trades_a": 7385,
+    "trades_b": 2374
+   },
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": -0.043745806563476604,
+    "se": 0.10418380756184237,
+    "z": -0.41989064891403177,
+    "p": 0.6627173303646869,
+    "blocks": {
+     "P3": -0.09131704100599188,
+     "P4": 0.04922268375291006,
+     "P5": -0.08914306243734801
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": -0.00886763336838517,
+    "se": 0.021113524336644637,
+    "z": -0.41999778090077095,
+    "p": 0.6627564625972575,
+    "blocks": {
+     "P3": -0.019607230405331303,
+     "P4": 0.009789605098725436,
+     "P5": -0.017430402882537877
+    },
+    "blocks_positive": 1,
+    "a": -0.00886763336838517,
+    "b": null,
+    "trades_a": 7385,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 2033,
+     "r_per_trade": -0.05036502761422248,
+     "se": 0.036371529548741684,
+     "t1_reach": 0.45696015740285295
+    },
+    "2-2": {
+     "trades": 4960,
+     "r_per_trade": 0.007480033503072085,
+     "se": 0.026360530713828583,
+     "t1_reach": 0.4653225806451613
+    },
+    "3-1-2": {
+     "trades": 392,
+     "r_per_trade": -0.0005008608700198179,
+     "se": 0.08596817318044896,
+     "t1_reach": 0.45408163265306123
+    }
+   },
+   "t1_reach": 0.46242383209207855,
+   "mean_risk_atr": 0.13134037372533452,
+   "holm_day": false,
+   "holm_bar_day": 0.00125,
+   "holm_trade": false,
+   "holm_bar_trade": 0.004166666666666667,
+   "raw_pass": false,
+   "atr_pass": false,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.2957727605700839,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "D",
+   "id": "D-L 15m",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 15 minute bars at any brief level, setup-bar stop",
+   "rule": "E",
+   "day": {
+    "estimate": 0.010364719523115934,
+    "se": 0.09882891823127415,
+    "z": 0.10487537158770646,
+    "p": 0.4582373509017614,
+    "blocks": {
+     "P3": 0.13980930747402953,
+     "P4": -0.12644364856072474,
+     "P5": 0.01772849965604313
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.04380399411533445,
+    "se": 0.034003265116478616,
+    "z": -1.288229055806356,
+    "p": 0.9011668797763142,
+    "blocks": {
+     "P3": -0.002369997060859594,
+     "P4": -0.07487591661727257,
+     "P5": -0.05309088070274716
+    },
+    "blocks_positive": 0,
+    "a": 0.02389655412035763,
+    "b": 0.06770054823569208,
+    "trades_a": 7375,
+    "trades_b": 2374
+   },
+   "test_trades": 7375,
+   "atr_day": {
+    "estimate": -0.013938294652963918,
+    "se": 0.024045123804930957,
+    "z": -0.5796724011920279,
+    "p": 0.718932220860999,
+    "blocks": {
+     "P3": 0.03185138304467994,
+     "P4": -0.0506551775655759,
+     "P5": -0.023011089437995784
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "atr_trade": {
+    "estimate": -0.017223522810169103,
+    "se": 0.012050644756964683,
+    "z": -1.4292615173320706,
+    "p": 0.9235354588731255,
+    "blocks": {
+     "P3": 0.0026027726339488003,
+     "P4": -0.030867243755978747,
+     "P5": -0.023733082970138562
+    },
+    "blocks_positive": 1,
+    "a": 0.004003802450680757,
+    "b": 0.02122732526084986,
+    "trades_a": 7375,
+    "trades_b": 2374
+   },
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": 0.11772684478132099,
+    "se": 0.09070490171072285,
+    "z": 1.2979105049556952,
+    "p": 0.09715904491475881,
+    "blocks": {
+     "P3": 0.22128108260058768,
+     "P4": -0.017825208003913004,
+     "P5": 0.14972465974728832
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": 0.02389655412035763,
+    "se": 0.018411512108269853,
+    "z": 1.297913717234777,
+    "p": 0.09715849293603523,
+    "blocks": {
+     "P3": 0.0475740026788855,
+     "P4": -0.0035593352516817083,
+     "P5": 0.029241724154167075
+    },
+    "blocks_positive": 2,
+    "a": 0.02389655412035763,
+    "b": null,
+    "trades_a": 7375,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 1622,
+     "r_per_trade": -0.0035387084957635767,
+     "se": 0.03969453890912645,
+     "t1_reach": 0.4882860665844636
+    },
+    "2-2": {
+     "trades": 5520,
+     "r_per_trade": 0.030777883600357027,
+     "se": 0.021151321679588726,
+     "t1_reach": 0.5260869565217391
+    },
+    "3-1-2": {
+     "trades": 233,
+     "r_per_trade": 0.051858173149336204,
+     "se": 0.1036069940502724,
+     "t1_reach": 0.5236051502145923
+    }
+   },
+   "t1_reach": 0.5176949152542373,
+   "mean_risk_atr": 0.18177334667713166,
+   "holm_day": false,
+   "holm_bar_day": 0.0008064516129032258,
+   "holm_trade": false,
+   "holm_bar_trade": 0.001388888888888889,
+   "raw_pass": false,
+   "atr_pass": false,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.2767209710475676,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "D",
+   "id": "D-L 15m TFC",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 15 minute bars at any brief level, setup-bar stop, with intraday continuity",
+   "rule": "E",
+   "day": {
+    "estimate": 0.016725286894109837,
+    "se": 0.09649777460923131,
+    "z": 0.17332303218223477,
+    "p": 0.4311987603007246,
+    "blocks": {
+     "P3": 0.21593766568763478,
+     "P4": -0.2021819237637924,
+     "P5": 0.03642011875848715
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.039405216020609764,
+    "se": 0.034618862607093605,
+    "z": -1.1382585403754832,
+    "p": 0.8724937296897959,
+    "blocks": {
+     "P3": 0.02161208076473043,
+     "P4": -0.09247117045498068,
+     "P5": -0.04553762974920123
+    },
+    "blocks_positive": 1,
+    "a": 0.028295332215082312,
+    "b": 0.06770054823569208,
+    "trades_a": 6565,
+    "trades_b": 2374
+   },
+   "test_trades": 6565,
+   "atr_day": {
+    "estimate": -0.012053836662526947,
+    "se": 0.022685467609495188,
+    "z": -0.5313461847038019,
+    "p": 0.7024105468050986,
+    "blocks": {
+     "P3": 0.03809176785549905,
+     "P4": -0.05662033409977707,
+     "P5": -0.01763294374330281
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "atr_trade": {
+    "estimate": -0.016299819292006794,
+    "se": 0.011930119913346712,
+    "z": -1.3662745563664889,
+    "p": 0.9140735980322106,
+    "blocks": {
+     "P3": 0.005192806013763529,
+     "P4": -0.03235426205383365,
+     "P5": -0.022050761762352402
+    },
+    "blocks_positive": 1,
+    "a": 0.004927505968843067,
+    "b": 0.02122732526084986,
+    "trades_a": 6565,
+    "trades_b": 2374
+   },
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": 0.12408741215231489,
+    "se": 0.0886954539825064,
+    "z": 1.3990278709976378,
+    "p": 0.08090231271593187,
+    "blocks": {
+     "P3": 0.29740944081419285,
+     "P4": -0.09356348320698064,
+     "P5": 0.16841627884973245
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": 0.028295332215082312,
+    "se": 0.02024115630035888,
+    "z": 1.3979108601903651,
+    "p": 0.08106991850149482,
+    "blocks": {
+     "P3": 0.07155608050447552,
+     "P4": -0.021154589089389823,
+     "P5": 0.036794975107713006
+    },
+    "blocks_positive": 2,
+    "a": 0.028295332215082312,
+    "b": null,
+    "trades_a": 6565,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 1674,
+     "r_per_trade": 0.022387865194083225,
+     "se": 0.04125766344896406,
+     "t1_reach": 0.46953405017921146
+    },
+    "2-2": {
+     "trades": 4577,
+     "r_per_trade": 0.038440751581844256,
+     "se": 0.023994746663512173,
+     "t1_reach": 0.5119073629014639
+    },
+    "3-1-2": {
+     "trades": 314,
+     "r_per_trade": -0.0880947462833793,
+     "se": 0.07419717476436444,
+     "t1_reach": 0.4840764331210191
+    }
+   },
+   "t1_reach": 0.4997715156130998,
+   "mean_risk_atr": 0.17196698872068095,
+   "holm_day": false,
+   "holm_bar_day": 0.0007575757575757576,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0011363636363636365,
+   "raw_pass": false,
+   "atr_pass": false,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.2701937689058477,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "D",
+   "id": "D-L 60m",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 60 minute bars at any brief level, setup-bar stop",
+   "rule": "E",
+   "day": {
+    "estimate": -0.08768700414719345,
+    "se": 0.0692232595603586,
+    "z": -1.2667274656538754,
+    "p": 0.8973736221597146,
+    "blocks": {
+     "P3": 0.07196238130511995,
+     "P4": -0.06924506114877395,
+     "P5": -0.2657783325979264
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.060010298548176584,
+    "se": 0.03594820712460986,
+    "z": -1.6693544226046813,
+    "p": 0.9524764197150186,
+    "blocks": {
+     "P3": 0.011701446362837313,
+     "P4": -0.05643225081664324,
+     "P5": -0.13498032100899143
+    },
+    "blocks_positive": 1,
+    "a": 0.007690249687515491,
+    "b": 0.06770054823569208,
+    "trades_a": 3830,
+    "trades_b": 2374
+   },
+   "test_trades": 3830,
+   "atr_day": {
+    "estimate": -0.037848001216069765,
+    "se": 0.022599362379721096,
+    "z": -1.6747375691462696,
+    "p": 0.9530071336090551,
+    "blocks": {
+     "P3": 0.013398711220692297,
+     "P4": -0.042034339653020766,
+     "P5": -0.08490837521588081
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "atr_trade": {
+    "estimate": -0.022863040052285594,
+    "se": 0.012910925342243168,
+    "z": -1.7708289255983976,
+    "p": 0.9617054228575738,
+    "blocks": {
+     "P3": 0.0031301786342515505,
+     "P4": -0.028541975270787515,
+     "P5": -0.04375190125801495
+    },
+    "blocks_positive": 1,
+    "a": -0.001635714791435734,
+    "b": 0.02122732526084986,
+    "trades_a": 3830,
+    "trades_b": 2374
+   },
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": 0.01967512111101158,
+    "se": 0.050038273828914064,
+    "z": 0.3932014357306332,
+    "p": 0.3470853546929531,
+    "blocks": {
+     "P3": 0.15343415643167807,
+     "P4": 0.03937337940803777,
+     "P5": -0.13378217250668112
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": 0.007690249687515491,
+    "se": 0.01956535940141887,
+    "z": 0.39305435334644545,
+    "p": 0.34713966855940326,
+    "blocks": {
+     "P3": 0.06164544610258241,
+     "P4": 0.014884330548947612,
+     "P5": -0.05264771615207719
+    },
+    "blocks_positive": 2,
+    "a": 0.007690249687515491,
+    "b": null,
+    "trades_a": 3830,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 845,
+     "r_per_trade": 0.004726456208024982,
+     "se": 0.047759379842452584,
+     "t1_reach": 0.41183431952662725
+    },
+    "2-2": {
+     "trades": 2909,
+     "r_per_trade": 0.00943418885943341,
+     "se": 0.02114102949284352,
+     "t1_reach": 0.49501546923341355
+    },
+    "3-1-2": {
+     "trades": 76,
+     "r_per_trade": -0.026108612956428495,
+     "se": 0.10116756460231945,
+     "t1_reach": 0.4868421052631579
+    }
+   },
+   "t1_reach": 0.4765013054830287,
+   "mean_risk_atr": 0.26409002537775966,
+   "holm_day": false,
+   "holm_bar_day": 0.0011363636363636365,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0019230769230769232,
+   "raw_pass": false,
+   "atr_pass": false,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.19382512676900407,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "D",
+   "id": "D-L 60m TFC",
+   "label": "Strat 2-1-2, 3-1-2, 2-2 on 60 minute bars at any brief level, setup-bar stop, with intraday continuity",
+   "rule": "E",
+   "day": {
+    "estimate": -0.10740002334948813,
+    "se": 0.06739907911974934,
+    "z": -1.5934939282874814,
+    "p": 0.9444752853275877,
+    "blocks": {
+     "P3": 0.03852553738161838,
+     "P4": -0.12444673263940426,
+     "P5": -0.2362788747906785
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.06771654300384848,
+    "se": 0.03629218113358543,
+    "z": -1.8658714050443883,
+    "p": 0.9689703204334281,
+    "blocks": {
+     "P3": 0.0023974853490486905,
+     "P4": -0.07776945534370659,
+     "P5": -0.12646922456430795
+    },
+    "blocks_positive": 1,
+    "a": -1.5994768156400582e-05,
+    "b": 0.06770054823569208,
+    "trades_a": 3547,
+    "trades_b": 2374
+   },
+   "test_trades": 3547,
+   "atr_day": {
+    "estimate": -0.03884894349082802,
+    "se": 0.022226447342105382,
+    "z": -1.7478701338487541,
+    "p": 0.9597567412490613,
+    "blocks": {
+     "P3": 0.011044681571793374,
+     "P4": -0.050558595560945704,
+     "P5": -0.07703291648333174
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "atr_trade": {
+    "estimate": -0.023415991242386927,
+    "se": 0.012913111468515821,
+    "z": -1.813350043440635,
+    "p": 0.9651110753047295,
+    "blocks": {
+     "P3": 0.00293159754871821,
+     "P4": -0.03191675433517272,
+     "P5": -0.04160710024131271
+    },
+    "blocks_positive": 1,
+    "a": -0.002188665981537068,
+    "b": 0.02122732526084986,
+    "trades_a": 3547,
+    "trades_b": 2374
+   },
+   "deciding": "day",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "own_r_per_day": {
+    "estimate": -3.789809128306805e-05,
+    "se": 0.046905704673518886,
+    "z": -0.0008079633713394315,
+    "p": 0.5003223307147732,
+    "blocks": {
+     "P3": 0.11999731250817654,
+     "P4": -0.01582829208259251,
+     "P5": -0.10428271469943323
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "own_r_per_trade": {
+    "estimate": -1.5994768156400582e-05,
+    "se": 0.01979638332499783,
+    "z": -0.0008079641565741572,
+    "p": 0.5003223310280364,
+    "blocks": {
+     "P3": 0.052341485088793785,
+     "P4": -0.006452873978115737,
+     "P5": -0.04413661970739371
+    },
+    "blocks_positive": 1,
+    "a": -1.5994768156400582e-05,
+    "b": null,
+    "trades_a": 3547,
+    "trades_b": null
+   },
+   "patterns": {
+    "2-1-2": {
+     "trades": 792,
+     "r_per_trade": 0.006598828125608832,
+     "se": 0.0499621966794079,
+     "t1_reach": 0.4116161616161616
+    },
+    "2-2": {
+     "trades": 2687,
+     "r_per_trade": -0.002375645231532852,
+     "se": 0.02081117937614444,
+     "t1_reach": 0.49683662076665425
+    },
+    "3-1-2": {
+     "trades": 68,
+     "r_per_trade": 0.016181667926408863,
+     "se": 0.10557468105699569,
+     "t1_reach": 0.5
+    }
+   },
+   "t1_reach": 0.477868621370172,
+   "mean_risk_atr": 0.2673138536557952,
+   "holm_day": false,
+   "holm_bar_day": 0.0013157894736842105,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0020833333333333333,
+   "raw_pass": false,
+   "atr_pass": false,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.18871742153529814,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "E",
+   "id": "E1",
+   "label": "Drop IWM (keep SPY and QQQ)",
+   "rule": "F",
+   "day": {
+    "estimate": 0.002574969972729275,
+    "se": 0.021148781391936967,
+    "z": 0.1217550044614386,
+    "p": 0.4515465249888598,
+    "blocks": {
+     "P3": 0.029604373216654198,
+     "P4": 0.002734513357734808,
+     "P5": -0.02461397665620119
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": 0.11226311454542788,
+    "se": 0.04705253401056036,
+    "z": 2.3859100664000756,
+    "p": 0.008518458391545788,
+    "blocks": {
+     "P3": 0.1568041621540919,
+     "P4": 0.11931153877442843,
+     "P5": 0.0588249638681316
+    },
+    "blocks_positive": 3,
+    "a": 0.10770669604758423,
+    "b": -0.004556418497843646,
+    "trades_a": 1528,
+    "trades_b": 846
+   },
+   "test_trades": 846,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "trade",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "kept_trades": 1528,
+   "dropped_trades": 846,
+   "missing": 0,
+   "kept_r_per_day": 0.10993709523093434,
+   "holm_day": false,
+   "holm_bar_day": 0.00078125,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0006944444444444445,
+   "raw_pass": true,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.13174709522956898,
+   "verdict": "CANDIDATE"
+  },
+  {
+   "group": "E",
+   "id": "E2a",
+   "label": "With the gap (any size)",
+   "rule": "F",
+   "day": {
+    "estimate": -0.03438766010672425,
+    "se": 0.027142116943260124,
+    "z": -1.266948343734969,
+    "p": 0.8974131194950461,
+    "blocks": {
+     "P3": -0.02967155945061262,
+     "P4": -0.01707269139204009,
+     "P5": -0.05641872947752004
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": 0.016573170125559672,
+    "se": 0.05972204886576248,
+    "z": 0.2775050494803228,
+    "p": 0.3906961645475352,
+    "blocks": {
+     "P3": 0.00804524447648481,
+     "P4": 0.05890485642673331,
+     "P5": -0.014752949600638332
+    },
+    "blocks_positive": 2,
+    "a": 0.07396260956788542,
+    "b": 0.057389439442325746,
+    "trades_a": 1477,
+    "trades_b": 897
+   },
+   "test_trades": 897,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "trade",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "kept_trades": 1477,
+   "dropped_trades": 897,
+   "missing": 0,
+   "kept_r_per_day": 0.0729744651514808,
+   "holm_day": false,
+   "holm_bar_day": 0.0011904761904761906,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0008064516129032258,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.16722173682413494,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "E",
+   "id": "E2b",
+   "label": "With the gap, gap at least 0.156 ATR (fitted lower tercile)",
+   "rule": "F",
+   "day": {
+    "estimate": -0.03160056280423022,
+    "se": 0.03470266178103431,
+    "z": -0.9106091919871275,
+    "p": 0.8187493372232122,
+    "blocks": {
+     "P3": 0.015182937676766048,
+     "P4": -0.04308639814540328,
+     "P5": -0.06689822794405344
+    },
+    "blocks_positive": 1,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": 0.07176650929909967,
+    "se": 0.05909737493305693,
+    "z": 1.2143772778468385,
+    "p": 0.11230184405863441,
+    "blocks": {
+     "P3": 0.1548520946207265,
+     "P4": 0.03708441043386724,
+     "P5": 0.02035490240104096
+    },
+    "blocks_positive": 3,
+    "a": 0.10760442029753349,
+    "b": 0.035837910998433815,
+    "trades_a": 1054,
+    "trades_b": 1320
+   },
+   "test_trades": 1054,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "trade",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "kept_trades": 1054,
+   "dropped_trades": 1320,
+   "missing": 0,
+   "kept_r_per_day": 0.07576156245397482,
+   "holm_day": false,
+   "holm_bar_day": 0.000925925925925926,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0007142857142857143,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.1654726498125594,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "E",
+   "id": "E3a",
+   "label": "Prior day's bar agrees (CALL after 2U, PUT after 2D)",
+   "rule": "F",
+   "day": {
+    "estimate": -0.09686227512945897,
+    "se": 0.037203759882345123,
+    "z": -2.6035614528150024,
+    "p": 0.9953869636971033,
+    "blocks": {
+     "P3": -0.04580443694676304,
+     "P4": -0.09957810082263241,
+     "P5": -0.14520428761898144
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.09383864140013662,
+    "se": 0.061522452897776234,
+    "z": -1.5252747083419438,
+    "p": 0.93640470332508,
+    "blocks": {
+     "P3": -0.03444557243798009,
+     "P4": -0.08125255349084358,
+     "P5": -0.16338589030880712
+    },
+    "blocks_positive": 0,
+    "a": 0.004268818592285621,
+    "b": 0.09810745999242224,
+    "trades_a": 864,
+    "trades_b": 1478
+   },
+   "test_trades": 864,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "trade",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "kept_trades": 864,
+   "dropped_trades": 1478,
+   "missing": 32,
+   "kept_r_per_day": 0.0024637670432430037,
+   "holm_day": false,
+   "holm_bar_day": 0.008333333333333333,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0016666666666666668,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.17226286811377345,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "E",
+   "id": "E3b",
+   "label": "Prior day's bar, fitted classes kept: 1, 2D against, 2D with",
+   "rule": "F",
+   "day": {
+    "estimate": -0.07700137702136131,
+    "se": 0.03269041216821704,
+    "z": -2.3554728103497333,
+    "p": 0.990750424600686,
+    "blocks": {
+     "P3": -0.04946087389296063,
+     "P4": -0.1401505525760887,
+     "P5": -0.04139270459503459
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.06828308264375023,
+    "se": 0.05768133046976227,
+    "z": -1.183798676064617,
+    "p": 0.881753616778838,
+    "blocks": {
+     "P3": -0.059109991529474847,
+     "P4": -0.2205331808774601,
+     "P5": 0.06884545966719668
+    },
+    "blocks_positive": 1,
+    "a": 0.02891005513110464,
+    "b": 0.09719313777485487,
+    "trades_a": 1156,
+    "trades_b": 1186
+   },
+   "test_trades": 1156,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "trade",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "kept_trades": 1156,
+   "dropped_trades": 1186,
+   "missing": 32,
+   "kept_r_per_day": 0.02232466515134066,
+   "holm_day": false,
+   "holm_bar_day": 0.0025,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0011904761904761906,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.16150772531533433,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "E",
+   "id": "E4",
+   "label": "Stop width: wide only (cuts 0.296 and 0.438 ATR, fitted)",
+   "rule": "F",
+   "day": {
+    "estimate": -0.10273639731148967,
+    "se": 0.04106138626120823,
+    "z": -2.502019699431031,
+    "p": 0.9938256473225255,
+    "blocks": {
+     "P3": -0.14012706507773762,
+     "P4": -0.07603497673968675,
+     "P5": -0.09204715011704472
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.10231737204283575,
+    "se": 0.05312532573102924,
+    "z": -1.9259622531231768,
+    "p": 0.9729454563768701,
+    "blocks": {
+     "P3": -0.23601621923414595,
+     "P4": -0.04002959114147349,
+     "P5": -0.049016069552338636
+    },
+    "blocks_positive": 0,
+    "a": 0.007146248437804858,
+    "b": 0.10946362048064061,
+    "trades_a": 969,
+    "trades_b": 1405
+   },
+   "test_trades": 969,
+   "atr_day": null,
+   "atr_trade": {
+    "estimate": -0.022259650278351535,
+    "se": 0.02365920949032301,
+    "z": -0.9408450560216767,
+    "p": 0.8266078661890619,
+    "blocks": {
+     "P3": -0.09099602762829198,
+     "P4": 0.012321470051759334,
+     "P5": 0.0014112621085444893
+    },
+    "blocks_positive": 2,
+    "a": 0.008053437880443833,
+    "b": 0.030313088158795368,
+    "trades_a": 969,
+    "trades_b": 1405
+   },
+   "deciding": "trade",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "kept_trades": 969,
+   "dropped_trades": 1405,
+   "missing": 0,
+   "kept_r_per_day": 0.004625727946715369,
+   "holm_day": false,
+   "holm_bar_day": 0.004166666666666667,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0025,
+   "raw_pass": false,
+   "atr_pass": false,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.14875091204688184,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "E",
+   "id": "E5a",
+   "label": "Premarket relative volume: high only (cuts 0.63 and 1.08, fitted)",
+   "rule": "F",
+   "day": {
+    "estimate": -0.1038736059382985,
+    "se": 0.04077810805775192,
+    "z": -2.5472885056655326,
+    "p": 0.9945718181228842,
+    "blocks": {
+     "P3": -0.09837693053442566,
+     "P4": -0.08084809428697994,
+     "P5": -0.13239579299348994
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.08709564963699676,
+    "se": 0.05813703398733266,
+    "z": -1.4981096155674853,
+    "p": 0.9329476133738327,
+    "blocks": {
+     "P3": -0.12153326220389254,
+     "P4": -0.006914784469641458,
+     "P5": -0.11985088440177427
+    },
+    "blocks_positive": 0,
+    "a": 0.007203190926758771,
+    "b": 0.09429884056375552,
+    "trades_a": 725,
+    "trades_b": 1649
+   },
+   "test_trades": 725,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "trade",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "kept_trades": 725,
+   "dropped_trades": 1649,
+   "missing": 0,
+   "kept_r_per_day": 0.0034885193199065525,
+   "holm_day": false,
+   "holm_bar_day": 0.00625,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0015625,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.16278369516453142,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "E",
+   "id": "E5b",
+   "label": "Relative volume into the entry: skip low (cuts 0.77 and 1.07, fitted)",
+   "rule": "F",
+   "day": {
+    "estimate": -0.022616090022343816,
+    "se": 0.022881334528722416,
+    "z": -0.988407821840739,
+    "p": 0.8385235208426158,
+    "blocks": {
+     "P3": -0.010713957253778768,
+     "P4": -0.03156825475987458,
+     "P5": -0.0255660580533781
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": 0.013039820372188614,
+    "se": 0.06369634025719802,
+    "z": 0.20471851788557108,
+    "p": 0.4188960258170364,
+    "blocks": {
+     "P3": 0.03278036663087107,
+     "P4": -0.031542051008016755,
+     "P5": 0.03014407175606565
+    },
+    "blocks_positive": 2,
+    "a": 0.07091381483962228,
+    "b": 0.057873994467433666,
+    "trades_a": 1789,
+    "trades_b": 585
+   },
+   "test_trades": 585,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "trade",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "kept_trades": 1789,
+   "dropped_trades": 585,
+   "missing": 0,
+   "kept_r_per_day": 0.08474603523586123,
+   "holm_day": false,
+   "holm_bar_day": 0.001,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0008333333333333334,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.17834975272015444,
+   "verdict": "REJECTED"
+  },
+  {
+   "group": "F",
+   "id": "F1",
+   "label": "Fitted pair: E1 not IWM and E5a premarket relative volume, high only",
+   "rule": "F",
+   "day": {
+    "estimate": -0.10775083389229445,
+    "se": 0.0427303659412267,
+    "z": -2.521645474333168,
+    "p": 0.9941596317028951,
+    "blocks": {
+     "P3": -0.08055440954074865,
+     "P4": -0.0801305532573631,
+     "P5": -0.1625675388787716
+    },
+    "blocks_positive": 0,
+    "dates": 1497
+   },
+   "trade": {
+    "estimate": -0.08633513166405898,
+    "se": 0.061887497092389714,
+    "z": -1.3950334998226255,
+    "p": 0.91849713111501,
+    "blocks": {
+     "P3": -0.06074446283589212,
+     "P4": 0.04221145550010877,
+     "P5": -0.21984972385103874
+    },
+    "blocks_positive": 1,
+    "a": -0.0012148159190643669,
+    "b": 0.08512031574499462,
+    "trades_a": 479,
+    "trades_b": 1895
+   },
+   "test_trades": 479,
+   "atr_day": null,
+   "atr_trade": null,
+   "deciding": "trade",
+   "never_kept": false,
+   "note": "",
+   "judged": true,
+   "kept_trades": 479,
+   "dropped_trades": 1895,
+   "missing": 0,
+   "kept_r_per_day": -0.00038870863408939994,
+   "holm_day": false,
+   "holm_bar_day": 0.005,
+   "holm_trade": false,
+   "holm_bar_trade": 0.0014705882352941176,
+   "raw_pass": false,
+   "atr_pass": null,
+   "other_metric_raw_pass": false,
+   "detectable_edge": 0.1732849918586912,
+   "verdict": "REJECTED"
+  }
+ ],
+ "descriptive": {
+  "A6_all": {
+   "0.25": {
+    "day": {
+     "estimate": -0.04853049886548228,
+     "se": 0.03505150067805925,
+     "z": -1.3845483909868748,
+     "p": 0.9169046992187251,
+     "blocks": {
+      "P3": 0.015327435580937724,
+      "P4": -0.05133913431256311,
+      "P5": -0.1095797978648215
+     },
+     "blocks_positive": 1,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.030602424937500834,
+     "se": 0.02209731387596815,
+     "z": -1.3848934358841862,
+     "p": 0.9169574727631715,
+     "blocks": {
+      "P3": 0.009396056947036761,
+      "P4": -0.03370819476574868,
+      "P5": -0.06835039891818241
+     },
+     "blocks_positive": 1,
+     "a": -0.030602424937500834,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.037098123298191225,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 2178
+   },
+   "0.50": {
+    "day": {
+     "estimate": -0.002994678913477792,
+     "se": 0.01728915366311386,
+     "z": -0.17321142329059708,
+     "p": 0.5687573775642,
+     "blocks": {
+      "P3": 0.07327828700013156,
+      "P4": -0.05416031212927559,
+      "P5": -0.028102011611289356
+     },
+     "blocks_positive": 1,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.0018883885145224324,
+     "se": 0.010902764682760805,
+     "z": -0.17320272146277796,
+     "p": 0.56875395772265,
+     "blocks": {
+      "P3": 0.04492121033546149,
+      "P4": -0.035560520726984894,
+      "P5": -0.017528629742541733
+     },
+     "blocks_positive": 1,
+     "a": -0.0018883885145224324,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.06581215972116963,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1090
+   },
+   "0.75": {
+    "day": {
+     "estimate": 0.0048286343672672115,
+     "se": 0.013764684256651291,
+     "z": 0.3507987744022495,
+     "p": 0.36286965836678237,
+     "blocks": {
+      "P3": 0.04700423645527286,
+      "P4": -0.03511272055098627,
+      "P5": 0.002594387197515029
+     },
+     "blocks_positive": 2,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": 0.003044846523925449,
+     "se": 0.008678663816195477,
+     "z": 0.3508427781524827,
+     "p": 0.3628531511325846,
+     "blocks": {
+      "P3": 0.028814636352802406,
+      "P4": -0.02305427309860809,
+      "P5": 0.0016182490144499996
+     },
+     "blocks_positive": 2,
+     "a": 0.003044846523925449,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.07074539475961752,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 502
+   },
+   "1.00": {
+    "day": {
+     "estimate": 0.012028816198854637,
+     "se": 0.013238800097264946,
+     "z": 0.9086032050094718,
+     "p": 0.18177980708895553,
+     "blocks": {
+      "P3": 0.04152391768337741,
+      "P4": -0.011119984113986108,
+      "P5": 0.005682515027172629
+     },
+     "blocks_positive": 2,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": 0.007585146524720047,
+     "se": 0.00834432423104101,
+     "z": 0.9090186712188376,
+     "p": 0.18167013508922447,
+     "blocks": {
+      "P3": 0.025455079759220307,
+      "P4": -0.007301147464314563,
+      "P5": 0.003544468748198927
+     },
+     "blocks_positive": 2,
+     "a": 0.007585146524720047,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.07528569476041211,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 363
+   }
+  },
+  "near_level": {
+   "trades": 3609,
+   "with_a_level_before_t1": 2785,
+   "level_set_unavailable": 0
+  },
+  "B1_all": {
+   "0.15": {
+    "day": {
+     "estimate": 0.07246983679966776,
+     "se": 0.06316517627557773,
+     "z": 1.147306808477753,
+     "p": 0.1256274205508312,
+     "blocks": {
+      "P3": 0.15395344933347055,
+      "P4": -0.04403516534447482,
+      "P5": 0.10749122641000751
+     },
+     "blocks_positive": 2,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": 0.04569812371065823,
+     "se": 0.03978073228244399,
+     "z": 1.1487501885636655,
+     "p": 0.12532950212757116,
+     "blocks": {
+      "P3": 0.09437686881744693,
+      "P4": -0.02891256250906965,
+      "P5": 0.06704765247324218
+     },
+     "blocks_positive": 2,
+     "a": 0.04569812371065823,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.11339867194635031,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1307,
+    "atr_day": {
+     "estimate": -0.0066883120168084375,
+     "se": 0.011639729373269757,
+     "z": -0.5746106118384435,
+     "p": 0.7172226632269121,
+     "blocks": {
+      "P3": 0.024648547220390154,
+      "P4": -0.03573265838048283,
+      "P5": -0.008980824890332641
+     },
+     "blocks_positive": 1,
+     "dates": 1497
+    },
+    "atr_trade": {
+     "estimate": -0.004217524468897317,
+     "se": 0.007338847434944088,
+     "z": -0.5746848543022545,
+     "p": 0.7172477737682882,
+     "blocks": {
+      "P3": 0.015110104499968904,
+      "P4": -0.02346131122613281,
+      "P5": -0.005601789525344985
+     },
+     "blocks_positive": 1,
+     "a": -0.004217524468897317,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    }
+   },
+   "0.25": {
+    "day": {
+     "estimate": -0.0014255155263162194,
+     "se": 0.034308487017313274,
+     "z": -0.041549938520951214,
+     "p": 0.5165712589905744,
+     "blocks": {
+      "P3": 0.017732016220739864,
+      "P4": -0.04025319227098867,
+      "P5": 0.018244629471300178
+     },
+     "blocks_positive": 2,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.0008989034300317526,
+     "se": 0.02163498217583346,
+     "z": -0.04154860968805598,
+     "p": 0.5165707293203423,
+     "blocks": {
+      "P3": 0.010870118051780333,
+      "P4": -0.026429398609504405,
+      "P5": 0.011380087632723485
+     },
+     "blocks_positive": 2,
+     "a": -0.0008989034300317526,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.06680164480566031,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1279,
+    "atr_day": {
+     "estimate": -0.007178953892517145,
+     "se": 0.008931626766025307,
+     "z": -0.8037677883971719,
+     "p": 0.7892344519516447,
+     "blocks": {
+      "P3": 0.014135711388210353,
+      "P4": -0.028328837590877606,
+      "P5": -0.007343735474884182
+     },
+     "blocks_positive": 1,
+     "dates": 1497
+    },
+    "atr_trade": {
+     "estimate": -0.004526914059434779,
+     "se": 0.0056314806876118185,
+     "z": -0.8038585783296966,
+     "p": 0.7892606727271296,
+     "blocks": {
+      "P3": 0.008665503664271457,
+      "P4": -0.018600118365589377,
+      "P5": -0.004580655002459009
+     },
+     "blocks_positive": 1,
+     "a": -0.004526914059434779,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    }
+   },
+   "0.35": {
+    "day": {
+     "estimate": -0.04789519762573117,
+     "se": 0.022437125929002103,
+     "z": -2.134640496170773,
+     "p": 0.983604806546518,
+     "blocks": {
+      "P3": -0.07586475634631729,
+      "P4": -0.045597466285144723,
+      "P5": -0.022223370245731507
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.030201815857506132,
+     "se": 0.014155083326967223,
+     "z": -2.133637447401518,
+     "p": 0.9835637649356804,
+     "blocks": {
+      "P3": -0.046506773239327184,
+      "P4": -0.02993833641616739,
+      "P5": -0.013861827190775026
+     },
+     "blocks_positive": 0,
+     "a": -0.030201815857506132,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.03749873237818593,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1314,
+    "atr_day": {
+     "estimate": -0.012849681654123498,
+     "se": 0.00673481358419882,
+     "z": -1.9079491204138666,
+     "p": 0.9718011036632153,
+     "blocks": {
+      "P3": -0.008702779875529844,
+      "P4": -0.023362808667249924,
+      "P5": -0.00648345641959073
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "atr_trade": {
+     "estimate": -0.008102768928484784,
+     "se": 0.0042456466291449346,
+     "z": -1.908488773620961,
+     "p": 0.9718359636077198,
+     "blocks": {
+      "P3": -0.005334996508463626,
+      "P4": -0.015339528322312779,
+      "P5": -0.004044055941719717
+     },
+     "blocks_positive": 0,
+     "a": -0.008102768928484784,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    }
+   },
+   "0.50": {
+    "day": {
+     "estimate": -0.08095423740277656,
+     "se": 0.022309025356708947,
+     "z": -3.6287662104625005,
+     "p": 0.9998576105047535,
+     "blocks": {
+      "P3": -0.12442847681176046,
+      "P4": -0.05267924788390163,
+      "P5": -0.06575498751266759
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.05104822805052928,
+     "se": 0.014036999362798067,
+     "z": -3.636690914571188,
+     "p": 0.9998619185111275,
+     "blocks": {
+      "P3": -0.0762774077752684,
+      "P4": -0.034588085123772254,
+      "P5": -0.04101467346102641
+     },
+     "blocks_positive": 0,
+     "a": -0.05104822805052928,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.016652320185162786,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1466,
+    "atr_day": {
+     "estimate": -0.020459162397775114,
+     "se": 0.0061940637570956514,
+     "z": -3.3030274146497094,
+     "p": 0.9995217648168858,
+     "blocks": {
+      "P3": -0.03214358729121531,
+      "P4": -0.017450553325878315,
+      "P5": -0.011783346576231713
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "atr_trade": {
+     "estimate": -0.01290116516826847,
+     "se": 0.0039022665176159364,
+     "z": -3.306069718720891,
+     "p": 0.9995269272866587,
+     "blocks": {
+      "P3": -0.019704729801371546,
+      "P4": -0.011457665933701683,
+      "P5": -0.007349862426924532
+     },
+     "blocks_positive": 0,
+     "a": -0.01290116516826847,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    }
+   },
+   "0.75": {
+    "day": {
+     "estimate": -0.07911734677911783,
+     "se": 0.028974130517656117,
+     "z": -2.7306202245104707,
+     "p": 0.9968392364318315,
+     "blocks": {
+      "P3": -0.10885264221150552,
+      "P4": -0.05254692868484468,
+      "P5": -0.0759524694410033
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.049889919177902024,
+     "se": 0.018228688297069605,
+     "z": -2.736890244918072,
+     "p": 0.9968988508891599,
+     "blocks": {
+      "P3": -0.06672907673653716,
+      "P4": -0.03450120712333881,
+      "P5": -0.04737535281382581
+     },
+     "blocks_positive": 0,
+     "a": -0.049889919177902024,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.01781062905779005,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1755,
+    "atr_day": {
+     "estimate": -0.012479522466173938,
+     "se": 0.008560106227330652,
+     "z": -1.457870046790938,
+     "p": 0.9275618168900752,
+     "blocks": {
+      "P3": -0.031200886762324662,
+      "P4": -0.0033665157583580756,
+      "P5": -0.0028711648778390656
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "atr_trade": {
+     "estimate": -0.007869353467507324,
+     "se": 0.005397455865526205,
+     "z": -1.4579745835013196,
+     "p": 0.9275762255734077,
+     "blocks": {
+      "P3": -0.019126833531203938,
+      "P4": -0.002210383372921947,
+      "P5": -0.001790889092552117
+     },
+     "blocks_positive": 0,
+     "a": -0.007869353467507324,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    }
+   },
+   "1.00": {
+    "day": {
+     "estimate": -0.09290831121505524,
+     "se": 0.03289531650619015,
+     "z": -2.8243628906130755,
+     "p": 0.9976312643651291,
+     "blocks": {
+      "P3": -0.12082177350204928,
+      "P4": -0.06645490124695369,
+      "P5": -0.09144825889616276
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.05858624342415236,
+     "se": 0.020687808678830254,
+     "z": -2.831921173174006,
+     "p": 0.997686537319491,
+     "blocks": {
+      "P3": -0.0740664188913054,
+      "P4": -0.04363288910819722,
+      "P5": -0.057040851486481525
+     },
+     "blocks_positive": 0,
+     "a": -0.05858624342415236,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.009114304811539698,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1931,
+    "atr_day": {
+     "estimate": -0.019209292282339557,
+     "se": 0.009839174731554623,
+     "z": -1.9523275890949061,
+     "p": 0.9745503380243206,
+     "blocks": {
+      "P3": -0.05001523482410529,
+      "P4": -0.003256610352475336,
+      "P5": -0.004356031670438042
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "atr_trade": {
+     "estimate": -0.012113020449310159,
+     "se": 0.0062038691645471475,
+     "z": -1.9524945043218607,
+     "p": 0.9745602386017624,
+     "blocks": {
+      "P3": -0.030660444935170197,
+      "P4": -0.0021382217972173586,
+      "P5": -0.0027170747544357286
+     },
+     "blocks_positive": 0,
+     "a": -0.012113020449310159,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    }
+   }
+  },
+  "B3_all": {
+   "15": {
+    "day": {
+     "estimate": -0.09830234229171304,
+     "se": 0.04166524606137179,
+     "z": -2.3593366554685966,
+     "p": 0.9908461806568448,
+     "blocks": {
+      "P3": -0.08652200308689093,
+      "P4": -0.12092906935145238,
+      "P5": -0.08745595443679584
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.061987618538624445,
+     "se": 0.026235304594788636,
+     "z": -2.3627558168673835,
+     "p": 0.9909301913949615,
+     "blocks": {
+      "P3": -0.053039901155231654,
+      "P4": -0.07939948106101939,
+      "P5": -0.054550651579951405
+     },
+     "blocks_positive": 0,
+     "a": -0.061987618538624445,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.005712929697067614,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 2117
+   },
+   "30": {
+    "day": {
+     "estimate": -0.07397426812797926,
+     "se": 0.03690845295141787,
+     "z": -2.004263582257177,
+     "p": 0.9774790836144555,
+     "blocks": {
+      "P3": -0.036537916833371875,
+      "P4": -0.09428122544568139,
+      "P5": -0.0911036621048845
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.04664678996949661,
+     "se": 0.023267272721172964,
+     "z": -2.00482413768454,
+     "p": 0.9775090744421021,
+     "blocks": {
+      "P3": -0.02239855098261986,
+      "P4": -0.061903067759730285,
+      "P5": -0.05682590923792171
+     },
+     "blocks_positive": 0,
+     "a": -0.04664678996949661,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.021053758266195464,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1863
+   },
+   "60": {
+    "day": {
+     "estimate": -0.03677122620204772,
+     "se": 0.030816925017276803,
+     "z": -1.193215292617053,
+     "p": 0.8836074665089761,
+     "blocks": {
+      "P3": -0.004135592088777654,
+      "P4": -0.059537691748554104,
+      "P5": -0.0466403947688114
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.02318724752504863,
+     "se": 0.019431429275430668,
+     "z": -1.1932857432348976,
+     "p": 0.8836212579760908,
+     "blocks": {
+      "P3": -0.0025352094008600115,
+      "P4": -0.03909119497701118,
+      "P5": -0.02909194623704611
+     },
+     "blocks_positive": 0,
+     "a": -0.02318724752504863,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.04451330071064343,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1540
+   },
+   "90": {
+    "day": {
+     "estimate": -0.06728601742677442,
+     "se": 0.02782538105360552,
+     "z": -2.418152595903291,
+     "p": 0.9922002332874771,
+     "blocks": {
+      "P3": -0.02976532032101902,
+      "P4": -0.10231621731968221,
+      "P5": -0.06977651463962205
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.042429304165072165,
+     "se": 0.017538876763638054,
+     "z": -2.419157437324461,
+     "p": 0.9922217472177352,
+     "blocks": {
+      "P3": -0.01824679955797112,
+      "P4": -0.06717867426647556,
+      "P5": -0.043523101006464254
+     },
+     "blocks_positive": 0,
+     "a": -0.042429304165072165,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.02527124407061991,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1333
+   },
+   "120": {
+    "day": {
+     "estimate": -0.06034979444436047,
+     "se": 0.024586929116364332,
+     "z": -2.4545478680456045,
+     "p": 0.9929469058729158,
+     "blocks": {
+      "P3": -0.017189865355066655,
+      "P4": -0.09849513954095195,
+      "P5": -0.06536437843706283
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.03805545167784652,
+     "se": 0.015500152607823529,
+     "z": -2.455166258081772,
+     "p": 0.9929590278407705,
+     "blocks": {
+      "P3": -0.010537767582528576,
+      "P4": -0.06466983504070398,
+      "P5": -0.040771031050117944
+     },
+     "blocks_positive": 0,
+     "a": -0.03805545167784652,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.02964509655784555,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1212
+   }
+  },
+  "B4_all": {
+   "15": {
+    "day": {
+     "estimate": 0.010811166512115904,
+     "se": 0.02171932998413382,
+     "z": 0.4977670360924378,
+     "p": 0.3093241262639539,
+     "blocks": {
+      "P3": 0.022960504699384012,
+      "P4": -0.04484851212351823,
+      "P5": 0.05432150696048195
+     },
+     "blocks_positive": 2,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": 0.00681731940549179,
+     "se": 0.013692855329163277,
+     "z": 0.4978742009325219,
+     "p": 0.3092863561938469,
+     "blocks": {
+      "P3": 0.014075297106870542,
+      "P4": -0.02944658888109947,
+      "P5": 0.033883039966600616
+     },
+     "blocks_positive": 2,
+     "a": 0.00681731940549179,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.07451786764118386,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 1043
+   },
+   "30": {
+    "day": {
+     "estimate": -0.012244228900458775,
+     "se": 0.01915760426076287,
+     "z": -0.6391315288590892,
+     "p": 0.7386313146765384,
+     "blocks": {
+      "P3": 0.021631419796734722,
+      "P4": -0.02723107240128023,
+      "P5": -0.031133034096830815
+     },
+     "blocks_positive": 1,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.007720981745571519,
+     "se": 0.012081472505053948,
+     "z": -0.6390762171036404,
+     "p": 0.7386133246045712,
+     "blocks": {
+      "P3": 0.013260538671462685,
+      "P4": -0.017879348852945835,
+      "P5": -0.01941923001789822
+     },
+     "blocks_positive": 1,
+     "a": -0.007720981745571519,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.059979566490120546,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 881
+   },
+   "60": {
+    "day": {
+     "estimate": -0.0007271288505411998,
+     "se": 0.016011051623999024,
+     "z": -0.04541418437820185,
+     "p": 0.5181114124230398,
+     "blocks": {
+      "P3": 0.02724616800824211,
+      "P4": -0.02491607137160805,
+      "P5": -0.004511483188257666
+     },
+     "blocks_positive": 1,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.00045851385394278694,
+     "se": 0.010096424719674498,
+     "z": -0.04541348711780115,
+     "p": 0.5181111345430854,
+     "blocks": {
+      "P3": 0.016702503484168074,
+      "P4": -0.016359367913726865,
+      "P5": -0.002814037638675719
+     },
+     "blocks_positive": 1,
+     "a": -0.00045851385394278694,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.06724203438174929,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 707
+   },
+   "90": {
+    "day": {
+     "estimate": -0.02649064627704679,
+     "se": 0.01408855727268568,
+     "z": -1.8802951760295412,
+     "p": 0.9699660698057841,
+     "blocks": {
+      "P3": 0.011158294615781236,
+      "P4": -0.05241575029165302,
+      "P5": -0.038214483155268604
+     },
+     "blocks_positive": 1,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.016704506098036667,
+     "se": 0.00888632113217608,
+     "z": -1.8797999587874528,
+     "p": 0.9699323269537256,
+     "blocks": {
+      "P3": 0.006840281343089481,
+      "P4": -0.034415078152019545,
+      "P5": -0.02383628386809879
+     },
+     "blocks_positive": 1,
+     "a": -0.016704506098036667,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.0509960421376554,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 615
+   },
+   "120": {
+    "day": {
+     "estimate": -0.023310302458579298,
+     "se": 0.013537320405365134,
+     "z": -1.7219288426785642,
+     "p": 0.9574587953060586,
+     "blocks": {
+      "P3": 0.004139802241136313,
+      "P4": -0.03756500119897397,
+      "P5": -0.03650570841790025
+     },
+     "blocks_positive": 1,
+     "dates": 1497
+    },
+    "trade": {
+     "estimate": -0.01469904076684634,
+     "se": 0.008537392570140244,
+     "z": -1.7217248294586598,
+     "p": 0.9574403113625144,
+     "blocks": {
+      "P3": 0.0025377903173550613,
+      "P4": -0.0246643889451158,
+      "P5": -0.02277043562566528
+     },
+     "blocks_positive": 1,
+     "a": -0.01469904076684634,
+     "b": null,
+     "trades_a": 2374,
+     "trades_b": null
+    },
+    "pairs": 2374,
+    "variant_r_per_trade": 0.05300150746884572,
+    "baseline_r_per_trade": 0.06770054823569206,
+    "changed_trades": 548
+   }
+  },
+  "C1_control_other_clusters": {
+   "trades": 5898,
+   "r_per_day": {
+    "estimate": 0.07277999109831214,
+    "se": 0.06689913427517855,
+    "z": 1.0879063217611107,
+    "p": 0.13831823251172137,
+    "blocks": {
+     "P3": 0.1123082331886053,
+     "P4": -0.10142877680926625,
+     "P5": 0.20746051691559733
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "r_per_trade": {
+    "estimate": 0.01847264270501412,
+    "se": 0.016990530860862198,
+    "z": 1.0872316383925342,
+    "p": 0.13846722588410032,
+    "blocks": {
+     "P3": 0.0285490618243067,
+     "P4": -0.026210750713528668,
+     "P5": 0.05165808280483187
+    },
+    "blocks_positive": 2,
+    "a": 0.01847264270501412,
+    "b": null,
+    "trades_a": 5898,
+    "trades_b": null
+   }
+  },
+  "C1_after_freeze": {
+   "since": "2026-12-02",
+   "entries": 0,
+   "r": [],
+   "days": []
+  },
+  "C2_control_other_clusters": {
+   "trades": 5861,
+   "r_per_day": {
+    "estimate": 0.055058164701221164,
+    "se": 0.0698851315425594,
+    "z": 0.7878380348714268,
+    "p": 0.21539572508391608,
+    "blocks": {
+     "P3": 0.05321129434078412,
+     "P4": -0.07568192375089562,
+     "P5": 0.1876451235137749
+    },
+    "blocks_positive": 2,
+    "dates": 1497
+   },
+   "r_per_trade": {
+    "estimate": 0.014062800299902421,
+    "se": 0.017864930466851975,
+    "z": 0.7871735255838621,
+    "p": 0.2155901464196434,
+    "blocks": {
+     "P3": 0.0135609989152458,
+     "P4": -0.019710480141804237,
+     "P5": 0.047123762774722536
+    },
+    "blocks_positive": 2,
+    "a": 0.014062800299902421,
+    "b": null,
+    "trades_a": 5861,
+    "trades_b": null
+   }
+  },
+  "C2_after_freeze": {
+   "since": "2026-12-02",
+   "entries": 0,
+   "r": [],
+   "days": []
+  },
+  "E4_all_forms": {
+   "skip narrow": {
+    "trade": {
+     "estimate": -0.10339767008810888,
+     "se": 0.07160612636907929,
+     "z": -1.4439779852797303,
+     "p": 0.9256274159899727,
+     "blocks": {
+      "P3": -0.19137895641990058,
+      "P4": -0.012343574773374485,
+      "P5": -0.09502766264819143
+     },
+     "blocks_positive": 0,
+     "a": 0.04100182381951231,
+     "b": 0.1443994939076212,
+     "trades_a": 1761,
+     "trades_b": 613
+    },
+    "day": {
+     "estimate": -0.05912951888134388,
+     "se": 0.02854361037199242,
+     "z": -2.0715500986295337,
+     "p": 0.9808462911273089,
+     "blocks": {
+      "P3": -0.09292696353009952,
+      "P4": -0.02927935667473249,
+      "P5": -0.055182236439199644
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "kept_trades": 1761,
+    "dropped_trades": 613,
+    "missing": 0,
+    "kept_r_per_day": 0.04823260637686117
+   },
+   "skip wide": {
+    "trade": {
+     "estimate": 0.10231737204283575,
+     "se": 0.05312532573102924,
+     "z": 1.9259622531231768,
+     "p": 0.027054543623129847,
+     "blocks": {
+      "P3": 0.23601621923414595,
+      "P4": 0.04002959114147349,
+      "P5": 0.049016069552338636
+     },
+     "blocks_positive": 3,
+     "a": 0.10946362048064061,
+     "b": 0.007146248437804858,
+     "trades_a": 1405,
+     "trades_b": 969
+    },
+    "day": {
+     "estimate": -0.004625727946715369,
+     "se": 0.022165573241859287,
+     "z": -0.20868975037287846,
+     "p": 0.5826547790030665,
+     "blocks": {
+      "P3": 0.05865528995117942,
+      "P4": -0.03258346381712498,
+      "P5": -0.039949009974200554
+     },
+     "blocks_positive": 1,
+     "dates": 1497
+    },
+    "kept_trades": 1405,
+    "dropped_trades": 969,
+    "missing": 0,
+    "kept_r_per_day": 0.10273639731148967
+   },
+   "narrow only": {
+    "trade": {
+     "estimate": 0.10339767008810888,
+     "se": 0.07160612636907929,
+     "z": 1.4439779852797303,
+     "p": 0.0743725840100274,
+     "blocks": {
+      "P3": 0.19137895641990058,
+      "P4": 0.012343574773374485,
+      "P5": 0.09502766264819143
+     },
+     "blocks_positive": 3,
+     "a": 0.1443994939076212,
+     "b": 0.04100182381951231,
+     "trades_a": 613,
+     "trades_b": 1761
+    },
+    "day": {
+     "estimate": -0.04823260637686117,
+     "se": 0.03488791908914308,
+     "z": -1.382501669234577,
+     "p": 0.9165911408525328,
+     "blocks": {
+      "P3": 0.01145518840354135,
+      "P4": -0.07933908388207923,
+      "P5": -0.07681392365204563
+     },
+     "blocks_positive": 1,
+     "dates": 1497
+    },
+    "kept_trades": 613,
+    "dropped_trades": 1761,
+    "missing": 0,
+    "kept_r_per_day": 0.05912951888134388
+   },
+   "wide only": {
+    "trade": {
+     "estimate": -0.10231737204283575,
+     "se": 0.05312532573102924,
+     "z": -1.9259622531231768,
+     "p": 0.9729454563768701,
+     "blocks": {
+      "P3": -0.23601621923414595,
+      "P4": -0.04002959114147349,
+      "P5": -0.049016069552338636
+     },
+     "blocks_positive": 0,
+     "a": 0.007146248437804858,
+     "b": 0.10946362048064061,
+     "trades_a": 969,
+     "trades_b": 1405
+    },
+    "day": {
+     "estimate": -0.10273639731148967,
+     "se": 0.04106138626120823,
+     "z": -2.502019699431031,
+     "p": 0.9938256473225255,
+     "blocks": {
+      "P3": -0.14012706507773762,
+      "P4": -0.07603497673968675,
+      "P5": -0.09204715011704472
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "kept_trades": 969,
+    "dropped_trades": 1405,
+    "missing": 0,
+    "kept_r_per_day": 0.004625727946715369
+   },
+   "middle only": {
+    "trade": {
+     "estimate": 0.02209389526142875,
+     "se": 0.05108532700384599,
+     "z": 0.4324900427820575,
+     "p": 0.33269264378696584,
+     "blocks": {
+      "P3": 0.05137494797479007,
+      "P4": 0.034784199339805644,
+      "P5": -0.018884078228068008
+     },
+     "blocks_positive": 2,
+     "a": 0.082423607335768,
+     "b": 0.06032971207433926,
+     "trades_a": 792,
+     "trades_b": 1582
+    },
+    "day": {
+     "estimate": -0.06375524682805925,
+     "se": 0.03639172229810987,
+     "z": -1.7519161721942078,
+     "p": 0.9601058883565892,
+     "blocks": {
+      "P3": -0.034271673578920095,
+      "P4": -0.06186282049185747,
+      "P5": -0.0951312464134002
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "kept_trades": 792,
+    "dropped_trades": 1582,
+    "missing": 0,
+    "kept_r_per_day": 0.0436068784301458
+   }
+  },
+  "E5a_all_forms": {
+   "skip low": {
+    "trade": {
+     "estimate": -0.037394809329075816,
+     "se": 0.06135874314073427,
+     "z": -0.6094454908130362,
+     "p": 0.7288854035780623,
+     "blocks": {
+      "P3": -0.06861580916504814,
+      "P4": -0.008494056269846409,
+      "P5": -0.03530743112483578
+     },
+     "blocks_positive": 0,
+     "a": 0.0562489785717333,
+     "b": 0.09364378790080911,
+     "trades_a": 1647,
+     "trades_b": 727
+    },
+    "day": {
+     "estimate": -0.04547697648890329,
+     "se": 0.02631563717947658,
+     "z": -1.728135107607067,
+     "p": 0.9580179977230885,
+     "blocks": {
+      "P3": -0.04760489871289393,
+      "P4": -0.03947708887946951,
+      "P5": -0.049348941874346415
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "kept_trades": 1647,
+    "dropped_trades": 727,
+    "missing": 0,
+    "kept_r_per_day": 0.06188514876930176
+   },
+   "skip high": {
+    "trade": {
+     "estimate": 0.08709564963699676,
+     "se": 0.05813703398733266,
+     "z": 1.4981096155674853,
+     "p": 0.06705238662616729,
+     "blocks": {
+      "P3": 0.12153326220389254,
+      "P4": 0.006914784469641458,
+      "P5": 0.11985088440177427
+     },
+     "blocks_positive": 3,
+     "a": 0.09429884056375552,
+     "b": 0.007203190926758771,
+     "trades_a": 1649,
+     "trades_b": 725
+    },
+    "day": {
+     "estimate": -0.0034885193199065525,
+     "se": 0.02302392596661957,
+     "z": -0.15151713591175803,
+     "p": 0.5602161028072059,
+     "blocks": {
+      "P3": 0.016905155407867488,
+      "P4": -0.027770346269831804,
+      "P5": 0.0003996329022446461
+     },
+     "blocks_positive": 2,
+     "dates": 1497
+    },
+    "kept_trades": 1649,
+    "dropped_trades": 725,
+    "missing": 0,
+    "kept_r_per_day": 0.1038736059382985
+   },
+   "low only": {
+    "trade": {
+     "estimate": 0.037394809329075816,
+     "se": 0.06135874314073427,
+     "z": 0.6094454908130362,
+     "p": 0.27111459642193775,
+     "blocks": {
+      "P3": 0.06861580916504814,
+      "P4": 0.008494056269846409,
+      "P5": 0.03530743112483578
+     },
+     "blocks_positive": 3,
+     "a": 0.09364378790080911,
+     "b": 0.0562489785717333,
+     "trades_a": 727,
+     "trades_b": 1647
+    },
+    "day": {
+     "estimate": -0.06188514876930176,
+     "se": 0.037990535025914846,
+     "z": -1.6289622856610853,
+     "p": 0.9483394984462866,
+     "blocks": {
+      "P3": -0.03386687641366422,
+      "P4": -0.0691413516773422,
+      "P5": -0.08264721821689885
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "kept_trades": 727,
+    "dropped_trades": 1647,
+    "missing": 0,
+    "kept_r_per_day": 0.04547697648890329
+   },
+   "high only": {
+    "trade": {
+     "estimate": -0.08709564963699676,
+     "se": 0.05813703398733266,
+     "z": -1.4981096155674853,
+     "p": 0.9329476133738327,
+     "blocks": {
+      "P3": -0.12153326220389254,
+      "P4": -0.006914784469641458,
+      "P5": -0.11985088440177427
+     },
+     "blocks_positive": 0,
+     "a": 0.007203190926758771,
+     "b": 0.09429884056375552,
+     "trades_a": 725,
+     "trades_b": 1649
+    },
+    "day": {
+     "estimate": -0.1038736059382985,
+     "se": 0.04077810805775192,
+     "z": -2.5472885056655326,
+     "p": 0.9945718181228842,
+     "blocks": {
+      "P3": -0.09837693053442566,
+      "P4": -0.08084809428697994,
+      "P5": -0.13239579299348994
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "kept_trades": 725,
+    "dropped_trades": 1649,
+    "missing": 0,
+    "kept_r_per_day": 0.0034885193199065525
+   }
+  },
+  "E5b_all_forms": {
+   "skip low": {
+    "trade": {
+     "estimate": 0.013039820372188614,
+     "se": 0.06369634025719802,
+     "z": 0.20471851788557108,
+     "p": 0.4188960258170364,
+     "blocks": {
+      "P3": 0.03278036663087107,
+      "P4": -0.031542051008016755,
+      "P5": 0.03014407175606565
+     },
+     "blocks_positive": 2,
+     "a": 0.07091381483962228,
+     "b": 0.057873994467433666,
+     "trades_a": 1789,
+     "trades_b": 585
+    },
+    "day": {
+     "estimate": -0.022616090022343816,
+     "se": 0.022881334528722416,
+     "z": -0.988407821840739,
+     "p": 0.8385235208426158,
+     "blocks": {
+      "P3": -0.010713957253778768,
+      "P4": -0.03156825475987458,
+      "P5": -0.0255660580533781
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "kept_trades": 1789,
+    "dropped_trades": 585,
+    "missing": 0,
+    "kept_r_per_day": 0.08474603523586123
+   },
+   "skip high": {
+    "trade": {
+     "estimate": 0.026782435009322078,
+     "se": 0.055390651038214625,
+     "z": 0.4835190507301418,
+     "p": 0.3143636181720014,
+     "blocks": {
+      "P3": 0.06482154873689153,
+      "P4": -0.05925671620403003,
+      "P5": 0.06589228480019077
+     },
+     "blocks_positive": 2,
+     "a": 0.07687246047772191,
+     "b": 0.05009002546839983,
+     "trades_a": 1561,
+     "trades_b": 813
+    },
+    "day": {
+     "estimate": -0.02720320020428127,
+     "se": 0.024542746618568815,
+     "z": -1.108400808885,
+     "p": 0.8661556221318123,
+     "blocks": {
+      "P3": -0.004588102264218039,
+      "P4": -0.05473015403785599,
+      "P5": -0.0222913443107698
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "kept_trades": 1561,
+    "dropped_trades": 813,
+    "missing": 0,
+    "kept_r_per_day": 0.08015892505392379
+   },
+   "low only": {
+    "trade": {
+     "estimate": -0.013039820372188614,
+     "se": 0.06369634025719802,
+     "z": -0.20471851788557108,
+     "p": 0.5811039741829637,
+     "blocks": {
+      "P3": -0.03278036663087107,
+      "P4": 0.031542051008016755,
+      "P5": -0.03014407175606565
+     },
+     "blocks_positive": 1,
+     "a": 0.057873994467433666,
+     "b": 0.07091381483962228,
+     "trades_a": 585,
+     "trades_b": 1789
+    },
+    "day": {
+     "estimate": -0.08474603523586123,
+     "se": 0.0397699922578059,
+     "z": -2.130903991293275,
+     "p": 0.9834514737441337,
+     "blocks": {
+      "P3": -0.07075781787277938,
+      "P4": -0.07705018579693715,
+      "P5": -0.10643010203786718
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "kept_trades": 585,
+    "dropped_trades": 1789,
+    "missing": 0,
+    "kept_r_per_day": 0.022616090022343816
+   },
+   "high only": {
+    "trade": {
+     "estimate": -0.026782435009322078,
+     "se": 0.055390651038214625,
+     "z": -0.4835190507301418,
+     "p": 0.6856363818279986,
+     "blocks": {
+      "P3": -0.06482154873689153,
+      "P4": 0.05925671620403003,
+      "P5": -0.06589228480019077
+     },
+     "blocks_positive": 1,
+     "a": 0.05009002546839983,
+     "b": 0.07687246047772191,
+     "trades_a": 813,
+     "trades_b": 1561
+    },
+    "day": {
+     "estimate": -0.08015892505392379,
+     "se": 0.0389347098286048,
+     "z": -2.058803710283006,
+     "p": 0.980243476947867,
+     "blocks": {
+      "P3": -0.07688367286234013,
+      "P4": -0.05388828651895573,
+      "P5": -0.1097048157804755
+     },
+     "blocks_positive": 0,
+     "dates": 1497
+    },
+    "kept_trades": 813,
+    "dropped_trades": 1561,
+    "missing": 0,
+    "kept_r_per_day": 0.02720320020428127
+   }
+  }
+ },
+ "baseline_test": {
+  "trades": 2374,
+  "r_per_day": {
+   "estimate": 0.10736212525820507,
+   "se": 0.0481870250445555,
+   "z": 2.228029747819752,
+   "p": 0.012939265674928285,
+   "blocks": {
+    "P3": 0.08147177512655812,
+    "P4": 0.10861844055681172,
+    "P5": 0.1319961600912453
+   },
+   "blocks_positive": 3,
+   "dates": 1497
+  },
+  "r_per_trade": {
+   "estimate": 0.06770054823569208,
+   "se": 0.030313685864227096,
+   "z": 2.2333327771132203,
+   "p": 0.012763503785280439,
+   "blocks": {
+    "P3": 0.049943999739745094,
+    "P4": 0.07131658136559085,
+    "P5": 0.08233260485691424
+   },
+   "blocks_positive": 3,
+   "a": 0.06770054823569208,
+   "b": null,
+   "trades_a": 2374,
+   "trades_b": null
+  }
+ },
+ "holm": {
+  "judged_tests": 38,
+  "alpha": 0.025
+ }
+}
