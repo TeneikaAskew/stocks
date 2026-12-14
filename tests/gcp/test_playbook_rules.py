@@ -10,8 +10,10 @@ tests/fixtures/level_study/trades-2017-2026.csv for those keys).
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import math
+import os
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -147,6 +149,837 @@ class TestEntryConfirmedClose:
         first = rules.first_touch_bar(_side(bars), "CALL", call["trigger"])
         assert first == 16  # 09:46 ET
         assert pd.Timestamp(bars["ts"].iloc[first]).tz_convert("America/New_York").strftime("%H:%M") == "09:46"
+
+
+# ─── 1b. Entry: confirmed-close-any-open-v1 ────────────────────────────────
+
+def _entry_fields(e: rules.Entry) -> dict:
+    """An entry's fields without the rule's own name, which each rule records as its version."""
+    fields = dataclasses.asdict(e)
+    fields.pop("rule")
+    return {k: (None if isinstance(v, float) and math.isnan(v) else v) for k, v in fields.items()}
+
+
+class TestEntryConfirmedCloseAnyOpen:
+    """Spec: the level study variants spec (Design 2): confirmed-close-v1 with the opening-gap
+    check off."""
+
+    def test_rule_version_and_registration(self):
+        assert rules.ENTRY_CONFIRMED_CLOSE_ANY_OPEN == "confirmed-close-any-open-v1"
+        assert rules.ENTRY_RULES["confirmed-close-any-open-v1"] is rules.entry_confirmed_close_any_open
+        assert rules.ENTRY_RULES["confirmed-close-v1"] is rules.entry_confirmed_close
+        assert set(rules.ENTRY_RULES) == {"confirmed-close-v1", "confirmed-close-any-open-v1"}
+
+    def test_equals_v1_field_for_field_when_the_first_bar_opens_inside_the_trigger(self):
+        entered = _flat(5, 100.0) + [(100.0, 100.0, 99.0, 99.4)] * 5 + [(99.3, 99.3, 99.0, 99.1)] * 5
+        late = _flat(125, 100.0) + _flat(10, 101.0)
+        last_group = _flat(5, 100.0) + _flat(5, 101.0)
+        cases = [(entered, "PUT", 99.5, "entered"), (_flat(10, 100.0), "CALL", 100.5, "no_cross"),
+                 (last_group, "CALL", 100.5, "no_cross"), (late, "CALL", 100.5, "late_cross"),
+                 (_flat(5, 100.0) + _flat(6, 101.0), "CALL", 100.5, "entered")]
+        for rows, side, trigger, status in cases:
+            bars = _side(_frame(rows))
+            v1 = rules.entry_confirmed_close(bars, side, trigger=trigger)
+            any_open = rules.entry_confirmed_close_any_open(bars, side, trigger=trigger)
+            assert v1.status == status
+            assert _entry_fields(any_open) == _entry_fields(v1), (side, trigger)
+            assert any_open.rule == "confirmed-close-any-open-v1" and v1.rule == "confirmed-close-v1"
+
+    def test_a_session_that_opens_at_or_beyond_the_trigger_enters_on_the_first_confirming_group(self):
+        # The first bar opens at the trigger (101.0 for a CALL at 101.0): v1 never enters.
+        # Bars 1-5 close at the trigger (not strictly beyond); bars 6-10 close above it.
+        rows = [(101.0, 101.1, 100.9, 101.0)] * 5 + [(101.2, 101.3, 101.1, 101.2)] * 5 + [(101.4, 101.5, 101.3, 101.4)] * 3
+        bars = _side(_frame(rows))
+        assert rules.entry_confirmed_close(bars, "CALL", trigger=101.0).status == "opened_through"
+        e = rules.entry_confirmed_close_any_open(bars, "CALL", trigger=101.0)
+        assert e.status == "entered" and e.confirm_bar == 9 and e.fill_bar == 10 and e.entry_min == 10
+        assert e.fill == pytest.approx(101.4) and e.group_extreme == pytest.approx(101.1)
+        # Beyond the trigger from the open: the first complete group confirms.
+        e = rules.entry_confirmed_close_any_open(bars, "CALL", trigger=100.5)
+        assert e.status == "entered" and e.confirm_bar == 4 and e.fill_bar == 5 and e.fill == pytest.approx(101.2)
+        # A PUT mirrors it.
+        rows = [(99.0, 99.1, 98.9, 99.0)] * 5 + [(98.8, 98.9, 98.7, 98.8)] * 5 + _flat(2, 98.6)
+        e = rules.entry_confirmed_close_any_open(_side(_frame(rows)), "PUT", trigger=99.0)
+        assert e.status == "entered" and e.fill_bar == 10 and e.fill == pytest.approx(98.6)
+        assert e.group_extreme == pytest.approx(98.9)
+
+    def test_no_cross_and_late_cross_as_v1_defines_them(self):
+        # Opens beyond the trigger and comes back inside it for good: no group closes beyond.
+        rows = [(101.0, 101.0, 100.0, 100.2)] + _flat(14, 100.2)
+        assert rules.entry_confirmed_close_any_open(_side(_frame(rows)), "CALL", trigger=100.5).status == "no_cross"
+        # The only confirming group is the session's last complete one: nothing to fill at.
+        rows = [(101.0, 101.0, 100.0, 100.2)] + _flat(4, 100.2) + _flat(5, 101.0)
+        assert rules.entry_confirmed_close_any_open(_side(_frame(rows)), "CALL", trigger=100.5).status == "no_cross"
+        # The first confirming group fills after minute 120: late_cross.
+        rows = [(101.0, 101.0, 100.0, 100.2)] + _flat(124, 100.2) + _flat(10, 101.0)
+        e = rules.entry_confirmed_close_any_open(_side(_frame(rows)), "CALL", trigger=100.5)
+        assert e.status == "late_cross" and e.fill_bar is None and math.isnan(e.fill)
+
+    def test_opens_through_is_the_check_v1_makes(self):
+        bars = _side(_frame(_flat(12, 101.0)))
+        assert rules.opens_through(bars, "CALL", 101.0) is True and rules.opens_through(bars, "PUT", 101.0) is True
+        assert rules.opens_through(bars, "CALL", 101.01) is False and rules.opens_through(bars, "PUT", 100.99) is False
+        with pytest.raises(ValueError):
+            rules.opens_through(bars, "CALL", math.nan)
+
+    def test_equals_the_reconciliation_deviation_on_the_fixture_sessions(self):
+        """On the committed reconcile sessions that open at or beyond a trigger, the rule and the
+        reconciliation test's own deviation (the first bar's open moved inside the trigger, then
+        confirmed-close-v1) give the same entry."""
+        checked = _compare_with_the_deviation(FIXTURES / "reconcile" / "maps", FIXTURES / "reconcile" / "bars",
+                                              record_rows_only=False)
+        assert {("IWM", "2017-06-01", "CALL"), ("SPY", "2020-03-09", "PUT"), ("IWM", "2019-06-04", "CALL")} <= checked
+
+    @pytest.mark.skipif(not (os.environ.get("LEVEL_STUDY_MAPS") and os.environ.get("LEVEL_STUDY_BARS")),
+                        reason="the pinned 2017-2026 maps and bars are not committed: set LEVEL_STUDY_MAPS and "
+                               "LEVEL_STUDY_BARS to compare the rule with the deviation over the record")
+    def test_equals_the_reconciliation_deviation_on_the_records_opened_through_rows(self):
+        """Over the 536 rows of the committed ledger whose session opened at or beyond the trigger
+        (every row whose cause set contains opened_through), the deviation and the rule agree."""
+        checked = _compare_with_the_deviation(Path(os.environ["LEVEL_STUDY_MAPS"]), Path(os.environ["LEVEL_STUDY_BARS"]),
+                                              record_rows_only=True)
+        assert len(checked) == 536
+
+
+def _compare_with_the_deviation(maps_path: Path, bars_dir: Path, record_rows_only: bool) -> set:
+    """Every (symbol, day, side) under *maps_path* whose session's first bar opens at or beyond
+    the side's trigger (with *record_rows_only*, those among the record's rows), each checked:
+    confirmed-close-any-open-v1 equals confirmed-close-v1 over the reconciliation's
+    _without_opening_gap bars, field for field."""
+    from scripts.analysis.level_study import trades
+    from tests.scripts.test_level_study_trades import _without_opening_gap
+
+    record = pd.read_csv(FIXTURES / "trades-2017-2026.csv", comment="#")
+    record_keys = set(zip(record.symbol, record.day, record.side))
+    checked = set()
+    for symbol, days in trades.read_maps(maps_path).items():
+        wanted = sorted(day for day in days if not record_rows_only
+                        or any((symbol, day, side) in record_keys for side in ("CALL", "PUT")))
+        if not wanted:
+            continue
+        months = sorted({day[:7] for day in wanted})
+        sessions = trades.sessions_by_day(trades.read_symbol_bars(bars_dir, symbol, months=months), wanted)
+        for day in wanted:
+            if day not in sessions:
+                continue
+            bars = rules.SideBars.from_frame(trades.touch_columns(sessions[day], "raw")[0])
+            for side in ("CALL", "PUT"):
+                trigger = days[day]["sides"][side]["trigger"]
+                if trigger is None or (record_rows_only and (symbol, day, side) not in record_keys):
+                    continue
+                if not rules.opens_through(bars, side, float(trigger)):
+                    continue
+                deviation = rules.entry_confirmed_close(_without_opening_gap(bars, side, float(trigger)), side,
+                                                        trigger=float(trigger))
+                rule = rules.entry_confirmed_close_any_open(bars, side, trigger=float(trigger))
+                assert _entry_fields(rule) == _entry_fields(deviation), (symbol, day, side)
+                assert rules.entry_confirmed_close(bars, side, trigger=float(trigger)).status == "opened_through"
+                checked.add((symbol, day, side))
+    return checked
+
+
+# --- 1b-2. The second attempt's entry ---------------------------------------
+# Spec: docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md (Design 4).
+
+def _first_exit(reason: str = "stop", r: float = -1.0, exit_bar: int = 11, rule: str = "ratchet-v1") -> rules.Exit:
+    """A first attempt's exit, written by hand so that a test can place it on any bar."""
+    return rules.Exit(rule=rule, exit_bar=exit_bar, exit_price=99.5, exit_reason=reason, max_rung=0, mfe=101.0, r=r)
+
+
+def _second(rows, side: str = "CALL", *, trigger: float = 100.5, gate: str = "after-stop-v1",
+            first_exit: rules.Exit, entry_rule: str = "confirmed-close-v1"):
+    return rules.second_entry(_side(_frame(rows)), side, trigger=trigger, gate=gate, first_exit=first_exit,
+                              entry_rule=entry_rule)
+
+
+# A CALL at 100.5 that fills at bar 10 (101.0), then closes beyond the trigger again on bar 14.
+# Bars 11 to 13 are what each test writes: how the first attempt ends.
+def _reentry_session(bar_10, bar_11) -> list:
+    return (_flat(5, 100.0) + _flat(5, 101.0) + [bar_10, bar_11]
+            + [(100.0, 100.2, 99.9, 100.1), (100.1, 100.9, 100.0, 100.8), (100.8, 101.1, 100.7, 101.0)]
+            + [(101.2, 101.3, 101.1, 101.2)] + _flat(4, 101.2))
+
+
+# The first attempt is stopped at its original stop (99.5) on bar 11.
+STOPPED = _reentry_session((101.0, 101.1, 100.9, 101.0), (101.0, 101.0, 99.4, 99.6))
+# The first attempt touches T1 (101.5) on bar 10, so its stop moves to the fill (101.0); bar 11
+# opens under the fill at 100.85 and the trade ends there, a little below zero.
+TOUCHED_THEN_LOST = _reentry_session((101.0, 101.6, 100.9, 101.5), (100.85, 100.9, 100.7, 100.8))
+
+
+def _first_attempt(rows, targets=(101.5, 103.0)) -> tuple[rules.Entry, rules.Exit]:
+    bars = _side(_frame(rows))
+    entry = rules.entry_confirmed_close(bars, "CALL", trigger=100.5)
+    assert entry.status == "entered" and entry.fill_bar == 10 and entry.fill == pytest.approx(101.0)
+    return entry, rules.exit_ratchet(bars, "CALL", fill_bar=entry.fill_bar, fill=entry.fill, stop=99.5,
+                                     targets=list(targets))
+
+
+class TestSecondEntry:
+    def test_rule_names(self):
+        assert rules.REENTRY_NONE == "none"
+        assert rules.REENTRY_AFTER_STOP == "after-stop-v1"
+        assert rules.REENTRY_AFTER_LOSING_RATCHET == "after-losing-ratchet-v1"
+        assert rules.REENTRY_RULES == ("none", "after-stop-v1", "after-losing-ratchet-v1")
+
+    def test_after_stop_names_a_first_attempt_stopped_at_its_original_stop_only(self):
+        _entry, first = _first_attempt(STOPPED)
+        assert first.exit_reason == "stop" and first.exit_bar == 11 and first.r == pytest.approx(-1.0)
+        second = _second(STOPPED, gate="after-stop-v1", first_exit=first)
+        # Bars 11 to 15 of the session close on bar 14 at 101.0, beyond the trigger: the fill is
+        # bar 15's open. The group's extreme on the losing side is its own (bar 11's 99.4).
+        assert second.status == "entered" and second.rule == "confirmed-close-v1"
+        assert second.confirm_bar == 14 and second.fill_bar == 15 and second.entry_min == 15
+        assert second.fill == pytest.approx(101.2) and second.group_extreme == pytest.approx(99.4)
+        # A first attempt that touched T1 and then lost at the moved stop is not named.
+        _entry, moved = _first_attempt(TOUCHED_THEN_LOST)
+        assert moved.exit_reason == "ratchet_stop" and moved.max_rung == 1 and moved.exit_bar == 11
+        assert moved.r == pytest.approx(-0.1)
+        assert _second(TOUCHED_THEN_LOST, gate="after-stop-v1", first_exit=moved) is None
+        # Nor is one held to the close, whatever it lost, nor a ratchet stop at or above zero.
+        assert _second(STOPPED, gate="after-stop-v1", first_exit=_first_exit("close", -0.4, exit_bar=19)) is None
+        assert _second(STOPPED, gate="after-stop-v1", first_exit=_first_exit("ratchet_stop", 0.0)) is None
+        assert _second(STOPPED, gate="after-stop-v1", first_exit=_first_exit("ratchet_stop", 1.0)) is None
+
+    def test_after_losing_ratchet_names_any_first_attempt_below_zero(self):
+        _entry, moved = _first_attempt(TOUCHED_THEN_LOST)
+        assert moved.exit_reason == "ratchet_stop" and moved.r == pytest.approx(-0.1)
+        second = _second(TOUCHED_THEN_LOST, gate="after-losing-ratchet-v1", first_exit=moved)
+        assert second.status == "entered" and second.confirm_bar == 14 and second.fill_bar == 15
+        assert second.fill == pytest.approx(101.2)
+        # The original stop is below zero too.
+        _entry, stopped = _first_attempt(STOPPED)
+        second = _second(STOPPED, gate="after-losing-ratchet-v1", first_exit=stopped)
+        assert second.status == "entered" and second.fill_bar == 15
+        # Exactly zero is not below zero, and a winner is not named.
+        for r in (0.0, 0.5):
+            assert _second(STOPPED, gate="after-losing-ratchet-v1", first_exit=_first_exit("ratchet_stop", r)) is None
+        # A first attempt held to the close below zero is named; it ended on the session's last
+        # bar, so no group is left to confirm.
+        last = _second(STOPPED, gate="after-losing-ratchet-v1", first_exit=_first_exit("close", -0.4, exit_bar=19))
+        assert last is not None and last.status == "no_cross" and last.fill_bar is None
+
+    def test_none_never_enters(self):
+        _entry, stopped = _first_attempt(STOPPED)
+        _entry, moved = _first_attempt(TOUCHED_THEN_LOST)
+        assert _second(STOPPED, gate="none", first_exit=stopped) is None
+        assert _second(TOUCHED_THEN_LOST, gate="none", first_exit=moved) is None
+        assert _second(STOPPED, gate="none", first_exit=_first_exit("close", -0.4, exit_bar=19)) is None
+
+    # Groups close on bars 4, 9, 14, 19, 24. The closes on 14 and 24 are beyond 100.5; 19's is not.
+    GROUPS = (_flat(10, 100.0) + _flat(5, 101.0) + [(100.9, 100.9, 100.0, 100.0)] + _flat(4, 100.0)
+              + _flat(5, 101.0) + _flat(2, 101.3))
+
+    def test_the_group_holding_the_exit_bar_counts_when_its_closing_bar_is_the_exit_bar_or_later(self):
+        # An exit inside the group (bars 10 to 13) or on its closing bar (14): the close of bar 14
+        # is read at or after the exit, so the group confirms and bar 15's open fills.
+        for exit_bar in (10, 12, 13, 14):
+            second = _second(self.GROUPS, first_exit=_first_exit(exit_bar=exit_bar))
+            assert second.status == "entered", exit_bar
+            assert (second.confirm_bar, second.fill_bar, second.entry_min) == (14, 15, 15), exit_bar
+            assert second.fill == pytest.approx(100.9), exit_bar
+        # A PUT mirrors it.
+        rows = _flat(10, 100.0) + _flat(5, 99.0) + [(99.1, 99.2, 99.0, 99.1)] + _flat(4, 99.1)
+        second = _second(rows, "PUT", trigger=99.5, first_exit=_first_exit(exit_bar=12))
+        assert second.status == "entered" and (second.confirm_bar, second.fill_bar) == (14, 15)
+        assert second.fill == pytest.approx(99.1) and second.group_extreme == pytest.approx(99.0)
+
+    def test_a_group_that_closed_before_the_exit_bar_is_passed_over(self):
+        # Exit on bar 15: bar 14's close came before it and cannot confirm. The next group closes
+        # inside the trigger (bar 19); the one after confirms (bar 24) and bar 25's open fills.
+        second = _second(self.GROUPS, first_exit=_first_exit(exit_bar=15))
+        assert second.status == "entered" and (second.confirm_bar, second.fill_bar) == (24, 25)
+        assert second.fill == pytest.approx(101.3)
+        # With no later close beyond the trigger there is no second entry: the earlier close is
+        # never used.
+        rows = self.GROUPS[:20] + _flat(7, 100.0)
+        for exit_bar in (15, 19, 20):
+            second = _second(rows, first_exit=_first_exit(exit_bar=exit_bar))
+            assert second.status == "no_cross" and second.fill_bar is None, exit_bar
+        # The first pass of the same bars does read bar 14's close: only the second pass skips it.
+        assert rules.entry_confirmed_close(_side(_frame(rows)), "CALL", trigger=100.5).confirm_bar == 14
+
+    def test_an_exit_on_the_sessions_last_bar_has_no_second_entry(self):
+        # The first attempt is stopped on bar 19, the session's last, which is also a group's
+        # closing bar and closes beyond the trigger: there is no next bar to fill at.
+        rows = _flat(5, 100.0) + _flat(5, 101.0) + _flat(9, 101.0) + [(101.0, 101.0, 99.0, 101.0)]
+        _entry, first = _first_attempt(rows)
+        assert first.exit_reason == "stop" and first.exit_bar == 19 == len(rows) - 1
+        for gate in ("after-stop-v1", "after-losing-ratchet-v1"):
+            second = _second(rows, gate=gate, first_exit=first)
+            assert second.status == "no_cross" and second.fill_bar is None and math.isnan(second.fill)
+        # An exit on the last bar of a session that ends inside a group.
+        second = _second(rows + _flat(2, 101.0), first_exit=_first_exit(exit_bar=21))
+        assert second.status == "no_cross"
+
+    def test_a_second_fill_after_the_cutoff_is_late_cross(self):
+        # Exit on bar 117. Bars 116 to 120 close beyond the trigger on bar 119: the fill is bar
+        # 120, minute 120 (11:30 ET), the last minute allowed.
+        rows = _flat(115, 100.0) + _flat(15, 101.0)
+        second = _second(rows, first_exit=_first_exit(exit_bar=117))
+        assert second.status == "entered" and second.fill_bar == 120 and second.entry_min == 120
+        # The same exit when the first close beyond the trigger is bar 124: the fill would be
+        # minute 125, after the cutoff.
+        rows = _flat(120, 100.0) + _flat(10, 101.0)
+        second = _second(rows, first_exit=_first_exit(exit_bar=117))
+        assert second.status == "late_cross" and second.fill_bar is None and math.isnan(second.fill)
+        assert second.entry_min is None and second.confirm_bar is None
+
+    def test_the_second_pass_makes_no_opening_gap_check(self):
+        # The session opens beyond the trigger. A second pass is a later close beyond the trigger
+        # under either entry rule: it is never opened_through, and it records the rule it was given.
+        rows = [(101.0, 101.0, 100.9, 101.0)] + STOPPED[1:]
+        assert rules.opens_through(_side(_frame(rows)), "CALL", 100.5) is True
+        for entry_rule in ("confirmed-close-v1", "confirmed-close-any-open-v1"):
+            second = _second(rows, first_exit=_first_exit(exit_bar=11), entry_rule=entry_rule)
+            assert second.status == "entered" and second.rule == entry_rule
+            assert (second.confirm_bar, second.fill_bar) == (14, 15)
+
+    def test_refuses_an_unknown_gate_and_an_exit_that_is_not_the_ratchets(self):
+        with pytest.raises(ValueError, match="after-stop-v2"):
+            _second(STOPPED, gate="after-stop-v2", first_exit=_first_exit())
+        # Both gates read the ratchet's exit: another rule's exit is refused under every gate.
+        for gate in rules.REENTRY_RULES:
+            with pytest.raises(ValueError, match="ratchet-v1"):
+                _second(STOPPED, gate=gate, first_exit=_first_exit(rule="hold-v1"))
+        with pytest.raises(ValueError, match="entry rule"):
+            _second(STOPPED, first_exit=_first_exit(), entry_rule="touch-v1")
+        # An exit that names no bar of the session, or carries no R, cannot be judged.
+        for exit_bar in (-1, len(STOPPED)):
+            with pytest.raises(ValueError, match="exit bar"):
+                _second(STOPPED, first_exit=_first_exit(exit_bar=exit_bar))
+        with pytest.raises(ValueError, match="R"):
+            _second(STOPPED, gate="after-losing-ratchet-v1", first_exit=_first_exit("ratchet_stop", math.nan))
+        with pytest.raises(ValueError):
+            _second(STOPPED, trigger=math.nan, first_exit=_first_exit())
+
+
+# ─── 1c. Ladders: brief-v1 and guides-on-blank-v1 ──────────────────────────
+
+def _ladder(rule: str, side: str, *, trigger: float, targets, guides=None, **keywords) -> rules.Ladder:
+    return rules.LADDER_RULES[rule](side, trigger=trigger, targets=targets, guides=guides, **keywords)
+
+
+# Seven levels, every one above 100.0 and below 107.0.
+SEVEN_LEVELS = (("PDO", 100.3), ("PDH", 101.0), ("PWH", 101.7), ("PMH", 102.4), ("ATR guide", 103.0),
+                ("PQH", 104.5), ("PYH", 106.0))
+
+
+class TestLadders:
+    def test_rule_versions_and_registration(self):
+        assert rules.LADDER_BRIEF == "brief-v1" and rules.LADDER_GUIDES_ON_BLANK == "guides-on-blank-v1"
+        assert set(rules.LADDER_RULES) == {"brief-v1", "guides-on-blank-v1", "full-v1", "nearest-first-v1",
+                                           "brief-plus-guides-v1", "brief-plus-mids-v1", "builder-unspaced-v1"}
+
+    def test_brief_takes_the_maps_targets_and_never_the_guides(self):
+        lad = rules.ladder_brief("CALL", trigger=100.0, targets=[101.0, 102.0], guides=[100.5, 103.0])
+        assert lad.rule == "brief-v1" and lad.status == "ok" and lad.source == "brief"
+        assert lad.targets == (101.0, 102.0)
+        blank = rules.ladder_brief("CALL", trigger=100.0, targets=[], guides=[100.5, 103.0])
+        assert blank.status == "no_targets" and blank.source is None and blank.targets == ()
+        assert rules.ladder_brief("PUT", trigger=100.0, targets=[], guides=None).status == "no_targets"
+
+    def test_guides_on_blank_keeps_a_sides_map_targets(self):
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[101.0, 102.0], guides=[100.5, 103.0])
+        assert lad.rule == "guides-on-blank-v1" and lad.status == "ok" and lad.source == "brief"
+        assert lad.targets == (101.0, 102.0)
+        # A side with map targets does not need the guides: unavailable guides do not skip it.
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[101.0], guides=None)
+        assert lad.status == "ok" and lad.source == "brief" and lad.targets == (101.0,)
+
+    def test_guides_on_blank_takes_the_guides_strictly_beyond_the_trigger_nearest_first_at_most_three(self):
+        guides = [104.0, 99.0, 100.0, 101.5, 103.0, 100.2, 102.0]
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[], guides=guides)
+        assert lad.status == "ok" and lad.source == "guides"
+        assert lad.targets == (100.2, 101.5, 102.0)   # 100.0 is at the trigger: not beyond it
+        lad = rules.ladder_guides_on_blank("PUT", trigger=100.0, targets=[], guides=[97.0, 100.0, 99.5, 101.0, 98.0, 96.0])
+        assert lad.source == "guides" and lad.targets == (99.5, 98.0, 97.0)
+        assert rules.PARAMS["ladder_max_rungs"] == 3
+        lad = rules.ladder_guides_on_blank("PUT", trigger=100.0, targets=[], guides=[99.0])
+        assert lad.targets == (99.0,)
+
+    def test_guides_on_blank_skips_only_when_no_guide_lies_beyond_the_trigger(self):
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[], guides=[99.0, 100.0])
+        assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[], guides=[])
+        assert lad.status == "no_targets"
+        # Guides the map does not give are not "no guide beyond the trigger" (CLAUDE.md 3.7).
+        lad = rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[], guides=None)
+        assert lad.status == "guides_unavailable" and lad.source is None and lad.targets == ()
+
+    def test_a_ladder_refuses_a_price_that_is_not_finite(self):
+        with pytest.raises(ValueError):
+            rules.ladder_guides_on_blank("CALL", trigger=100.0, targets=[], guides=[101.0, math.nan])
+        with pytest.raises(ValueError):
+            rules.ladder_brief("CALL", trigger=math.nan, targets=[101.0], guides=None)
+
+    # The ladders of the reruns spec (docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md,
+    # Design 3).
+
+    def test_existing_rules_accept_and_ignore_the_new_keywords(self):
+        given = dict(levels=rules.level_set(SEVEN_LEVELS), ranges=[("PD 50%", 101.0, 100.0)], unspaced=[100.2, 100.4])
+        nothing = dict(levels=rules.LEVELS_UNAVAILABLE, ranges=None, unspaced=None)
+        cases = [("CALL", [101.0, 102.0], [100.5, 103.0]), ("CALL", [], [100.5, 103.0]), ("CALL", [], [99.0]),
+                 ("PUT", [], None), ("PUT", [99.0], [99.5]), ("PUT", [], [97.0, 99.5, 98.0, 96.0])]
+        for rule in ("brief-v1", "guides-on-blank-v1"):
+            for side, targets, guides in cases:
+                plain = _ladder(rule, side, trigger=100.0, targets=targets, guides=guides)
+                assert _ladder(rule, side, trigger=100.0, targets=targets, guides=guides, **given) == plain
+                assert _ladder(rule, side, trigger=100.0, targets=targets, guides=guides, **nothing) == plain
+                assert plain.rule == rule
+
+    def test_full_takes_every_level_strictly_beyond_the_trigger_nearest_first_with_no_cap(self):
+        assert rules.LADDER_FULL == "full-v1" and rules.LADDER_RULES["full-v1"] is rules.ladder_full
+        levels = rules.level_set(SEVEN_LEVELS)
+        lad = _ladder("full-v1", "CALL", trigger=100.0, targets=[101.0], levels=levels)
+        assert lad.rule == "full-v1" and lad.status == "ok" and lad.source == "levels"
+        assert lad.targets == (100.3, 101.0, 101.7, 102.4, 103.0, 104.5, 106.0)
+        # The PUT reading of the same list, from a trigger above it.
+        lad = _ladder("full-v1", "PUT", trigger=107.0, targets=[106.0], levels=levels)
+        assert lad.status == "ok" and lad.targets == (106.0, 104.5, 103.0, 102.4, 101.7, 101.0, 100.3)
+        # From a trigger inside the list each side takes the levels on its own side of it.
+        assert _ladder("full-v1", "CALL", trigger=102.0, targets=[102.4], levels=levels).targets == (
+            102.4, 103.0, 104.5, 106.0)
+        assert _ladder("full-v1", "PUT", trigger=102.0, targets=[101.7], levels=levels).targets == (101.7, 101.0, 100.3)
+        # The ladder is the level set's: a map target that is not a level of the set is not a rung,
+        # and the guides keyword is not read.
+        lad = _ladder("full-v1", "CALL", trigger=100.0, targets=[100.9, 105.0], guides=[100.6], levels=levels)
+        assert lad.targets == (100.3, 101.0, 101.7, 102.4, 103.0, 104.5, 106.0)
+
+    def test_full_leaves_out_a_level_at_the_triggers_cent(self):
+        levels = rules.level_set([("PDH", 138.09), ("PWH", 139.5), ("PDL", 137.0)])
+        # A map trigger that is not at a cent: the level a quarter of a cent beyond it is a rung.
+        assert _ladder("full-v1", "CALL", trigger=138.0875, targets=[], levels=levels).targets == (138.09, 139.5)
+        assert _ladder("full-v1", "CALL", trigger=138.09, targets=[], levels=levels).targets == (139.5,)
+        assert _ladder("full-v1", "PUT", trigger=138.09, targets=[], levels=levels).targets == (137.0,)
+        # A trigger that prints as the level's price and differs in its last binary digits is at it.
+        assert _ladder("full-v1", "CALL", trigger=138.09 - 1e-10, targets=[], levels=levels).targets == (139.5,)
+        assert _ladder("full-v1", "PUT", trigger=138.09 + 1e-10, targets=[], levels=levels).targets == (137.0,)
+
+    def test_full_trades_a_blank_side_and_names_it(self):
+        levels = rules.level_set(SEVEN_LEVELS)
+        blank = _ladder("full-v1", "CALL", trigger=102.0, targets=[], levels=levels)
+        assert blank.status == "ok" and blank.source == "levels-on-blank"
+        assert blank.targets == (102.4, 103.0, 104.5, 106.0)
+        given = _ladder("full-v1", "CALL", trigger=102.0, targets=[103.0], levels=levels)
+        assert given.status == "ok" and given.source == "levels" and given.targets == blank.targets
+
+    def test_full_is_no_targets_with_no_level_beyond_and_guides_unavailable_without_a_level_set(self):
+        levels = rules.level_set(SEVEN_LEVELS)
+        for targets in ([], [108.0]):
+            lad = _ladder("full-v1", "CALL", trigger=106.0, targets=targets, levels=levels)
+            assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+        assert _ladder("full-v1", "PUT", trigger=100.3, targets=[], levels=levels).status == "no_targets"
+        assert _ladder("full-v1", "CALL", trigger=100.0, targets=[], levels=rules.level_set([])).status == "no_targets"
+        # A level set given as unavailable is never read as "no level beyond the trigger",
+        # and the map's own targets do not stand in for it (CLAUDE.md 3.7).
+        for targets in ([], [101.0, 102.0]):
+            lad = _ladder("full-v1", "CALL", trigger=100.0, targets=targets, levels=rules.LEVELS_UNAVAILABLE)
+            assert lad.status == "guides_unavailable" and lad.source is None and lad.targets == ()
+
+    def test_full_refuses_a_call_without_a_level_set(self):
+        with pytest.raises(ValueError, match="full-v1"):
+            _ladder("full-v1", "CALL", trigger=100.0, targets=[101.0])
+        with pytest.raises(ValueError, match="full-v1"):
+            _ladder("full-v1", "CALL", trigger=100.0, targets=[], levels=None)
+        with pytest.raises(ValueError):
+            _ladder("full-v1", "CALL", trigger=math.nan, targets=[], levels=rules.level_set(SEVEN_LEVELS))
+
+    def test_nearest_first_puts_the_nearest_level_ahead_of_the_maps_targets_beyond_it(self):
+        assert rules.LADDER_NEAREST_FIRST == "nearest-first-v1"
+        assert rules.LADDER_RULES["nearest-first-v1"] is rules.ladder_nearest_first
+        levels = rules.level_set([("PDL", 99.0), ("PDO", 100.3), ("PDH", 101.0), ("PWH", 102.0)])
+        # 100.2 is inside the nearest level and 100.3 is at it: both are dropped. The targets that
+        # remain keep the map's prices (101.0875 is not at a cent) and the level set's other levels
+        # (101.0, 102.0) are not rungs.
+        lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[100.2, 100.3, 101.0875, 102.5], levels=levels)
+        assert lad.rule == "nearest-first-v1" and lad.status == "ok" and lad.source == "nearest-first"
+        assert lad.targets == (100.3, 101.0875, 102.5)
+        # A PUT mirrors it.
+        levels = rules.level_set([("PDH", 101.0), ("PDO", 99.7), ("PDL", 99.0)])
+        lad = _ladder("nearest-first-v1", "PUT", trigger=100.0, targets=[99.8, 98.9125, 97.0], levels=levels)
+        assert lad.source == "nearest-first" and lad.targets == (99.7, 98.9125, 97.0)
+        # The nearest level is the first strictly beyond the trigger: one at the trigger's cent is passed over.
+        levels = rules.level_set([("PDO", 100.0), ("PDH", 100.6)])
+        lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[100.4, 101.0], levels=levels)
+        assert lad.targets == (100.6, 101.0)
+        # The targets that remain are in the map's order.
+        lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[102.5, 101.0875], levels=levels)
+        assert lad.targets == (100.6, 102.5, 101.0875)
+
+    def test_nearest_first_is_the_maps_ladder_when_no_level_lies_beyond_the_trigger(self):
+        for levels in (rules.level_set([("PDL", 99.0), ("PDC", 100.0)]), rules.level_set([])):
+            lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[101.0875, 102.0], levels=levels)
+            assert lad.status == "ok" and lad.source == "nearest-first" and lad.targets == (101.0875, 102.0)
+
+    def test_nearest_first_is_no_targets_on_a_blank_side(self):
+        levels = rules.level_set(SEVEN_LEVELS)
+        for given in (levels, rules.LEVELS_UNAVAILABLE, None):
+            lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[], levels=given)
+            assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+        # A side with map targets needs the level set: unavailable is its own status, and a call
+        # without one is refused.
+        lad = _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[101.0], levels=rules.LEVELS_UNAVAILABLE)
+        assert lad.status == "guides_unavailable" and lad.source is None and lad.targets == ()
+        with pytest.raises(ValueError, match="nearest-first-v1"):
+            _ladder("nearest-first-v1", "CALL", trigger=100.0, targets=[101.0])
+
+    def test_brief_plus_guides_merges_the_guides_beyond_the_trigger_nearest_first(self):
+        assert rules.LADDER_BRIEF_PLUS_GUIDES == "brief-plus-guides-v1"
+        assert rules.LADDER_RULES["brief-plus-guides-v1"] is rules.ladder_brief_plus_guides
+        # 99.0 is behind the trigger and 100.0 is at it; 100.5 is given twice; 102.004 is added at its cent.
+        guides = [99.0, 100.0, 100.5, 102.004, 104.0, 100.5]
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0875, 103.0], guides=guides)
+        assert lad.rule == "brief-plus-guides-v1" and lad.status == "ok" and lad.source == "brief+guides"
+        # Five rungs: no cap. The map's targets keep the map's prices.
+        assert lad.targets == (100.5, 101.0875, 102.0, 103.0, 104.0)
+        lad = _ladder("brief-plus-guides-v1", "PUT", trigger=100.0, targets=[99.0], guides=[99.5, 98.0, 100.5])
+        assert lad.source == "brief+guides" and lad.targets == (99.5, 99.0, 98.0)
+        # It reads the guides it is given, never the level set.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0875, 103.0], guides=guides,
+                      levels=rules.LEVELS_UNAVAILABLE)
+        assert lad.targets == (100.5, 101.0875, 102.0, 103.0, 104.0)
+        # Guides that are given and hold none beyond the trigger leave the map's ladder.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0875, 103.0], guides=[99.0])
+        assert lad.status == "ok" and lad.source == "brief+guides" and lad.targets == (101.0875, 103.0)
+        with pytest.raises(ValueError):
+            _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0], guides=[102.0, math.nan])
+
+    def test_a_guide_at_a_map_targets_cent_is_not_a_second_rung_and_the_maps_price_is_kept(self):
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=138.0, targets=[139.0875, 140.5], guides=[139.09, 141.0])
+        assert lad.targets == (139.0875, 140.5, 141.0)
+        # Two guides at one cent are one rung.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=138.0, targets=[139.0875], guides=[141.004, 140.996])
+        assert lad.targets == (139.0875, 141.0)
+        # A guide a cent from a map target is its own rung.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=138.0, targets=[139.0875], guides=[139.08, 139.1])
+        assert lad.targets == (139.08, 139.0875, 139.1)
+
+    def test_a_guide_whose_cent_is_the_triggers_is_not_a_rung(self):
+        # The guide's cent is what is tested against the trigger, not the guide as given: 100.004
+        # is above a trigger of 100.0 and its cent, 100.0, is not, so it gives no rung. Testing
+        # the guide itself would put a rung at the trigger's own price.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0], guides=[100.004])
+        assert lad.status == "ok" and lad.source == "brief+guides" and lad.targets == (101.0,)
+        lad = _ladder("brief-plus-guides-v1", "PUT", trigger=100.0, targets=[99.0], guides=[99.996])
+        assert lad.targets == (99.0,)
+        # A guide whose cent is a cent beyond the trigger is a rung at that cent.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0], guides=[100.006])
+        assert lad.targets == (100.01, 101.0)
+
+    def test_brief_plus_guides_is_no_targets_on_a_blank_side_and_guides_unavailable_without_guides(self):
+        for guides in ([100.5, 102.0], None):
+            lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[], guides=guides)
+            assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+        # Guides the map does not give are not "no guide beyond the trigger" (CLAUDE.md 3.7):
+        # the map's own ladder does not stand in for the merged one.
+        lad = _ladder("brief-plus-guides-v1", "CALL", trigger=100.0, targets=[101.0, 102.0], guides=None)
+        assert lad.status == "guides_unavailable" and lad.source is None and lad.targets == ()
+
+    def test_brief_plus_mids_adds_each_range_midpoint_beyond_the_trigger_at_the_cent(self):
+        assert rules.LADDER_BRIEF_PLUS_MIDS == "brief-plus-mids-v1"
+        assert rules.LADDER_RULES["brief-plus-mids-v1"] is rules.ladder_brief_plus_mids
+        # Midpoints 100.25, 101.5025 (101.5 at the cent), 105.0 and 99.7, the last behind the trigger.
+        ranges = [("PD 50%", 101.0, 99.5), ("PW 50%", 103.005, 100.0), ("PM 50%", 106.0, 104.0),
+                  ("premarket 50%", 100.4, 99.0)]
+        lad = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875, 104.0], ranges=ranges)
+        assert lad.rule == "brief-plus-mids-v1" and lad.status == "ok" and lad.source == "brief+mids"
+        assert lad.targets == (100.25, 101.0875, 101.5, 104.0, 105.0)
+        # It reads neither the guides nor the level set.
+        again = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875, 104.0], ranges=ranges,
+                        guides=[100.6, 102.0], levels=rules.LEVELS_UNAVAILABLE)
+        assert again == lad
+        # A PUT mirrors it: 99.75 is beyond its trigger and 102.0 is behind it.
+        lad = _ladder("brief-plus-mids-v1", "PUT", trigger=100.0, targets=[99.0],
+                      ranges=[("PD 50%", 100.5, 99.0), ("PW 50%", 103.0, 101.0)])
+        assert lad.targets == (99.75, 99.0)
+        # A midpoint at a map target's cent is not a second rung, and a midpoint at the trigger is none.
+        lad = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875],
+                      ranges=[("PD 50%", 102.0, 100.175), ("PW 50%", 101.0, 99.0)])
+        assert lad.targets == (101.0875,)
+        # Ranges that are given and hold no midpoint beyond the trigger leave the map's ladder.
+        lad = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875, 104.0], ranges=[])
+        assert lad.status == "ok" and lad.source == "brief+mids" and lad.targets == (101.0875, 104.0)
+
+    def test_brief_plus_mids_leaves_out_a_range_with_a_missing_end(self):
+        complete = [("PD 50%", 101.0, 99.5), ("PM 50%", 106.0, 104.0)]
+        missing = [("PD 50%", 101.0, 99.5), ("PW 50%", 103.0, None), ("PM 50%", 106.0, 104.0),
+                   ("premarket 50%", None, 100.2), ("PQ 50%", None, None)]
+        without = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875, 104.0], ranges=complete)
+        lad = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0875, 104.0], ranges=missing)
+        # Never an estimate from the one end the map does carry (103.0, 100.2): the ladder is the
+        # one built without those ranges.
+        assert lad == without and lad.targets == (100.25, 101.0875, 104.0, 105.0)
+        # An end that is given and is not a price is refused, not left out.
+        with pytest.raises(ValueError):
+            _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0], ranges=[("PD 50%", math.nan, 99.5)])
+
+    def test_brief_plus_mids_is_no_targets_on_a_blank_side_and_refuses_a_call_without_ranges(self):
+        ranges = [("PD 50%", 101.0, 99.5), ("PM 50%", 106.0, 104.0)]
+        lad = _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[], ranges=ranges)
+        assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+        with pytest.raises(ValueError, match="brief-plus-mids-v1"):
+            _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0])
+        with pytest.raises(ValueError, match="brief-plus-mids-v1"):
+            _ladder("brief-plus-mids-v1", "CALL", trigger=100.0, targets=[101.0], ranges=None)
+
+    def test_builder_unspaced_takes_targets_unspaced_in_the_maps_order(self):
+        assert rules.LADDER_BUILDER_UNSPACED == "builder-unspaced-v1"
+        assert rules.LADDER_RULES["builder-unspaced-v1"] is rules.ladder_builder_unspaced
+        unspaced = [100.4, 101.0, 101.3875, 103.0]
+        lad = _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=[101.0, 103.0], unspaced=unspaced)
+        assert lad.rule == "builder-unspaced-v1" and lad.status == "ok" and lad.source == "unspaced"
+        # Four rungs at the map's prices: no cap, no rounding.
+        assert lad.targets == (100.4, 101.0, 101.3875, 103.0)
+        # The map's order is kept as given, and neither the guides nor the level set is read.
+        lad = _ladder("builder-unspaced-v1", "PUT", trigger=100.0, targets=[99.0], unspaced=[99.0, 99.6, 98.2],
+                      guides=[99.8], levels=rules.LEVELS_UNAVAILABLE)
+        assert lad.source == "unspaced" and lad.targets == (99.0, 99.6, 98.2)
+        with pytest.raises(ValueError):
+            _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=[101.0], unspaced=[100.4, math.inf])
+
+    def test_builder_unspaced_trades_a_blank_side_with_a_rung_and_is_no_targets_when_empty(self):
+        lad = _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=[], unspaced=[100.4])
+        assert lad.status == "ok" and lad.source == "unspaced-on-blank" and lad.targets == (100.4,)
+        for targets in ([], [101.0]):
+            lad = _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=targets, unspaced=[])
+            assert lad.status == "no_targets" and lad.source is None and lad.targets == ()
+
+    def test_builder_unspaced_refuses_a_map_without_the_key_by_name(self):
+        for targets in ([], [101.0, 102.0]):
+            with pytest.raises(ValueError, match="builder-unspaced-v1.*targets_unspaced"):
+                _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=targets)
+            with pytest.raises(ValueError, match="builder-unspaced-v1.*targets_unspaced"):
+                _ladder("builder-unspaced-v1", "CALL", trigger=100.0, targets=targets, unspaced=None)
+
+
+# --- 1d. The level set and the trigger rules -------------------------------
+# Spec: docs/superpowers/specs/2026-12-12-feat-strat-001-level-study-reruns.md (Design 1 and 2).
+
+NEAREST_RULES = ("nearest-any-v1", "nearest-any-floored-v1", "nearest-structural-v1")
+
+# One written list around a reference of 100.0; the nearest level each way is 100.4 and 99.6.
+WRITTEN_LEVELS = (("PDL", 98.0), ("PWL", 99.2), ("PDO", 99.6), ("PDC", 100.4), ("PDH", 101.0), ("PWH", 102.5))
+
+
+def _trigger(rule: str, side: str, levels, *, reference=100.0, atr=2.0, map_trigger=None,
+             map_stop=None) -> rules.Trigger:
+    return rules.TRIGGER_RULES[rule](side, reference=reference, atr=atr, levels=levels,
+                                     map_trigger=map_trigger, map_stop=map_stop)
+
+
+class TestLevelSet:
+    def test_rounds_each_price_to_the_cent_and_orders_lowest_first(self):
+        ls = rules.level_set([("PDH", 101.2349), ("PDL", 99.0061), ("PDC", 100.5)])
+        assert ls.status == "ok"
+        assert ls.levels == ((99.01, ("PDL",)), (100.5, ("PDC",)), (101.23, ("PDH",)))
+        assert all(price == round(price, 2) for price, _names in ls.levels)
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            ls.status = "guides_unavailable"
+        assert rules.level_set([]) == rules.LevelSet("ok", ())
+        assert rules.LEVELS_UNAVAILABLE == rules.LevelSet("guides_unavailable", ())
+        assert rules.LEVEL_TOLERANCE == 1e-9
+
+    def test_a_price_at_half_a_cent_takes_the_cent_round_gives_its_binary_value(self):
+        # The cent is Python's round(value, 2) on the float, as the record's script took it.
+        # 725.665 is stored as 725.66499999..., so it is 725.66, where rounding the decimal text
+        # half up would give 725.67; 725.675 is stored as 725.67499999... and is 725.67, not 725.68.
+        ls = rules.level_set([("PDH", 725.665), ("PWH", 725.675)])
+        assert ls.levels == ((725.66, ("PDH",)), (725.67, ("PWH",)))
+        assert round(725.665, 2) == 725.66 and round(725.675, 2) == 725.67
+        # So a level a written half cent above another level's cent shares that cent with it.
+        ls = rules.level_set([("PDH", 725.665), ("PWO", 725.66)])
+        assert ls.levels == ((725.66, ("PDH", "PWO")),)
+
+    def test_two_names_at_one_cent_are_one_level_with_both_names(self):
+        ls = rules.level_set([("PWO", 99.996), ("PDH", 100.004)])
+        assert ls.levels == ((100.0, ("PDH", "PWO")),)
+        # A name given twice at one cent is one name; the names are sorted whatever the order given.
+        ls = rules.level_set([("PWO", 100.0), ("PDH", 100.004), ("PWO", 99.996), ("CWO", 100.0)])
+        assert ls.levels == ((100.0, ("CWO", "PDH", "PWO")),)
+        # A cent apart is two levels.
+        ls = rules.level_set([("PDH", 100.004), ("PWO", 100.006)])
+        assert ls.levels == ((100.0, ("PDH",)), (100.01, ("PWO",)))
+
+    def test_refuses_a_non_finite_price_or_an_empty_name(self):
+        for price in (math.nan, math.inf, -math.inf, None):
+            with pytest.raises(ValueError):
+                rules.level_set([("PDH", 100.0), ("PDL", price)])
+        for name in ("", None):
+            with pytest.raises(ValueError):
+                rules.level_set([("PDH", 100.0), (name, 99.0)])
+        # A status that is neither of the two is not a level set, and an unavailable set holds no level.
+        with pytest.raises(ValueError):
+            rules.LevelSet("unknown", ())
+        with pytest.raises(ValueError):
+            rules.LevelSet("guides_unavailable", ((100.0, ("PDH",)),))
+
+
+class TestTriggerRules:
+    def test_rule_versions_and_registration(self):
+        assert rules.TRIGGER_BRIEF == "brief-trigger-v1"
+        assert rules.TRIGGER_NEAREST_ANY == "nearest-any-v1"
+        assert rules.TRIGGER_NEAREST_ANY_FLOORED == "nearest-any-floored-v1"
+        assert rules.TRIGGER_NEAREST_STRUCTURAL == "nearest-structural-v1"
+        assert set(rules.TRIGGER_RULES) == {"brief-trigger-v1", "nearest-any-v1", "nearest-any-floored-v1",
+                                            "nearest-structural-v1"}
+        assert rules.PARAMS["trigger_min_atr"] == 0.10
+        levels = rules.level_set(WRITTEN_LEVELS)
+        for name in rules.TRIGGER_RULES:
+            assert _trigger(name, "CALL", levels, map_trigger=100.5, map_stop=99.5).rule == name
+
+    def test_brief_trigger_returns_the_maps_trigger_and_stop_unchanged(self):
+        levels = rules.level_set(WRITTEN_LEVELS)
+        t = _trigger("brief-trigger-v1", "CALL", levels, map_trigger=138.0875, map_stop=137.4321)
+        # Not rounded to the cent, and not the nearest level of the set.
+        assert t.status == "ok" and t.trigger == 138.0875 and t.stop == 137.4321 and t.names == ()
+        # It reads neither the level set, the reference nor the ATR.
+        t = _trigger("brief-trigger-v1", "PUT", rules.LEVELS_UNAVAILABLE, reference=None, atr=None,
+                     map_trigger=138.0875, map_stop=139.5)
+        assert t.status == "ok" and t.trigger == 138.0875 and t.stop == 139.5 and t.names == ()
+        t = _trigger("brief-trigger-v1", "CALL", None, map_trigger=138.0875, map_stop=137.0)
+        assert t.status == "ok" and t.trigger == 138.0875
+        # A map with no trigger for the side.
+        t = _trigger("brief-trigger-v1", "CALL", levels, map_trigger=None, map_stop=137.0)
+        assert t.status == "no_trigger" and t.trigger is None and t.stop == 137.0 and t.names == ()
+        assert _trigger("brief-trigger-v1", "CALL", levels, map_trigger=math.nan, map_stop=137.0).status == "no_trigger"
+        # A map with a trigger and no stop is still ok: the stop rule is where such a side is skipped.
+        t = _trigger("brief-trigger-v1", "CALL", levels, map_trigger=138.0875, map_stop=None)
+        assert t.status == "ok" and t.trigger == 138.0875 and t.stop is None
+
+    def test_nearest_any_takes_the_nearest_level_strictly_beyond_the_reference_each_way(self):
+        levels = rules.level_set(WRITTEN_LEVELS)
+        call = _trigger("nearest-any-v1", "CALL", levels)
+        assert call.status == "ok" and call.trigger == 100.4 and call.stop == 99.6 and call.names == ("PDC",)
+        put = _trigger("nearest-any-v1", "PUT", levels)
+        assert put.status == "ok" and put.trigger == 99.6 and put.stop == 100.4 and put.names == ("PDO",)
+        # The map's own trigger and stop are not read.
+        again = _trigger("nearest-any-v1", "CALL", levels, map_trigger=101.0, map_stop=98.0)
+        assert (again.trigger, again.stop) == (100.4, 99.6)
+        # The reference is where the distances are measured from.
+        moved = _trigger("nearest-any-v1", "CALL", levels, reference=100.7)
+        assert (moved.trigger, moved.stop, moved.names) == (101.0, 100.4, ("PDH",))
+
+    def test_a_level_exactly_at_the_reference_is_neither_trigger_nor_stop(self):
+        levels = rules.level_set([("PDL", 99.5), ("PDC", 100.0), ("PDH", 100.5)])
+        for rule in ("nearest-any-v1", "nearest-structural-v1"):
+            call = _trigger(rule, "CALL", levels)
+            assert (call.status, call.trigger, call.stop) == ("ok", 100.5, 99.5), rule
+            put = _trigger(rule, "PUT", levels)
+            assert (put.status, put.trigger, put.stop) == ("ok", 99.5, 100.5), rule
+        # A reference that prints as the level's price and differs in its last binary digits is at it.
+        call = _trigger("nearest-any-v1", "CALL", levels, reference=100.0 + 1e-10)
+        assert (call.trigger, call.stop) == (100.5, 99.5)
+        call = _trigger("nearest-any-v1", "CALL", levels, reference=100.0 - 1e-10)
+        assert (call.trigger, call.stop) == (100.5, 99.5)
+        # A reference a real distance from the level is not: 100.0 is then the CALL's stop.
+        call = _trigger("nearest-any-v1", "CALL", levels, reference=100.004)
+        assert (call.trigger, call.stop) == (100.5, 100.0)
+
+    def test_names_at_the_trigger_are_every_name_at_its_cent(self):
+        levels = rules.level_set([("PDC", 100.401), ("CWO", 100.399), ("PDH", 101.0), ("PDO", 99.6), ("PMK_L", 99.6)])
+        call = _trigger("nearest-any-v1", "CALL", levels)
+        assert call.trigger == 100.4 and call.names == ("CWO", "PDC")
+        put = _trigger("nearest-any-v1", "PUT", levels)
+        assert put.trigger == 99.6 and put.names == ("PDO", "PMK_L")
+        # The names are the trigger's, never the stop's.
+        assert call.stop == 99.6 and "PDO" not in call.names
+
+    def test_floored_leaves_out_a_level_exactly_trigger_min_atr_from_the_reference(self):
+        # 0.10 ATR of 3.30 is 0.33 in decimal. In binary 250.33 - 250.00 is 0.3300000000000125,
+        # which a bare ">" puts beyond the line: the rule's price tolerance is what keeps it out.
+        assert 250.33 - 250.00 > 0.10 * 3.30 and 250.00 - 249.67 > 0.10 * 3.30
+        levels = rules.level_set([("PDL", 249.66), ("PWL", 249.67), ("PDH", 250.33), ("PWH", 250.34)])
+        call = _trigger("nearest-any-floored-v1", "CALL", levels, reference=250.00, atr=3.30)
+        assert (call.status, call.trigger, call.stop, call.names) == ("ok", 250.34, 249.66, ("PWH",))
+        put = _trigger("nearest-any-floored-v1", "PUT", levels, reference=250.00, atr=3.30)
+        assert (put.status, put.trigger, put.stop, put.names) == ("ok", 249.66, 250.34, ("PDL",))
+        # The same list without the minimum distance.
+        call = _trigger("nearest-any-v1", "CALL", levels, reference=250.00, atr=3.30)
+        assert (call.trigger, call.stop) == (250.33, 249.67)
+        put = _trigger("nearest-any-v1", "PUT", levels, reference=250.00, atr=3.30)
+        assert (put.trigger, put.stop) == (249.67, 250.33)
+        # The minimum distance scales with the ATR: at an ATR of 3.20 the line is 0.32 and 250.33 is beyond it.
+        call = _trigger("nearest-any-floored-v1", "CALL", levels, reference=250.00, atr=3.20)
+        assert (call.trigger, call.stop) == (250.33, 249.67)
+
+    def test_structural_reads_only_prior_period_high_low_and_close_names(self):
+        others = ("PMK_H", "PMK_L", "PDO", "CWH", "parent_bar_high", "GAP_H_2026-01-05", "ATR guide")
+        for name in ("PDH", "PWL", "PMC", "PQH", "PYC"):
+            levels = rules.level_set([(name, 101.0), ("PDO", 100.5), ("PDL", 99.0)])
+            t = _trigger("nearest-structural-v1", "CALL", levels)
+            assert (t.status, t.trigger, t.names) == ("ok", 101.0, (name,)), name
+        for name in others:
+            levels = rules.level_set([(name, 100.5), (name, 99.5)])
+            t = _trigger("nearest-structural-v1", "CALL", levels)
+            assert (t.status, t.trigger, t.stop) == ("no_trigger", None, None), name
+            assert _trigger("nearest-any-v1", "CALL", levels).trigger == 100.5
+        # Each way, the nearer levels that carry no structural name are passed over.
+        pairs = [(name, round(100.1 + 0.1 * i, 2)) for i, name in enumerate(others)] + [("PDH", 100.9)]
+        pairs += [("PMK_L", 99.9), ("ATR guide", 99.8), ("PDO", 99.7), ("PWL", 99.3)]
+        levels = rules.level_set(pairs)
+        call = _trigger("nearest-structural-v1", "CALL", levels)
+        assert (call.status, call.trigger, call.stop, call.names) == ("ok", 100.9, 99.3, ("PDH",))
+        put = _trigger("nearest-structural-v1", "PUT", levels)
+        assert (put.status, put.trigger, put.stop, put.names) == ("ok", 99.3, 100.9, ("PWL",))
+        assert _trigger("nearest-any-v1", "CALL", levels).trigger == 100.1
+        # A cent shared by a structural name and another name is structural, and every name is kept.
+        levels = rules.level_set([("PDO", 100.5), ("PDC", 100.5), ("PDH", 101.0), ("PDL", 99.0)])
+        t = _trigger("nearest-structural-v1", "CALL", levels)
+        assert (t.trigger, t.names) == (100.5, ("PDC", "PDO"))
+
+    def test_no_trigger_no_stop_and_guides_unavailable(self):
+        below = rules.level_set([("PDL", 98.0), ("PDC", 99.0)])
+        t = _trigger("nearest-any-v1", "CALL", below)
+        # No level beyond the reference: no trigger. The stop there is, is still returned.
+        assert (t.status, t.trigger, t.stop, t.names) == ("no_trigger", None, 99.0, ())
+        t = _trigger("nearest-any-v1", "PUT", below)
+        assert (t.status, t.trigger, t.stop, t.names) == ("no_stop", 99.0, None, ("PDC",))
+        above = rules.level_set([("PDH", 101.0)])
+        t = _trigger("nearest-any-v1", "CALL", above)
+        assert (t.status, t.trigger, t.stop, t.names) == ("no_stop", 101.0, None, ("PDH",))
+        for rule in NEAREST_RULES:
+            t = _trigger(rule, "CALL", rules.level_set([]))
+            assert (t.status, t.trigger, t.stop, t.names) == ("no_trigger", None, None, ()), rule
+        # Under the minimum distance a level inside it is no level: 0.10 ATR of 2.0 is 0.20.
+        near = rules.level_set([("PDH", 100.15), ("PDL", 99.0)])
+        t = _trigger("nearest-any-floored-v1", "CALL", near)
+        assert (t.status, t.trigger, t.stop) == ("no_trigger", None, 99.0)
+        assert _trigger("nearest-any-v1", "CALL", near).status == "ok"
+        # A level set given as unavailable is never a trigger, whatever the map's own trigger is.
+        for rule in NEAREST_RULES:
+            for side in ("CALL", "PUT"):
+                t = _trigger(rule, side, rules.LEVELS_UNAVAILABLE, map_trigger=101.0, map_stop=99.0)
+                assert (t.rule, t.status, t.trigger, t.stop, t.names) == (rule, "guides_unavailable", None, None, ())
+
+    @pytest.mark.parametrize("rule", NEAREST_RULES)
+    def test_the_call_stop_is_the_put_trigger_under_the_same_rule(self, rule):
+        pairs = [("PDL", 98.0), ("PWL", 99.2), ("PDO", 99.6), ("ATR guide", 99.95), ("PMK_H", 100.05),
+                 ("PDC", 100.4), ("PDH", 101.0), ("PWH", 102.5)]
+        levels = rules.level_set(pairs)
+        call, put = _trigger(rule, "CALL", levels), _trigger(rule, "PUT", levels)
+        assert call.status == "ok" and put.status == "ok"
+        assert call.stop == put.trigger and put.stop == call.trigger
+        expected = {"nearest-any-v1": (100.05, 99.95), "nearest-any-floored-v1": (100.4, 99.6),
+                    "nearest-structural-v1": (100.4, 99.2)}[rule]
+        assert (call.trigger, call.stop) == expected
+
+    def test_refuses_a_missing_reference_or_atr(self):
+        levels = rules.level_set(WRITTEN_LEVELS)
+        for rule in NEAREST_RULES:
+            for reference in (None, math.nan, math.inf):
+                with pytest.raises(ValueError):
+                    _trigger(rule, "CALL", levels, reference=reference)
+            for atr in (None, math.nan, math.inf, 0.0, -1.0):
+                with pytest.raises(ValueError):
+                    _trigger(rule, "CALL", levels, atr=atr)
+            # A nearest rule called without a level set is a caller's error, not an unavailable set.
+            with pytest.raises(ValueError):
+                _trigger(rule, "CALL", None)
+            with pytest.raises(ValueError):
+                _trigger(rule, "LONG", levels)
+            # An unavailable set is answered before the reference or the ATR is read.
+            assert _trigger(rule, "CALL", rules.LEVELS_UNAVAILABLE, reference=None, atr=None).status == "guides_unavailable"
 
 
 # ─── 2. Filter: day-type-v1 ────────────────────────────────────────────────
@@ -322,6 +1155,25 @@ class TestExits:
         assert t.r == pytest.approx(1.0) and t.exit_reason == "target"
         h = _run("hold-v1", rows, "PUT", fill_bar=5, fill=100.0, stop=101.0, targets=[99.0, 98.0])
         assert h.exit_reason == "close" and h.r == pytest.approx(0.1) and h.mfe == pytest.approx(98.8)
+
+    def test_ratchet_on_a_six_rung_ladder_moves_the_stop_to_the_fill_then_to_the_rung_before(self):
+        # fill 100, stop 99, rungs 101 to 106. Session k: the fill bar (5), then k bars that each
+        # touch one more rung (bar 5 + j touches rung j and no further), then a bar that falls
+        # through every stop below it.
+        ladder = [101.0, 102.0, 103.0, 104.0, 105.0, 106.0]
+        for k in range(1, 7):
+            rows = _flat(5, 100.0) + [(100.0, 100.2, 99.9, 100.0)]
+            rows += [(99.0 + j, 100.1 + j, 98.95 + j, 100.0 + j) for j in range(1, k + 1)]
+            rows += [(100.0 + k, 100.0 + k, 95.0, 95.5)] + _flat(3, 95.5)
+            x = _run("ratchet-v1", rows, "CALL", fill_bar=5, fill=100.0, stop=99.0, targets=ladder)
+            # The stop is at the fill once rung 1 is touched and at rung k-1 once rung k is.
+            expected = 100.0 if k == 1 else ladder[k - 2]
+            assert x.exit_reason == "ratchet_stop" and x.max_rung == k, k
+            assert x.exit_price == pytest.approx(expected) and x.r == pytest.approx(expected - 100.0), k
+            assert x.exit_bar == 6 + k, k
+            # The original stop holds the same session to the falling bar and takes the full loss.
+            h = _run("hold-v1", rows, "CALL", fill_bar=5, fill=100.0, stop=99.0, targets=ladder)
+            assert h.exit_reason == "stop" and h.exit_price == pytest.approx(99.0) and h.max_rung == k, k
 
     def test_exit_fields(self):
         rows = _flat(5, 100.0) + _flat(3, 100.2)
@@ -1180,9 +2032,10 @@ class TestRecordTrades:
 
 def test_touch_source(tmp_path):
     """The rules read touch_high and touch_low only; the command fills them from the stored high
-    and low under --touch raw, the one value --touch accepts, and records the source and the
-    flagged bar-side count (0 under raw) on every row. The clean-bar source arrives with the
-    experiment spec that needs it, so the command neither imports nor accepts it."""
+    and low under --touch raw and records the source and the flagged bar-side count (0 under
+    raw) on every row. The clean-bar source is the variants spec's: touch-extremes-v1, read from
+    lib.bar_prints.touch_extremes and from nowhere else (its tests are in
+    tests/scripts/test_level_study_trades.py)."""
     source = (REPO / "lib" / "playbook_rules.py").read_text()
     tree = ast.parse(source)
     offenders = []
@@ -1204,20 +2057,21 @@ def test_touch_source(tmp_path):
     raw, raw_flagged = trades.touch_columns(bars, "raw")
     assert raw["touch_high"].equals(bars["high"]) and raw["touch_low"].equals(bars["low"])
     assert raw_flagged == 0
-    assert trades.TOUCH_SOURCES == ("raw",)
+    assert trades.TOUCH_SOURCES == ("raw", "touch-extremes-v1")
     for other in ("touch-extremes", "clipped"):
         with pytest.raises(ValueError):
             trades.touch_columns(bars, other)
 
-    # The command reaches for no clean-bar helper: no import of lib.bar_prints, no touch_extremes.
+    # The command's one clean-bar helper is lib.bar_prints.touch_extremes: it imports nothing else
+    # from that module but the rule's version, and judges no bar itself.
     command = ast.parse((REPO / "scripts" / "analysis" / "level_study" / "trades.py").read_text())
+    imported = sorted(a.name for n in ast.walk(command) if isinstance(n, ast.ImportFrom)
+                      and "bar_prints" in (n.module or "") for a in n.names)
+    assert imported == ["TOUCH_RULE_VERSION", "touch_extremes"], imported
     reaches = [n.lineno for n in ast.walk(command)
-               if (isinstance(n, ast.ImportFrom) and ("bar_prints" in (n.module or "")
-                                                     or any(a.name == "bar_prints" for a in n.names)))
-               or (isinstance(n, ast.Import) and any("bar_prints" in a.name for a in n.names))
-               or (isinstance(n, ast.Attribute) and n.attr == "touch_extremes")
-               or (isinstance(n, ast.Name) and n.id == "touch_extremes")
-               or (isinstance(n, ast.Constant) and n.value == "touch-extremes")]
+               if (isinstance(n, ast.Import) and any("bar_prints" in a.name for a in n.names))
+               or (isinstance(n, (ast.Attribute, ast.Name))
+                   and getattr(n, "attr", getattr(n, "id", None)) in ("isolated_prints", "print_geometry"))]
     assert reaches == [], reaches
 
     common = ["--maps", str(FIXTURES / "maps"), "--bars-dir", str(FIXTURES / "bars"),

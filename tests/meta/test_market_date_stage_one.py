@@ -305,7 +305,9 @@ STAYS: dict[str, dict[str, list[str]]] = {
     },
     "gcp/signal_monitor.py": {
         "host-today": [
-            'SignalMonitor._check_exits::datetime.now()',
+            # SignalMonitor._check_exits::datetime.now() stayed here until the
+            # exit clock moved to self._now() (FEAT-SIGNAL-001 replayable
+            # signal exits, issue #873), which left 30 of the 31.
             'SignalMonitor._evaluate_strategies_for_bar::datetime.now()',
             'SignalMonitor.fire_alert::datetime.utcnow()',
         ],
@@ -404,7 +406,7 @@ def test_the_lists_are_the_spec_s():
     assert _count(STAGE_ONE, "sql-utc-date") == 7
     assert {rule for rules in STAGE_ONE.values() for rule in rules} == {"host-today", "sql-utc-date"}
 
-    assert sum(_flat(STAYS).values()) == 31
+    assert sum(_flat(STAYS).values()) == 30      # 31 less _check_exits' clock, above
     assert len(STAYS) == 12
     assert set(STAYS) <= set(STAGE_ONE)
 

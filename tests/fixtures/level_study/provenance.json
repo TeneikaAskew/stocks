@@ -69,5 +69,104 @@
   "source": "the level study record's census-IWM.jsonl (scratch census.py run, 09:25 cap, docs/research/2026-11-29-intraday-brief-level-study), its lines for 2026-10-28, 2026-11-04 and 2026-11-17 copied verbatim",
   "source_sha256": "48815482729b83d432a6e0a7e443325a816815813835b82cc43cf19a57de5e18",
   "test": "tests/scripts/test_level_study_maps.py::test_verified_days_equal_the_census"
+ },
+ "record_outputs": {
+  "read_on": "2026-12-12",
+  "source": "the level study record's archived output files, read as data with pandas (python3 -I); no archived script was run, imported or copied, and no value was recomputed",
+  "archive": "level-study-session-scratch-2026-12-08.tar.gz",
+  "archive_sha256": "130c345d779af4a37fa24c0b8f0a45f8564c07f6d4a61b4102633b6a6bd33cf7",
+  "member_dir": "wf/",
+  "source_sha256": {
+   "trigdefs-clean-min0.10-IWM.csv": "0ed41a07b84cc11fb971bd425a2dcbb7980f46f080eb894588e36cadb47b897f",
+   "trigdefs-clean-min0.10-QQQ.csv": "9b0e1b42055d587b25dc8f65d2d917aa3f0e4b21dac7b66ad643a46bfb16996c",
+   "trigdefs-clean-min0.10-SPY.csv": "884fc4cd2ca81054b047c226c8a1a3d03d62db094d52f3a3d364927c45d818e4",
+   "exp3-struct-ladders2-IWM.csv": "bc4a82a8746063c952123a226aace2d56778e443e7cfae889be99206d803a05b",
+   "exp3-struct-ladders2-QQQ.csv": "497b5e37cb10a248163027fcfbefff536bd9797b7bfcb0f32a4c04cd0b1f84f5",
+   "exp3-struct-ladders2-SPY.csv": "2819092de703bacc28732dde61a8a09f0a21b21fa17dd5dd8608c883e195e7f2",
+   "exp3-struct-reentry-IWM.csv": "3f820cc36f145566e2fbb43c8ddaf6ceae67a5a65be990f9d96334e0c05909cc",
+   "exp3-struct-reentry-QQQ.csv": "155bd6a2a7452efe283bb58bd59d3ef6dd32986352f726c59e0884c72701d116",
+   "exp3-struct-reentry-SPY.csv": "9f6b807cb183604a5650690dc2ee59f3157ff2ed4d67d620da554cff1f6fb5b3"
+  },
+  "final": "(~opp_printed_before) & (entry_min <= 120) & ~((entry_min > 60) & (range_so_far_atr < 0.5))",
+  "write": "pandas DataFrame.to_csv(index=False, float_format='%.10g', lineterminator='\\n') after the '#' comment lines; integer columns are written as integers; ASCII; the float format keeps ten significant digits, which is the only rounding (trigger and stop of record-e3-prices.csv are unchanged by it)",
+  "fixtures": {
+   "record-e3-prices.csv": {
+    "sha256": "752e72141eb07eba7491e1679da32f5d3f1f3598132d6816c60a1424bcef5fce",
+    "rows": 54724,
+    "rows_by_rule": {
+     "nearest-any-v1": 14014,
+     "nearest-any-floored-v1": 13992,
+     "nearest-structural-v1": 13286,
+     "brief-trigger-v1": 13432
+    },
+    "columns": [
+     "symbol",
+     "day",
+     "side",
+     "rule",
+     "trigger",
+     "stop",
+     "n_rungs"
+    ],
+    "source_files": [
+     "trigdefs-clean-min0.10-IWM.csv",
+     "trigdefs-clean-min0.10-QQQ.csv",
+     "trigdefs-clean-min0.10-SPY.csv"
+    ],
+    "cut": "Read the three trigdefs-clean-min0.10-<T>.csv (T = IWM, QQQ, SPY) with pandas, day as text. Keep the rows whose variant is 'N1 nearest any', 'N2 nearest any >=0.10 ATR', 'N3 nearest structural' or 'P1 prod trigger, full ladder' (the variant 'P0 production' is left out). The source holds one row per entry type for a side and variant; trigger, stop and n_rungs are constant within each (symbol, day, side, variant) (asserted, with none of them empty), so the first row of each key is kept. Columns symbol, day, side, rule, trigger, stop, n_rungs, with rule = nearest-any-v1 for N1, nearest-any-floored-v1 for N2, nearest-structural-v1 for N3 and brief-trigger-v1 for P1. No other column is read and no value is computed.",
+    "sort": "symbol, day, side ascending as text, then rule in the order nearest-any-v1, nearest-any-floored-v1, nearest-structural-v1, brief-trigger-v1"
+   },
+   "record-e13-ladders.csv": {
+    "sha256": "e65a0a85e77915fe6e91118d8773ec44faec472b126d972de2223862570dc039",
+    "rows": 12384,
+    "rows_by_rule": {
+     "nearest-first-v1": 4128,
+     "brief-plus-guides-v1": 4128,
+     "brief-plus-mids-v1": 4128
+    },
+    "columns": [
+     "symbol",
+     "day",
+     "side",
+     "rule",
+     "entry_min",
+     "risk_atr",
+     "ratchet_r",
+     "max_rung"
+    ],
+    "source_files": [
+     "exp3-struct-ladders2-IWM.csv",
+     "exp3-struct-ladders2-QQQ.csv",
+     "exp3-struct-ladders2-SPY.csv"
+    ],
+    "cut": "Read the three exp3-struct-ladders2-<T>.csv with pandas, day as text. final is the row's own (~opp_printed_before) & (entry_min <= 120) & ~((entry_min > 60) & (range_so_far_atr < 0.5)). Keep the rows with final, attempt == 1 and ladder in 'hybrid', 'spaced+guides', 'spaced+sess50', and of those only the rows whose (symbol, day, side) is a key of the rows with ladder == 'spaced', attempt == 1 and final (4,128 keys). Columns symbol, day, side, rule, entry_min, risk_atr, ratchet_r, max_rung, with rule = nearest-first-v1 for hybrid, brief-plus-guides-v1 for spaced+guides and brief-plus-mids-v1 for spaced+sess50, and ratchet_r the source's ratchet column. No value is computed.",
+    "sort": "symbol, day, side ascending as text, then rule in the order nearest-first-v1, brief-plus-guides-v1, brief-plus-mids-v1"
+   },
+   "record-e8-second-attempts.csv": {
+    "sha256": "f400f59bf3824b37ef0d5127a126250dda3d352a45d59f990e20b63d8c81710c",
+    "rows": 108,
+    "rows_after_a_first_attempt_at_or_below_minus_0.999": 78,
+    "columns": [
+     "symbol",
+     "day",
+     "side",
+     "entry_min",
+     "risk_atr",
+     "ratchet_r",
+     "max_rung",
+     "first_entry_min",
+     "first_ratchet_r",
+     "first_max_rung",
+     "first_exit_bar"
+    ],
+    "source_files": [
+     "exp3-struct-reentry-IWM.csv",
+     "exp3-struct-reentry-QQQ.csv",
+     "exp3-struct-reentry-SPY.csv"
+    ],
+    "cut": "Read the three exp3-struct-reentry-<T>.csv with pandas, day as text. final is the row's own (~opp_printed_before) & (entry_min <= 120) & ~((entry_min > 60) & (range_so_far_atr < 0.5)). Keep the rows with ladder == 'spaced', attempt == 2 and final (final read on the second attempt's own row), and join each on (symbol, day, side) to the one row of the same file with ladder == 'spaced' and attempt == 1 (one to one, none missing; asserted). Columns symbol, day, side, entry_min, risk_atr, ratchet_r, max_rung from the attempt 2 row (ratchet_r is the source's ratchet), and first_entry_min, first_ratchet_r, first_max_rung, first_exit_bar from the attempt 1 row's entry_min, ratchet, max_rung and exit_bar. No value is computed.",
+    "sort": "symbol, day, side ascending as text"
+   }
+  }
  }
 }
