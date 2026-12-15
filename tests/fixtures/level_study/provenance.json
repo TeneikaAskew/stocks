@@ -27,7 +27,7 @@
  },
  "level_param_policy": {
   "file": "level_param_policy.json",
-  "source": "gcp/schema.sql, the level_param_policy seed INSERT (34 rows, every one effective 2015-01-02)",
+  "source": "gcp/schema.sql, the level_param_policy seed INSERT (35 rows, every one effective 2015-01-02)",
   "test": "tests/scripts/test_level_study_maps.py::test_policy_fixture_matches_schema_seed"
  },
  "odd_session_check": {
