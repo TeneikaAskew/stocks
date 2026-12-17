@@ -158,6 +158,8 @@ internet, not a developer laptop — the exposure detailed in [09](09-SECURITY-A
 
 ## Cloud Run job inventory
 
+> This table preserves the September 2026 code inventory. The legacy evaluator row is not a current deploy function or schedule. The December 16 us-east1 inventory did not list the retired job or scheduler; that does not verify running image contents or removal of the shared calendar compatibility helper.
+
 `—` in a config column means the flag is absent from the `deploy_*` function, so Cloud Run's
 default applies (task-timeout **600s**, max-retries **3**).
 
