@@ -1,0 +1,1069 @@
+{
+ "trades": 3609,
+ "first": "2017-05-15",
+ "last": "2026-12-07",
+ "q1_2017_to_2020": {
+  "estimate": 0.08533122797875585,
+  "se": 0.07516722302818042,
+  "z": 1.1352185772083787,
+  "kept": 873,
+  "dropped": 362,
+  "kept_mean": 0.06443426788840778,
+  "dropped_mean": -0.02089696009034807,
+  "reading": "not shown either way",
+  "by_ticker": {
+   "IWM": {
+    "trades": 362,
+    "r_per_trade": -0.02089696009034807
+   },
+   "QQQ": {
+    "trades": 502,
+    "r_per_trade": 0.04626670928125498
+   },
+   "SPY": {
+    "trades": 371,
+    "r_per_trade": 0.08901678654283018
+   }
+  }
+ },
+ "found_on_2021_to_2026": {
+  "estimate": 0.11359576462342855,
+  "se": 0.04894651337627326,
+  "z": 2.3208142273621863,
+  "kept": 1528,
+  "dropped": 846,
+  "kept_mean": 0.10780389998322996,
+  "dropped_mean": -0.005791864640198584
+ },
+ "by_year": {
+  "2017": {
+   "IWM": {
+    "trades": 82,
+    "r_per_trade": -0.01473331084007316
+   },
+   "QQQ": {
+    "trades": 89,
+    "r_per_trade": 0.13405925047460673
+   },
+   "SPY": {
+    "trades": 46,
+    "r_per_trade": 0.27789099058130434
+   }
+  },
+  "2018": {
+   "IWM": {
+    "trades": 105,
+    "r_per_trade": -0.09371892298295237
+   },
+   "QQQ": {
+    "trades": 143,
+    "r_per_trade": 0.023333049138531483
+   },
+   "SPY": {
+    "trades": 113,
+    "r_per_trade": 0.09098600792159292
+   }
+  },
+  "2019": {
+   "IWM": {
+    "trades": 78,
+    "r_per_trade": 0.08136375853615382
+   },
+   "QQQ": {
+    "trades": 138,
+    "r_per_trade": 0.0679930233610145
+   },
+   "SPY": {
+    "trades": 125,
+    "r_per_trade": -0.02212554746327997
+   }
+  },
+  "2020": {
+   "IWM": {
+    "trades": 101,
+    "r_per_trade": -0.009943993901980192
+   },
+   "QQQ": {
+    "trades": 136,
+    "r_per_trade": -0.02693488030720587
+   },
+   "SPY": {
+    "trades": 89,
+    "r_per_trade": 0.16437913016764047
+   }
+  },
+  "2021": {
+   "IWM": {
+    "trades": 143,
+    "r_per_trade": -0.023104376723776254
+   },
+   "QQQ": {
+    "trades": 135,
+    "r_per_trade": 0.07807004981207408
+   },
+   "SPY": {
+    "trades": 110,
+    "r_per_trade": 0.03933264446802726
+   }
+  },
+  "2022": {
+   "IWM": {
+    "trades": 155,
+    "r_per_trade": -0.09025311594638712
+   },
+   "QQQ": {
+    "trades": 155,
+    "r_per_trade": 0.13373014590662582
+   },
+   "SPY": {
+    "trades": 134,
+    "r_per_trade": 0.1675942010525373
+   }
+  },
+  "2023": {
+   "IWM": {
+    "trades": 136,
+    "r_per_trade": -0.02897697422544119
+   },
+   "QQQ": {
+    "trades": 134,
+    "r_per_trade": 0.08920117121597018
+   },
+   "SPY": {
+    "trades": 123,
+    "r_per_trade": 0.1913500232315203
+   }
+  },
+  "2024": {
+   "IWM": {
+    "trades": 141,
+    "r_per_trade": -0.012871859463546102
+   },
+   "QQQ": {
+    "trades": 126,
+    "r_per_trade": 0.12516267655633337
+   },
+   "SPY": {
+    "trades": 101,
+    "r_per_trade": 0.12079052338564358
+   }
+  },
+  "2025": {
+   "IWM": {
+    "trades": 144,
+    "r_per_trade": 0.05541944109736111
+   },
+   "QQQ": {
+    "trades": 138,
+    "r_per_trade": 0.09689852648958695
+   },
+   "SPY": {
+    "trades": 112,
+    "r_per_trade": 0.05112519488552679
+   }
+  },
+  "2026": {
+   "IWM": {
+    "trades": 123,
+    "r_per_trade": 0.06756529744920325
+   },
+   "QQQ": {
+    "trades": 125,
+    "r_per_trade": 0.0942913976501472
+   },
+   "SPY": {
+    "trades": 129,
+    "r_per_trade": 0.09816738244821704
+   }
+  }
+ },
+ "rules": {
+  "D1 Drop the worst, every earlier year": {
+   "estimate": 0.09660818339995052,
+   "se": 0.042114011409656676,
+   "z": 2.293967735825764,
+   "kept": 2266,
+   "dropped": 1126,
+   "kept_mean": 0.0866113045816308,
+   "dropped_mean": -0.009996878818319722,
+   "years_better": 8,
+   "years_worse": 1,
+   "years": {
+    "2018": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 256,
+     "dropped_trades": 105,
+     "kept_mean": 0.05319548797636721,
+     "dropped_mean": -0.09371892298295237
+    },
+    "2019": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 263,
+     "dropped_trades": 78,
+     "kept_mean": 0.025161003007262366,
+     "dropped_mean": 0.08136375853615382
+    },
+    "2020": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 225,
+     "dropped_trades": 101,
+     "kept_mean": 0.04874043939173335,
+     "dropped_mean": -0.009943993901980192
+    },
+    "2021": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 245,
+     "dropped_trades": 143,
+     "kept_mean": 0.0606777453718898,
+     "dropped_mean": -0.023104376723776254
+    },
+    "2022": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 289,
+     "dropped_trades": 155,
+     "kept_mean": 0.14943181853483392,
+     "dropped_mean": -0.09025311594638712
+    },
+    "2023": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 257,
+     "dropped_trades": 136,
+     "kept_mean": 0.13808953229734242,
+     "dropped_mean": -0.02897697422544119
+    },
+    "2024": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 227,
+     "dropped_trades": 141,
+     "kept_mean": 0.1232173573041762,
+     "dropped_mean": -0.012871859463546102
+    },
+    "2025": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 250,
+     "dropped_trades": 144,
+     "kept_mean": 0.07639207393096802,
+     "dropped_mean": 0.05541944109736111
+    },
+    "2026": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 254,
+     "dropped_trades": 123,
+     "kept_mean": 0.09625990961452127,
+     "dropped_mean": 0.06756529744920325
+    }
+   },
+   "per_day": 0.006120981810455683,
+   "per_day_se": 0.02022464775043809,
+   "atr_per_day": 0.0032381457060006594,
+   "atr_per_day_se": 0.00761817759021294,
+   "p": 0.010896176036382151,
+   "helps": true,
+   "holm": false
+  },
+  "D1 Drop the worst, the two years before": {
+   "estimate": 0.07790506277888758,
+   "se": 0.042472607810807604,
+   "z": 1.834242510512006,
+   "kept": 2274,
+   "dropped": 1118,
+   "kept_mean": 0.08021892418023105,
+   "dropped_mean": 0.002313861401343476,
+   "years_better": 7,
+   "years_worse": 2,
+   "years": {
+    "2018": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 256,
+     "dropped_trades": 105,
+     "kept_mean": 0.05319548797636721,
+     "dropped_mean": -0.09371892298295237
+    },
+    "2019": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 263,
+     "dropped_trades": 78,
+     "kept_mean": 0.025161003007262366,
+     "dropped_mean": 0.08136375853615382
+    },
+    "2020": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 225,
+     "dropped_trades": 101,
+     "kept_mean": 0.04874043939173335,
+     "dropped_mean": -0.009943993901980192
+    },
+    "2021": {
+     "dropped": [
+      "QQQ"
+     ],
+     "kept_trades": 253,
+     "dropped_trades": 135,
+     "kept_mean": 0.004042154229181814,
+     "dropped_mean": 0.07807004981207408
+    },
+    "2022": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 289,
+     "dropped_trades": 155,
+     "kept_mean": 0.14943181853483392,
+     "dropped_mean": -0.09025311594638712
+    },
+    "2023": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 257,
+     "dropped_trades": 136,
+     "kept_mean": 0.13808953229734242,
+     "dropped_mean": -0.02897697422544119
+    },
+    "2024": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 227,
+     "dropped_trades": 141,
+     "kept_mean": 0.1232173573041762,
+     "dropped_mean": -0.012871859463546102
+    },
+    "2025": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 250,
+     "dropped_trades": 144,
+     "kept_mean": 0.07639207393096802,
+     "dropped_mean": 0.05541944109736111
+    },
+    "2026": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 254,
+     "dropped_trades": 123,
+     "kept_mean": 0.09625990961452127,
+     "dropped_mean": 0.06756529744920325
+    }
+   },
+   "per_day": -0.0014066868116922246,
+   "per_day_se": 0.020451477591229075,
+   "atr_per_day": -0.0012074576405376348,
+   "atr_per_day_se": 0.007745956459333879,
+   "p": 0.033309001855834595,
+   "helps": false,
+   "holm": false
+  },
+  "D2 Keep the positive, every earlier year": {
+   "estimate": 0.09660818339995052,
+   "se": 0.042114011409656676,
+   "z": 2.293967735825764,
+   "kept": 2266,
+   "dropped": 1126,
+   "kept_mean": 0.0866113045816308,
+   "dropped_mean": -0.009996878818319722,
+   "years_better": 8,
+   "years_worse": 1,
+   "years": {
+    "2018": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 256,
+     "dropped_trades": 105,
+     "kept_mean": 0.05319548797636721,
+     "dropped_mean": -0.09371892298295237
+    },
+    "2019": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 263,
+     "dropped_trades": 78,
+     "kept_mean": 0.025161003007262366,
+     "dropped_mean": 0.08136375853615382
+    },
+    "2020": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 225,
+     "dropped_trades": 101,
+     "kept_mean": 0.04874043939173335,
+     "dropped_mean": -0.009943993901980192
+    },
+    "2021": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 245,
+     "dropped_trades": 143,
+     "kept_mean": 0.0606777453718898,
+     "dropped_mean": -0.023104376723776254
+    },
+    "2022": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 289,
+     "dropped_trades": 155,
+     "kept_mean": 0.14943181853483392,
+     "dropped_mean": -0.09025311594638712
+    },
+    "2023": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 257,
+     "dropped_trades": 136,
+     "kept_mean": 0.13808953229734242,
+     "dropped_mean": -0.02897697422544119
+    },
+    "2024": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 227,
+     "dropped_trades": 141,
+     "kept_mean": 0.1232173573041762,
+     "dropped_mean": -0.012871859463546102
+    },
+    "2025": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 250,
+     "dropped_trades": 144,
+     "kept_mean": 0.07639207393096802,
+     "dropped_mean": 0.05541944109736111
+    },
+    "2026": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 254,
+     "dropped_trades": 123,
+     "kept_mean": 0.09625990961452127,
+     "dropped_mean": 0.06756529744920325
+    }
+   },
+   "per_day": 0.006120981810455683,
+   "per_day_se": 0.02022464775043809,
+   "atr_per_day": 0.0032381457060006594,
+   "atr_per_day_se": 0.00761817759021294,
+   "p": 0.010896176036382151,
+   "helps": true,
+   "holm": false
+  },
+  "D2 Keep the positive, the two years before": {
+   "estimate": 0.0984002323340724,
+   "se": 0.045115284769311766,
+   "z": 2.1810841455888585,
+   "kept": 2532,
+   "dropped": 860,
+   "kept_mean": 0.0794896610966538,
+   "dropped_mean": -0.018910571237418603,
+   "years_better": 6,
+   "years_worse": 1,
+   "years": {
+    "2018": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 256,
+     "dropped_trades": 105,
+     "kept_mean": 0.05319548797636721,
+     "dropped_mean": -0.09371892298295237
+    },
+    "2019": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 263,
+     "dropped_trades": 78,
+     "kept_mean": 0.025161003007262366,
+     "dropped_mean": 0.08136375853615382
+    },
+    "2020": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 225,
+     "dropped_trades": 101,
+     "kept_mean": 0.04874043939173335,
+     "dropped_mean": -0.009943993901980192
+    },
+    "2021": {
+     "dropped": [],
+     "kept_trades": 388,
+     "dropped_trades": 0,
+     "kept_mean": 0.029799282846940722,
+     "dropped_mean": NaN
+    },
+    "2022": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 289,
+     "dropped_trades": 155,
+     "kept_mean": 0.14943181853483392,
+     "dropped_mean": -0.09025311594638712
+    },
+    "2023": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 257,
+     "dropped_trades": 136,
+     "kept_mean": 0.13808953229734242,
+     "dropped_mean": -0.02897697422544119
+    },
+    "2024": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 227,
+     "dropped_trades": 141,
+     "kept_mean": 0.1232173573041762,
+     "dropped_mean": -0.012871859463546102
+    },
+    "2025": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 250,
+     "dropped_trades": 144,
+     "kept_mean": 0.07639207393096802,
+     "dropped_mean": 0.05541944109736111
+    },
+    "2026": {
+     "dropped": [],
+     "kept_trades": 377,
+     "dropped_trades": 0,
+     "kept_mean": 0.0868980069717252,
+     "dropped_mean": NaN
+    }
+   },
+   "per_day": 0.008843442775519305,
+   "per_day_se": 0.017735972593781096,
+   "atr_per_day": 0.0029356869081001136,
+   "atr_per_day_se": 0.006503166268078832,
+   "p": 0.014588596639142165,
+   "helps": true,
+   "holm": false
+  },
+  "D3 Drop on evidence, every earlier year": {
+   "estimate": 0.041894344755382396,
+   "se": 0.05232653899387117,
+   "z": 0.8006328253487076,
+   "kept": 2848,
+   "dropped": 544,
+   "kept_mean": 0.061260393331213275,
+   "dropped_mean": 0.019366048575830876,
+   "years_better": 4,
+   "years_worse": 0,
+   "years": {
+    "2018": {
+     "dropped": [],
+     "kept_trades": 361,
+     "dropped_trades": 0,
+     "kept_mean": 0.010464149608698065,
+     "dropped_mean": NaN
+    },
+    "2019": {
+     "dropped": [],
+     "kept_trades": 341,
+     "dropped_trades": 0,
+     "kept_mean": 0.03801676526900294,
+     "dropped_mean": NaN
+    },
+    "2020": {
+     "dropped": [],
+     "kept_trades": 326,
+     "dropped_trades": 0,
+     "kept_mean": 0.030559065886625776,
+     "dropped_mean": NaN
+    },
+    "2021": {
+     "dropped": [],
+     "kept_trades": 388,
+     "dropped_trades": 0,
+     "kept_mean": 0.029799282846940722,
+     "dropped_mean": NaN
+    },
+    "2022": {
+     "dropped": [],
+     "kept_trades": 444,
+     "dropped_trades": 0,
+     "kept_mean": 0.06575802383981307,
+     "dropped_mean": NaN
+    },
+    "2023": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 257,
+     "dropped_trades": 136,
+     "kept_mean": 0.13808953229734242,
+     "dropped_mean": -0.02897697422544119
+    },
+    "2024": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 227,
+     "dropped_trades": 141,
+     "kept_mean": 0.1232173573041762,
+     "dropped_mean": -0.012871859463546102
+    },
+    "2025": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 250,
+     "dropped_trades": 144,
+     "kept_mean": 0.07639207393096802,
+     "dropped_mean": 0.05541944109736111
+    },
+    "2026": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 254,
+     "dropped_trades": 123,
+     "kept_mean": 0.09625990961452127,
+     "dropped_mean": 0.06756529744920325
+    }
+   },
+   "per_day": -0.005728727800572048,
+   "per_day_se": 0.01391674611770683,
+   "atr_per_day": -0.005134491137510254,
+   "atr_per_day_se": 0.005487152099594376,
+   "p": 0.21167212083477369,
+   "helps": false,
+   "holm": false
+  },
+  "D3 Drop on evidence, the two years before": {
+   "estimate": 0.08201839971774108,
+   "se": 0.06410174736110451,
+   "z": 1.279503337962172,
+   "kept": 3115,
+   "dropped": 277,
+   "kept_mean": 0.061239335894564186,
+   "dropped_mean": -0.020779063823176902,
+   "years_better": 2,
+   "years_worse": 0,
+   "years": {
+    "2018": {
+     "dropped": [],
+     "kept_trades": 361,
+     "dropped_trades": 0,
+     "kept_mean": 0.010464149608698065,
+     "dropped_mean": NaN
+    },
+    "2019": {
+     "dropped": [],
+     "kept_trades": 341,
+     "dropped_trades": 0,
+     "kept_mean": 0.03801676526900294,
+     "dropped_mean": NaN
+    },
+    "2020": {
+     "dropped": [],
+     "kept_trades": 326,
+     "dropped_trades": 0,
+     "kept_mean": 0.030559065886625776,
+     "dropped_mean": NaN
+    },
+    "2021": {
+     "dropped": [],
+     "kept_trades": 388,
+     "dropped_trades": 0,
+     "kept_mean": 0.029799282846940722,
+     "dropped_mean": NaN
+    },
+    "2022": {
+     "dropped": [],
+     "kept_trades": 444,
+     "dropped_trades": 0,
+     "kept_mean": 0.06575802383981307,
+     "dropped_mean": NaN
+    },
+    "2023": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 257,
+     "dropped_trades": 136,
+     "kept_mean": 0.13808953229734242,
+     "dropped_mean": -0.02897697422544119
+    },
+    "2024": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 227,
+     "dropped_trades": 141,
+     "kept_mean": 0.1232173573041762,
+     "dropped_mean": -0.012871859463546102
+    },
+    "2025": {
+     "dropped": [],
+     "kept_trades": 394,
+     "dropped_trades": 0,
+     "kept_mean": 0.0687269492405127,
+     "dropped_mean": NaN
+    },
+    "2026": {
+     "dropped": [],
+     "kept_trades": 377,
+     "dropped_trades": 0,
+     "kept_mean": 0.0868980069717252,
+     "dropped_mean": NaN
+    }
+   },
+   "per_day": 0.003129853550309952,
+   "per_day_se": 0.00906736677959507,
+   "atr_per_day": -0.00022993419649996568,
+   "atr_per_day_se": 0.003583388838410822,
+   "p": 0.10035993246099269,
+   "helps": false,
+   "holm": false
+  }
+ },
+ "fixed": {
+  "Always drop IWM": {
+   "estimate": 0.09660818339995052,
+   "se": 0.042114011409656676,
+   "z": 2.293967735825764,
+   "kept": 2266,
+   "dropped": 1126,
+   "kept_mean": 0.0866113045816308,
+   "dropped_mean": -0.009996878818319722,
+   "years_better": 8,
+   "years_worse": 1,
+   "years": {
+    "2018": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 256,
+     "dropped_trades": 105,
+     "kept_mean": 0.05319548797636721,
+     "dropped_mean": -0.09371892298295237
+    },
+    "2019": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 263,
+     "dropped_trades": 78,
+     "kept_mean": 0.025161003007262366,
+     "dropped_mean": 0.08136375853615382
+    },
+    "2020": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 225,
+     "dropped_trades": 101,
+     "kept_mean": 0.04874043939173335,
+     "dropped_mean": -0.009943993901980192
+    },
+    "2021": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 245,
+     "dropped_trades": 143,
+     "kept_mean": 0.0606777453718898,
+     "dropped_mean": -0.023104376723776254
+    },
+    "2022": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 289,
+     "dropped_trades": 155,
+     "kept_mean": 0.14943181853483392,
+     "dropped_mean": -0.09025311594638712
+    },
+    "2023": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 257,
+     "dropped_trades": 136,
+     "kept_mean": 0.13808953229734242,
+     "dropped_mean": -0.02897697422544119
+    },
+    "2024": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 227,
+     "dropped_trades": 141,
+     "kept_mean": 0.1232173573041762,
+     "dropped_mean": -0.012871859463546102
+    },
+    "2025": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 250,
+     "dropped_trades": 144,
+     "kept_mean": 0.07639207393096802,
+     "dropped_mean": 0.05541944109736111
+    },
+    "2026": {
+     "dropped": [
+      "IWM"
+     ],
+     "kept_trades": 254,
+     "dropped_trades": 123,
+     "kept_mean": 0.09625990961452127,
+     "dropped_mean": 0.06756529744920325
+    }
+   },
+   "per_day": 0.006120981810455683,
+   "per_day_se": 0.02022464775043809,
+   "atr_per_day": 0.0032381457060006594,
+   "atr_per_day_se": 0.00761817759021294,
+   "p": 0.010896176036382151,
+   "helps": true
+  },
+  "Always drop QQQ": {
+   "estimate": -0.033317169496095686,
+   "se": 0.043787760622027196,
+   "z": -0.7608785885098601,
+   "kept": 2162,
+   "dropped": 1230,
+   "kept_mean": 0.04246008612982008,
+   "dropped_mean": 0.07577725562591577,
+   "years_better": 1,
+   "years_worse": 8,
+   "years": {
+    "2018": {
+     "dropped": [
+      "QQQ"
+     ],
+     "kept_trades": 218,
+     "dropped_trades": 143,
+     "kept_mean": 0.002022623770321115,
+     "dropped_mean": 0.023333049138531483
+    },
+    "2019": {
+     "dropped": [
+      "QQQ"
+     ],
+     "kept_trades": 203,
+     "dropped_trades": 138,
+     "kept_mean": 0.01763881641827585,
+     "dropped_mean": 0.0679930233610145
+    },
+    "2020": {
+     "dropped": [
+      "QQQ"
+     ],
+     "kept_trades": 190,
+     "dropped_trades": 136,
+     "kept_mean": 0.07171262737273686,
+     "dropped_mean": -0.02693488030720587
+    },
+    "2021": {
+     "dropped": [
+      "QQQ"
+     ],
+     "kept_trades": 253,
+     "dropped_trades": 135,
+     "kept_mean": 0.004042154229181814,
+     "dropped_mean": 0.07807004981207408
+    },
+    "2022": {
+     "dropped": [
+      "QQQ"
+     ],
+     "kept_trades": 289,
+     "dropped_trades": 155,
+     "kept_mean": 0.029302387437197226,
+     "dropped_mean": 0.13373014590662582
+    },
+    "2023": {
+     "dropped": [
+      "QQQ"
+     ],
+     "kept_trades": 259,
+     "dropped_trades": 134,
+     "kept_mean": 0.07565708248191892,
+     "dropped_mean": 0.08920117121597018
+    },
+    "2024": {
+     "dropped": [
+      "QQQ"
+     ],
+     "kept_trades": 242,
+     "dropped_trades": 126,
+     "kept_mean": 0.04291285403962811,
+     "dropped_mean": 0.12516267655633337
+    },
+    "2025": {
+     "dropped": [
+      "QQQ"
+     ],
+     "kept_trades": 256,
+     "dropped_trades": 138,
+     "kept_mean": 0.05354070837968362,
+     "dropped_mean": 0.09689852648958695
+    },
+    "2026": {
+     "dropped": [
+      "QQQ"
+     ],
+     "kept_trades": 252,
+     "dropped_trades": 125,
+     "kept_mean": 0.08323065048441271,
+     "dropped_mean": 0.0942913976501472
+    }
+   },
+   "per_day": -0.05068299315925851,
+   "per_day_se": 0.024007628696898636,
+   "atr_per_day": -0.014828800521927381,
+   "atr_per_day_se": 0.008801528237579572,
+   "p": 0.7766352057419035,
+   "helps": false
+  },
+  "Always drop SPY": {
+   "estimate": -0.06469078763893743,
+   "se": 0.04528838633450261,
+   "z": -1.4284189143134307,
+   "kept": 2356,
+   "dropped": 1036,
+   "kept_mean": 0.03478333568355196,
+   "dropped_mean": 0.0994741233224894,
+   "years_better": 2,
+   "years_worse": 7,
+   "years": {
+    "2018": {
+     "dropped": [
+      "SPY"
+     ],
+     "kept_trades": 248,
+     "dropped_trades": 113,
+     "kept_mean": -0.026225245509677413,
+     "dropped_mean": 0.09098600792159292
+    },
+    "2019": {
+     "dropped": [
+      "SPY"
+     ],
+     "kept_trades": 216,
+     "dropped_trades": 125,
+     "kept_mean": 0.07282134439648147,
+     "dropped_mean": -0.02212554746327997
+    },
+    "2020": {
+     "dropped": [
+      "SPY"
+     ],
+     "kept_trades": 237,
+     "dropped_trades": 89,
+     "kept_mean": -0.01969403842143459,
+     "dropped_mean": 0.16437913016764047
+    },
+    "2021": {
+     "dropped": [
+      "SPY"
+     ],
+     "kept_trades": 278,
+     "dropped_trades": 110,
+     "kept_mean": 0.026027089399748186,
+     "dropped_mean": 0.03933264446802726
+    },
+    "2022": {
+     "dropped": [
+      "SPY"
+     ],
+     "kept_trades": 310,
+     "dropped_trades": 134,
+     "kept_mean": 0.021738514980119347,
+     "dropped_mean": 0.1675942010525373
+    },
+    "2023": {
+     "dropped": [
+      "SPY"
+     ],
+     "kept_trades": 270,
+     "dropped_trades": 123,
+     "kept_mean": 0.029674401660296282,
+     "dropped_mean": 0.1913500232315203
+    },
+    "2024": {
+     "dropped": [
+      "SPY"
+     ],
+     "kept_trades": 267,
+     "dropped_trades": 101,
+     "kept_mean": 0.052268033939093635,
+     "dropped_mean": 0.12079052338564358
+    },
+    "2025": {
+     "dropped": [
+      "SPY"
+     ],
+     "kept_trades": 282,
+     "dropped_trades": 112,
+     "kept_mean": 0.07571771692759931,
+     "dropped_mean": 0.05112519488552679
+    },
+    "2026": {
+     "dropped": [
+      "SPY"
+     ],
+     "kept_trades": 248,
+     "dropped_trades": 129,
+     "kept_mean": 0.08103611408274355,
+     "dropped_mean": 0.09816738244821704
+    }
+   },
+   "per_day": -0.056038712214300714,
+   "per_day_se": 0.021480841865855572,
+   "atr_per_day": -0.020137596406458468,
+   "atr_per_day_se": 0.008017949268207394,
+   "p": 0.9234143408765776,
+   "helps": false
+  }
+ },
+ "all_three": {
+  "trades": 3392,
+  "dates": 1839,
+  "r_per_trade": 0.054541488983651944,
+  "r_per_day": 0.10060072356310353,
+  "atr_per_day": 0.03172825122238519
+ }
+}

@@ -49,13 +49,6 @@ for label, name in (("Raw bars, production rules", "raw"), ("Clean bars", "clean
                     ("Clean bars, guides on blank cards", "guides")):
     print(line(label, traded(ledger(name))))
 
-by_symbol = traded(clean)
-print("\n## SPY and QQQ against IWM, clean bars (candidate of 2026-12-13, fairer-yardstick E1)\n")
-print("| Symbols | Trades | T1 reach | T1-or-loss R | Ratchet R | Hold R |")
-print("|---|---|---|---|---|---|")
-print(line("SPY and QQQ", by_symbol[by_symbol["symbol"] != "IWM"]))
-print(line("IWM", by_symbol[by_symbol["symbol"] == "IWM"]))
-
 anyopen = traded(ledger("anyopen"))
 print("\n## Opened-through sessions alone (Rule 2 cohort)\n")
 print("| Cohort | Trades | T1 reach | T1-or-loss R | Ratchet R | Hold R |")
