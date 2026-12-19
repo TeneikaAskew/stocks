@@ -6,9 +6,11 @@ canvases: []
 done_when:
   - "tests/gcp/test_signal_monitor_timezone.py holds tests that set the monitor's clock to 2026-12-24 12:59, 13:00 and 13:01 Eastern and assert is_market_hours() is True, False and False; to 2026-12-14 15:59, 16:00 and 16:01 and assert True, True and False (the full-day behaviour is unchanged); and to 2026-12-25 11:00 and assert False. The half-day and holiday tests fail on the merge base."
   - "A test drives run_loop with a stubbed clock on 2026-12-24 and asserts that after 13:00 Eastern the loop logs its session summary and returns without one more call to fetch_latest_bar or evaluate_ticker."
+  - "A test drives run_loop with a stubbed clock on the weekday holiday 2026-12-25 during regular hours and asserts that the loop returns at its first check, logs that the day is not an NYSE session, and makes no call to fetch_latest_bar or evaluate_ticker. It fails on the merge base."
   - "A test asserts that a calendar failure inside is_market_hours (lib.eastern_time.session_close raising anything other than 'not a session') propagates and is not answered with a 16:00 close."
   - "tests/scripts/test_replay_signal_monitor*.py holds a test that replays a half day's bars (09:30 to 16:00 present) and asserts no bar stamped at or after 13:00 Eastern is evaluated, and a test on a full day asserting the evaluated bar set equals the merge base's."
-  - "The replay's shared-fixture parity tests under tests/scripts and tests/gcp pass unchanged."
+  - "The replay's shared-fixture parity tests under tests/scripts and tests/gcp pass unchanged, with one named exception: the half-day session of tests/scripts/test_replay_exits.py::test_replay_exits_equal_the_eod_resolver, which pinned the defect of #2166 (fires at 13:10 and 13:40 and an exit at 13:15 on a 13:00 close). It now asserts that only the 12:15 and 12:45 entries fire, that the 12:45 position is closed at 13:00 as eod_close, and that exit_differences for the half day is empty."
+  - "A direct test hands scripts.replay_signal_monitor._close_session_positions a recorded open fire stamped at or after its session's close and asserts exit_unresolved is 'fired_after_session_close' and no exit is written."
   - "git diff against the merge base shows changes only in gcp/signal_monitor.py, scripts/replay_signal_monitor.py, their tests, the plan, and this capability's own catalog and traceability records."
 status: approved
 supersedes: null
@@ -54,7 +56,7 @@ The next half day is 2026-12-24.
 
 `run_loop`'s shutdown test (`now.time() > market_close_time`) becomes "the session's close has passed or today is not a session", computed by one small helper that `is_market_hours` shares, so the two cannot disagree. Before the open on a session day the loop waits as it does today.
 
-On a holiday the job logs `not an NYSE session; shutting down` once and returns 0.
+On a holiday the job logs `not an NYSE session; shutting down` once and returns 0. A `run_loop` test on a weekday holiday pins this, so a gate that is right and a shutdown that still waits for 16:00 cannot pass together.
 
 ### Replay: `scripts/replay_signal_monitor.py`
 
@@ -62,7 +64,7 @@ The three `< time(16, 0)` bounds become "before the close of that bar's own sess
 
 The close is looked up once per distinct date in the frame, not per bar.
 
-`fired_after_session_close` stays in the code as a reachable label only for a fire the monitor itself records at or after the close; with the gates above a replay of stored bars no longer produces one, and the label's existing tests stay.
+`fired_after_session_close` stays in the code as a reachable label only for a fire the monitor itself records at or after the close; with the gates above a replay of stored bars no longer produces one. The one existing test that reaches the label does so by replaying a half day past its close (`tests/scripts/test_replay_exits.py::test_replay_exits_equal_the_eod_resolver`, written to pin #2166 as it stood). That half-day session is rewritten to the corrected behaviour: the entries offered at 13:10 and 13:40 do not fire, the 12:45 position is closed at the 13:00 close as the EOD resolver closes it, and the replay and the resolver no longer differ on the day. The label keeps its coverage through a direct test of `_close_session_positions` on an already recorded late fire.
 
 ### Capacity
 
