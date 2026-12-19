@@ -10,7 +10,7 @@ done_when:
   - "tests/scripts/test_replay_signal_monitor*.py holds a test that replays a half day's bars (09:30 to 16:00 present) and asserts no bar stamped at or after 13:00 Eastern is evaluated, and a test on a full day asserting the evaluated bar set equals the merge base's."
   - "The replay's shared-fixture parity tests under tests/scripts and tests/gcp pass unchanged."
   - "git diff against the merge base shows changes only in gcp/signal_monitor.py, scripts/replay_signal_monitor.py, their tests, the plan, and this capability's own catalog and traceability records."
-status: draft
+status: approved
 supersedes: null
 ---
 
