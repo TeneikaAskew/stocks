@@ -127,3 +127,24 @@ Level-by-level follow-through rates are printed for both periods with no test: t
 
 Scripts, `frozen.json`, one row per touch, per entry and per trade (gzipped, `SHA256SUMS`), result
 data, and a plain-words note: `docs/superpowers/spikes/2026-12-21-follow-through.md`.
+
+## Addendum, 2026-12-21, written after the fit ledger was first built and before any result was read
+
+Only row counts had been printed. Three points the text above left open are settled here, and one
+table is added at the owner's request (message of 03:52Z: validate by walk-forward on history).
+
+1. **One return rule for every entry.** An entry is measured against the trigger, so its return to the
+   trigger is the trigger's own rule: the first bar that closes back on the open's side of it (from
+   the entry bar on, for entries filled at a bar's open). The same rule for all four entries, so the
+   comparison with the touch is like for like.
+2. **Worst adverse move per exit.** Each exit's own last bar ends its trade (the later of the two
+   halves for the half and half exit).
+3. **Volume medians are over sessions**, not over trades: each ticker's median of the opening
+   volume ratio over every fit session.
+4. **Bars in a 2-2 window:** both bars start after the touch bar and the second starts inside the
+   window. **Further run:** the bar that returns to the trigger is not counted.
+5. **Added table, descriptions with no test: levels by year, walking forward.** For each level and
+   year 2019 to 2026: how often it is touched from the open and how often a touch becomes a real run,
+   beside the same rate over all earlier years (the number a card would have printed that year), and
+   the gap between the two. For production's trades by year: the first and second quarter marks and
+   the card's T1 reached before the first stop, beside the rate over all earlier years.
