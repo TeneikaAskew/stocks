@@ -8,6 +8,8 @@ done_when:
   - "tests/lib/test_brief_card.py passes for lib.brief_card.build_card over committed fixtures of stored level_basis rows (the three live rows of run db-query-phz77, with the query, the run id and each file's sha256 in a provenance.json beside them): for IWM 2026-11-17 the CALL side reads stop 270.74 (PMK_L), trigger 272.3679 (PMK_H), checkpoint 272.94 (PDC), T1 274.665 (PWL), ATR guide 280.59 (PMK_L+2), and the PUT side reads stop 271.97 (PDL), trigger 270.74 (PMK_L), checkpoint 269.875 (PML), T1 null with status no_structural_target, ATR guide 268.28 (PMK_L-0.5); each side's rows come back ordered by signed distance from the trigger along the trade's direction with unpriced rows last; the four reference lines read PD 50% 274.255, PW 50% 279.2275, PM 50% 277.5675 and premarket 50% 271.5539 and appear in no side's rows; the function is pure (no query, no clock, no write) and two calls on one basis return equal cards"
   - "tests/lib/test_brief_card.py passes for the missing cases, each asserted as null with a status that names the reason and never as 0, an empty string or a default: a side with no trigger, a side with no stop, a blank T1, a checkpoint that is T1 itself (status same_as_t1), no guide beyond the trigger, ATR rungs whose status or whose side window is not ok (status guides_unavailable, not no_guide), a midpoint whose high or low is absent, a basis with no premarket snapshot, and a basis whose rule version lib.strat_levels refuses (the card carries the refusal and no price)"
   - "tests/lib/test_brief_card.py passes for the rate lookup: a trigger-to-T1 distance of exactly 0.30 and of exactly 0.60 ATR falls in the middle bucket, as scripts/analysis/level_study/aggregate.py:_distance_buckets places it, and the bucket bounds are read from the committed table and equal aggregate.BUCKETS; the T1 rate carries n, reached, rate, the bucket label and the distance; no rate and a named status for a blank T1, a ticker outside the table's tickers, a level rule version outside the table's, and a distance outside the table's measured range; a table that is missing or fails validation raises and is never read as no rate"
+  - "tests/lib/test_brief_card.py passes for the mark rows: every side with a trigger and an ATR carries one row of kind atr_mark for each distance in the committed table's marks list (0.25 and 0.50 under Decision 10), priced at the trigger in cents plus (call) or minus (put) lib.strat_levels.price_cents(distance x ATR), labelled a mark and never a target, checkpoint or guide, and ordered by price among the side's other rows; each carries rate with mark, n, reached, rate and status from the table; lib/brief_card.py holds no mark distance as a literal; a side with no trigger has no mark row; a basis with no usable ATR gives each mark row price null and status atr_unavailable; a ticker, rule version or table that Design 4 refuses gives the mark row its price and no rate with the same status"
+  - "tests/scripts/test_level_study_aggregate.py passes for the table's marks block, written by aggregate --card-table with --marks 0.25,0.5: for each mark, per period and for all years, n is the traded rows whose fill is short of the mark, reached is those of them whose hold_mfe_r times the fill-to-stop distance is at least the mark's distance from the fill, and filled_beyond is the traded rows whose fill is at or beyond the mark, counted in neither; on the committed fixture ledger the reached flags equal a bar-by-bar walk of the same rows (the first stop bar counted, as the T1 rate counts it); every rate equals reached divided by n"
   - "tests/scripts/test_level_study_aggregate.py passes for aggregate --card-table PATH: it writes the table only with --decide, only when Rule 1's outcome is met, and refuses when either ledger has no manifest.json beside it; the table holds, for each of the three buckets, n, reached and rate for 2017-2022, 2023-2025, 2026 and all years, equal to decisions.json's card_rates rates; the blank-card first-guide cohort's n and reached per period and pooled; the bucket bounds; the smallest and largest measured trigger-to-T1 distance; the first and last session and the tickers of the baseline ledger; the entry, filter, stop, exit, ladder and touch rule names from the ledgers' manifests; the level rule version and the maps cutoff given with the required --level-rule and --maps-cutoff; and a provenance block with the command line, the git commit, each ledger's sha256 and each ledger manifest's recorded input hashes"
   - "tests/lib/test_brief_card.py::test_committed_table passes: lib/brief_card_rates.json validates against the shape above, its all-years rows are 289 of 467, 784 of 1,876 and 174 of 1,248, every rate equals reached divided by n, and its provenance names ledger sha256 values; with LEVEL_STUDY_MAPS and LEVEL_STUDY_BARS set the test regenerates the two ledgers and the table and requires equality apart from the provenance's timestamp and paths, and without them it skips that half and says so"
   - "tests/gcp/test_premarket_brief_late_slot.py passes for the card post: after an applied write the late slot posts the levels-updated note and then one card message built from the rows read back by _read_rows_in_force, never from the in-memory build; after a not-applied outcome it posts the not-applied note and then the card of the rows in force with each row's build time and snapshot time; not_session and already_current post no card; a ticker with no row says so; a card post that fails makes the run exit 1 and leaves the written rows and the posted note as they are; no block is cut to fit Discord's limits; and the recorder sees no statement beyond one extra read"
@@ -23,6 +25,25 @@ supersedes: null
 # The card at 09:25: both sides' prices in order, with the study's reach rates beside T1
 
 Phase 3 of the level study delivery program (`docs/plans/2026-11-30-level-study-delivery-program.md`, the "Card at 09:25" item). This spec covers the stocks side only: what the brief job computes and posts, and what the API serves. Every claim below was read on `origin/main` 83cc0665. Every statement about what code does at runtime was executed, and the run is named beside it; what could not be executed is listed under "What was not checked". The existing suites this spec extends were run at that commit and passed (218 tests: `tests/scripts/test_level_study_aggregate.py`, `tests/gcp/test_level_basis.py`, `tests/gcp/test_premarket_brief_late_slot.py`, `tests/api/test_brief_level_break_response.py`, `tests/api/test_openapi_snapshot.py`).
+
+## Amended 2026-12-21 (still draft, nothing approved)
+
+The owner asked on 2026-12-21 for the card's nearer levels to be validated by walk-forward on history
+before anything changes, and said the spec changes could start. This amendment adds one thing to the
+card and changes nothing else in it:
+
+- **Two nearer marks per side, 0.25 and 0.50 ATR past the trigger, each with how often it was reached
+  before the stop** (Decisions 10 to 13, Design 4b, two new done_when items, one line each in Designs 3
+  and 6). They are information beside the structural T1. They are not targets and the exit plan does
+  not move.
+
+Why marks and not new targets: the same day's holdout test (fit 2017 to 2023, holdout 2024 to 2026)
+found that the marks are reached far more often than T1 and that their rates repeat year after year,
+and also that a touch of a near mark is not a run and that taking the trade off there earned less
+than the current exit. Both halves are in Design 4b. The evidence is on the branch
+`ccr-e0977f99-a442vm` (commit 4a7748fa5), not on main:
+`docs/superpowers/spikes/2026-12-21-follow-through.md` and the log
+`docs/superpowers/spikes/2026-12-08-level-study-experiments/EXPERIMENT-LOG.md`.
 
 ## Problem
 
@@ -66,6 +87,11 @@ Each takes the first option unless the owner says otherwise.
 7. **A blank card states the first guide's rate**: pooled over all years with its count, 298 of 700 (42.6%), labelled a guide on a side that is not a trade. The record allows it. The alternative shows no rate on a blank card.
 8. **No rate outside what was measured**, with the reason shown: a ticker other than SPY, QQQ and IWM; a row built under a level rule other than `feat-strat-001.v5`; a trigger-to-T1 distance below the smallest or above the largest the ledger holds (0.2468 and 3.160 ATR). The alternative applies the bucket's rate anyway.
 9. **The rates measured at a 09:25 cutoff are shown on rows built from the 09:20 snapshot.** The study's maps cut the premarket at 09:25 (`scripts/analysis/level_study/maps.py:87`); the late slot waits for a snapshot stamped at or after 09:20 (`gcp/premarket_brief.py:3332`) and wrote at 09:21 to 09:23 ET on the rows read. The card prints the time its own row was built and names the study's cutoff beside the rate. The alternative is a rerun of the study with `--cutoff 09:20` before any rate is shown.
+
+10. **Two nearer marks on every side: 0.25 and 0.50 ATR past the trigger, each with its rate.** The structural T1 sits about 0.7 ATR from the open, while the median day travels 0.35 ATR each way from the open (target census of 2026-12-19), so most sides print a T1 that most days do not reach. The marks give the card two prices that are reached often, with the count beside each. They are labelled marks. The alternatives: all four quarters (0.75 and 1.00 are reached on 18.5% and 9.1% of entries), or no marks.
+11. **A mark's rate is conditional on entering, from the same ledger and the same entry rule as T1's rate** (Decision 6): of entries filled short of the mark, the share where price reached it before the original stop. The alternative is the rate from the open with no entry (the 0.25 mark is touched on 35% to 40% of days it is ahead of the open, the 0.50 mark on 16% to 23%), which is a different question from the one the T1 row answers.
+12. **No sentence about follow-through on the card in this change.** The holdout test found that after the first touch of any level price is beyond it 30 minutes later about half the time, and that 70% of trigger touches close back through the trigger within five minutes. That is worth saying on the card, but its measurement lives in spike code; a number on the card must come from the committed table and a reviewed command. The alternative is to widen this spec to move that measurement into `scripts/analysis/level_study/` and print one fixed sentence from the table.
+13. **This card leaves the exit plan alone; the approved quarter-target change is a separate decision.** `docs/superpowers/specs/2026-11-17-feat-strat-001-atr-quarter-targets-r3.md` (approved 2026-11-17, not built) makes the four quarters the targets and sells a quarter at each. Its own spike measured that plan at -24.3 R against today's over 3,463 trades (90% range -71.8 to +21.8). The 2026-12-21 holdout agrees in direction: all out at the first mark beyond the fill -0.104 R per day against the current exit (z -2.0), half there and half at the next -0.095 (z -2.2), with 66% and 54% of trades above zero against 40%. So the marks are hit more often and earn less. Showing them on the card costs nothing; moving the exits to them is the trade-off the owner already weighed in r3, and r3's Experiment gate still stands before it. The alternative is to fold the marks into r3 and not show them until r3 is built.
 
 ## Approaches considered
 
@@ -121,6 +147,8 @@ Executed for this spec: `aggregate --decide` at 83cc0665 on the clean ledger of 
 
 The first guide on a blank card, counted with pandas on the guides ledger of #2227 (sha256 `eb77012d70c90bab90d5854ab1d5ffee0788b6e19d76158408b7b930c6a1ae7d`): 149/383, 115/245 and 34/72 by period, which are the addendum's 38.9%, 46.9% and 47.2%, and 298/700 pooled.
 
+With `--marks 0.25,0.5` the same command adds a `marks` block to the table (Design 4b). The distances are that argument's values, recorded in the table; no mark distance is typed into `lib/`.
+
 ### 4. The rate on a card
 
 The T1 row's `rate` is looked up by `sign * (T1 - trigger) / atr`, with the basis's `atr`, in the table's buckets: under 0.30 is above 0 and below 0.30; 0.30 to 0.60 includes both ends; over 0.60 is above 0.60 (`aggregate.py:151-170`). It carries `bucket`, `distance_atr`, `n`, `reached`, `rate` and `status`. A reach is T1 touched before the original structural stop under the hold exit. On a blank-T1 side the T1 row has no rate (status `no_structural_target`) and the guide row carries the first-guide rate (Decision 7); on a side with a T1 the guide row has no rate (status `not_measured`).
@@ -128,6 +156,27 @@ The T1 row's `rate` is looked up by `sign * (T1 - trigger) / atr`, with the basi
 The card's `rates_source` names the table's version, period, tickers and ledger sha256, the entry rule the rate is conditional on (Decision 6), the study's cutoff, and `in_sample: true` when the card's session falls inside the table's period, which is every replayed date before 2026-11-19.
 
 No rate, with a status that says why: `no_structural_target`, `ticker_not_measured`, `rule_not_measured`, `distance_not_measured`. A table that is missing or invalid is a bug in code we ship: `build_card` raises, the API answers 500 and the late slot exits 1 after its write and its note. A test in `make test` validates the committed file, so such a table cannot merge.
+
+### 4b. Nearer marks (amendment of 2026-12-21)
+
+For each side with a trigger, and each distance d in the table's `marks` list, one row of kind `atr_mark`: price = trigger in cents + sign x `price_cents(d x ATR)` with the basis's own ATR, the way the ATR rungs and the approved quarter targets are placed (`lib/strat_levels.py`, `price_cents`). Label `0.25 ATR mark` or `0.50 ATR mark`. The row sits in the side's `rows` in price order with the others, so on a side whose T1 is nearer than a mark the T1 prints first. A mark is never moved onto a level and never replaces the checkpoint, T1 or the guide.
+
+**The rate.** Of the ledger's entries filled short of the mark, the share where price reached the mark before the original structural stop, the first stop bar counted, which is how the T1 rate counts a reach. The ledger already holds what this needs: `hold_mfe_r` is the furthest favourable move from the fill before the trade ends, in stop distances, so a mark is reached when `hold_mfe_r x |fill - stop|` is at least the mark's distance from the fill. Executed 2026-12-21 on the clean ledger of the 2026-12-08 export (3,609 trades, sessions to 2026-12-07): that test and a bar-by-bar walk of the same trades agree on every one of the 3,542 trades filled short of the 0.25 mark, for both marks. An entry filled at or beyond a mark (67 of 3,609 for the 0.25 mark, none for the 0.50) is counted in `filled_beyond` and in neither `n` nor `reached`.
+
+| Mark | 2017-2022 | 2023-2025 | 2026 | All years (the card's figure) | IWM / QQQ / SPY |
+|---|---|---|---|---|---|
+| 0.25 ATR past the trigger | 63.1% (1,289/2,044) | 65.5% (739/1,128) | 63.0% (233/370) | 63.8% (2,261/3,542) | 65% / 63% / 64% |
+| 0.50 ATR past the trigger | 36.1% (750/2,077) | 35.3% (408/1,155) | 36.3% (137/377) | 35.9% (1,295/3,609) | 36% / 35% / 37% |
+| for reference, not on the card: 0.75 | 18.4% | 17.9% | 20.2% | 18.5% (666/3,609) | 17% / 19% / 19% |
+| for reference, not on the card: 1.00 | 8.9% | 8.3% | 12.5% | 9.1% (328/3,609) | 8% / 10% / 10% |
+
+The implementation takes its counts from the pinned ledger the T1 rates come from (#2227, 3,591 trades to 2026-11-18), so its figures will differ from these in the last digit.
+
+**Walk-forward check (the owner's condition).** For each year 2019 to 2026 the rate over all earlier years, which is what a card printed that year would have shown, against what happened that year: the 0.25 mark printed 62% to 64% and came in at 59% to 68% (mean gap 2.6 points, largest 4.9); the 0.50 mark printed 36% to 37% and came in at 31% to 39% (mean gap 1.8, largest 5.7). On the holdout years alone (2024 to 2026) the first and second marks beyond the fill were reached on 64% and 35% of entries, against 64% and 35% on the fit years.
+
+**What the rate does not say.** A touch is not a run. In the same holdout test, after the first touch of the 0.25 mark price was beyond it 30 minutes later on 54% (up) and 48% (down) of days, and about a third of touches became a real run (still beyond the mark 30 minutes later and a further 0.25 ATR before coming back to the trigger). The card states how often the mark is reached and nothing about what follows (Decision 12).
+
+The card's rate fields for a mark row are `mark`, `n`, `reached`, `rate` and `status`; the statuses of Design 4 apply (`ticker_not_measured`, `rule_not_measured`), plus `atr_unavailable`. No distance bucket applies: a mark's distance is its definition.
 
 ### 5. The brief job
 
@@ -159,7 +208,7 @@ followed once per message by the source line: the tickers, 2017-01-03 to 2026-11
 These are the fields the solyra card reads:
 
 - `ticker`, `session_date`, `status`, `card_version`, `level_rule_version`, `built_at`, `snapshot_fetched_at`, `atr`, `atr_basis`
-- `sides.call` and `sides.put`, each with `status` and `rows[]` of `kind`, `label`, `price`, `status`, and on the T1 and guide rows `rate` with `bucket`, `distance_atr`, `n`, `reached`, `rate`, `status`
+- `sides.call` and `sides.put`, each with `status` and `rows[]` of `kind`, `label`, `price`, `status`, on the T1 and guide rows `rate` with `bucket`, `distance_atr`, `n`, `reached`, `rate`, `status`, and on each `atr_mark` row `rate` with `mark`, `n`, `reached`, `rate`, `status` (Design 4b)
 - `reference_lines[]` of `label`, `price`, `status`
 - `rates_source` with `table_version`, `period_start`, `period_end`, `tickers`, `conditional_on`, `study_cutoff_et`, `in_sample`, `ledger_sha256`
 - `notes[]`, the fixed sentences of the source line
@@ -206,7 +255,9 @@ The brief job and the API serve the card only once deployed. After a deploy: the
 - That a `BRIEF_AS_OF` rebuild reproduces a stored row's prices was not checked. On the 2026-11-16 fixture the rebuilt premarket high and triggers differ from the stored row, which was built under rule v3; issue #2024 describes one cause of such differences.
 - Which level rule version and which premarket cutoff the pinned census maps were built under: their 7,008 records carry no `rule_version` field and the trades manifest records neither. The table states `feat-strat-001.v5` and 09:25 from command arguments, not from a recorded value.
 - The rates were rerun here on the existing clean ledger, not regenerated from the pinned maps and bars. #2227 reports the maps command's own ledger gives the same figures; that was not rerun.
-- The effect of the five minutes between the 09:20 snapshot and the study's 09:25 cutoff on triggers and rates was not measured (Decision 9).
+- The effect of the five minutes between the 09:20 snapshot and the study's 09:25 cutoff on triggers and rates was not measured (Decision 9). The later direction was measured on 2026-12-21: a 09:29 cutoff against 09:25 moves the trigger on 4% to 8% of days by a median 0.02 ATR and moves no hit rate by more than 2.3 points (branch `ccr-e0977f99-a442vm`, `docs/superpowers/spikes/2026-12-21-card-time-and-quarter-atr.md`).
+- The mark rates of Design 4b were computed on the 2026-12-08 export's clean ledger (3,609 trades), not on the pinned ledger of #2227, and by a one-off read of that ledger, not by `aggregate --marks`, which does not exist yet. The equality of the ledger test and the bar walk was run on that ledger only.
+- The spike behind Design 4b and Decisions 12 and 13 is unreviewed code on a session branch; its figures are quoted from its committed result files.
 - Whether a gap-edge rung can be the checkpoint on a stored row was not observed: the three rows read have none. The definition in Design 1 covers it by reading `skipped` and `targets`.
 - The card's Discord payload size was estimated from the example block, not measured on a built payload.
 - Nothing in solyra was read for this spec beyond its `CLAUDE.md`.
