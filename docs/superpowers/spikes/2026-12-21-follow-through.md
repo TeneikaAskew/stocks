@@ -215,8 +215,22 @@ the same year after year.
 Put those validated numbers on the card and leave the trade rules alone: beside each level print how
 often it is reached and how often a touch becomes a real run, computed only from sessions before the
 card's date, and add the 0.25 and 0.50 ATR marks past the trigger as nearer marks with their own
-rates (reached before the stop on 64% and 35% of production's trades). A draft spec for that change
-goes to the owner for approval; the walk-forward table above is its validation.
+rates (reached before the stop on 64% and 35% of production's trades). The walk-forward table above is
+its validation.
+
+**Started the same day.** The draft card spec (pull request #2233, FEAT-STRAT-001, still draft) was
+amended in commit 62ca6871a with the two marks, their rates and four decisions for the owner. Two
+things found while doing it belong on the record:
+- The committed trade list alone gives each mark's rate: its furthest-move column and a bar-by-bar
+  walk agree on all 3,542 trades filled short of the 0.25 mark. All years: 63.8% (2,261 of 3,542) for
+  0.25 ATR, 35.9% (1,295 of 3,609) for 0.50, 18.5% for 0.75, 9.1% for 1.00. Walking forward by year the
+  printed rate misses the next year by a mean 2.6, 1.8, 1.6 and 2.6 points.
+- Main already holds an approved spec that makes the four quarter marks the targets and sells a
+  quarter at each (`docs/superpowers/specs/2026-11-17-feat-strat-001-atr-quarter-targets-r3.md`,
+  approved 2026-11-17, not built), with its own hit-rate spec. Its spike measured that exit plan at
+  -24.3 R against today's over 3,463 trades (90% range -71.8 to +21.8), the same direction as the
+  holdout result here. Whether that exit change still goes ahead is the owner's decision; the card
+  amendment does not depend on it.
 
 ## Limits
 

@@ -113,5 +113,8 @@ within 1 to 4 points of the next year.
 Follow-up the same day: the 2-2 entries traded with production's stop and ratchet reach T1 on 29% of
 trades against 35% for production and earn no more R per day (holdout -0.080 and -0.106 against
 production); walking forward they are ahead in 0 of 8 years. The entry result does not carry over.
+Each quarter mark's rate of being reached before the stop, all years: 63.8% (0.25 ATR), 35.9% (0.50),
+18.5% (0.75), 9.1% (1.00); the three tickers within 2 points. The draft card spec (pull request #2233)
+was amended with the first two as marks beside T1.
 **Files:** `2026-12-21-follow-through/` (`prereg.md` with its addendum, `follow.py`, `score.py`,
 `entries_r.py`, `frozen.json`, `ledgers/`, `results/`).
