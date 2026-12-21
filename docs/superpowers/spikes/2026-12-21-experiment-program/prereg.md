@@ -88,3 +88,40 @@ in R per day. Headline test 12: the same for T1 rate of kept trades against all 
 A change is recommended only if its headline test holds. A predictor is recommended for printing
 only if its Brier gain holds and its calibration bands are within 5 points of actual on 2024 to
 2026. Everything else is reported as tried and not better.
+
+## Round two, written after round one was read and before any round two command was run
+
+Round one: the predictors hold (tests 1 to 4, 6, 9); no stop, early-exit or skip rule beats
+production (tests 7, 8, 10, 11, 12). Round two asks whether the predictions can be turned into
+something better, and how simple a printed version can be. Same data, same walk-forward, same
+"holds" rule. Holm is taken over all eighteen headline tests of both rounds.
+
+**R1. How simple can the printed T1 rate be?** Trades with a T1. Predictors of "T1 reached before
+the stop", each from the earlier years only: one rate for all; the draft card spec's three buckets of
+T1 distance in ATR (under 0.30, 0.30 to 0.60, over 0.60); four buckets of T1 distance in stop
+distances (under 0.75, 0.75 to 1.5, 1.5 to 2.5, over 2.5); a two-way table (the three ATR buckets by
+stop distance under 0.30, 0.30 to 0.50, over 0.50 ATR); the logistic model of E2. Brier on the test
+years. Headline 13: the two-way table against the three ATR buckets. Headline 14: the logistic model
+against the three ATR buckets. Also read: T1 reached by fifths of the logistic prediction.
+
+**R2. A target chosen by the model.** For each trade the candidates are its levels ahead of the fill
+(card T1 to T3 and the four marks) with the "distance plus" prediction of E1. Rule A: the furthest
+level predicted at 50% or more (the nearest level if none). Rule B: the level with the highest
+predicted probability times distance in ATR. The whole trade leaves at the chosen level, else at
+the structural stop, else at the close. Read: how often the chosen level is reached, its median
+distance, ATR per day and R per day. Headline 15: rule A against the ratchet in ATR per day.
+Headline 16: rule B against the ratchet in ATR per day.
+
+**R3. Leaving on the model's advice.** At the 15 minute checkpoint, a trade still open with no T1
+leaves at the next bar's open when the E4 model's stop risk is 0.60 or more. Headline 17: that
+against the ratchet in R per day. Also read: the same at 0.50 and 0.70, and at 30 minutes; and for
+trades flagged at 0.60, how often they did stop and their R had they stayed.
+
+**R4. Is the skill stable?** AUC of the entry stop model, the entry T1 model and the 15 minute
+model by test year and by ticker. A description.
+
+**R5. From the open, before any entry.** One row per level and day the level is ahead of the 09:30
+open (trigger, T1 to T3, the four marks; both sides). Outcome: touched by the close. Predictors from
+the earlier years: the level's printed rate; a logistic on the log of its distance from the open in
+ATR; the same with the level's kind and side. Headline 18: the distance logistic against the printed
+rate (Brier).
