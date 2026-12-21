@@ -15,7 +15,7 @@ the 09:30 bar's open. A level is hit when the session's high or low reaches it b
 
 1. **Building the card at 09:29 instead of 09:25 changes almost nothing.** The targets come from
    earlier days' highs, lows and closes, which do not move in the last four minutes. T1 is the same
-   price on all but a handful of days in ten years. The trigger (the premarket high or low) moves on
+   price on all but about a dozen days per ticker in ten years. The trigger (the premarket high or low) moves on
    4% to 8% of days, by a median 0.02 ATR. T1 is hit on one side or the other on 34.0% of IWM's days
    with the 09:25 card and 33.8% with the 09:29 card; QQQ 31.4% and 31.3%; SPY 30.3% and 30.1%. That
    is two to four days in ten years. Triggers are hit one to two points more often with the later
@@ -64,7 +64,8 @@ down days are even; SPY reaches its upper trigger a little more than its lower.
 | Upper trigger differs between the cards | 7% of days | 8% | 8% |
 | Lower trigger differs | 4% | 5% | 5% |
 | Median size of the trigger's move | 0.02 ATR | 0.02 ATR | 0.02 ATR |
-| T1 differs (either side) | 2 days | 0 days | 2 days |
+| T1 at a different price, either side | 11 days | 13 days | 7 days |
+| T1 on only one of the two cards | 2 days | 0 days | 2 days |
 | T1 hit on either side, 09:25 card | 34.0% | 31.4% | 30.3% |
 | T1 hit on either side, 09:29 card | 33.8% | 31.3% | 30.1% |
 | Days that gain a T1 hit / lose one | 0 / 4 | 0 / 2 | 0 / 4 |
