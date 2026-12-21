@@ -27,8 +27,9 @@ walk-forward and a holdout. Never wait for future sessions to decide.
 | 12 | 2026-12-19 | Target census from the open | `2026-12-19-target-census.md` |
 | 13 | 2026-12-21 | Card at 09:29 against 09:25, and quarter-ATR marks | `2026-12-21-card-time-and-quarter-atr.md` |
 | 14 | 2026-12-21 | Follow-through after a touch | `2026-12-21-follow-through.md` |
+| 15 | 2026-12-21 | November 2026 on the 09:25, 09:29 and live cards | `2026-12-21-november-card-check.md` |
 
-Entries 1 to 5 are summarised in their own notes. Entries 6 to 14 follow.
+Entries 1 to 5 are summarised in their own notes. Entries 6 to 15 follow.
 
 ## 6. The next intraday round (2026-12-13)
 
@@ -118,3 +119,16 @@ Each quarter mark's rate of being reached before the stop, all years: 63.8% (0.2
 was amended with the first two as marks beside T1.
 **Files:** `2026-12-21-follow-through/` (`prereg.md` with its addendum, `follow.py`, `score.py`,
 `entries_r.py`, `frozen.json`, `ledgers/`, `results/`).
+
+## 15. November 2026 on three cards (2026-12-21)
+
+**Asked:** check the 09:29 card result against what happened in November 2026, and against the card
+that was live.
+**Result:** the 09:29 card changes one production trade in 20 sessions (QQQ 11-23 becomes a call
+trade, -0.28 R; 37 trades and +18.89 R against 36 and +19.17; target hits identical at 18 / 2 / 1).
+The 5 minute 2-2 list loses one entry; the prior-month 50% cluster entries are identical. The live
+09:20 card exists from 11-17 (9 sessions): its trigger equals the rebuilds to the cent on 24 of 54
+sides and is more than 0.15 ATR away on 6; production's rules on it give 11 trades and -0.97 R
+against 12 and +2.77 on the 09:25 rebuild, one trade (QQQ 11-20 put, +3.47 R) making the difference.
+The cause of the gap between the live card and the rebuild was not checked.
+**Files:** `2026-12-21-november-card-check/` (`prereg.md`, `november.py`, `ledgers/`, `results/`).
