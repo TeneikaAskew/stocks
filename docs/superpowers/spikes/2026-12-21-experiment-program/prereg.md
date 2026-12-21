@@ -1,0 +1,90 @@
+# Experiment program: better rates, predictability, stop-out advice, stops and distances. Rules frozen before any run
+
+**Written:** 2026-12-21 11:20Z, before any command of this program was run.
+**Asked for by:** the owner (06:00 ET): serious experiments across several hypotheses, validated by
+walk-forward on history, before any spec. Done by 07:59 ET.
+**Kind:** SPIKE. Analysis only. No production write, deploy or card change.
+
+## Data and population
+
+SPY, QQQ, IWM, 2017-01-03 to 2026-12-07, unadjusted one-minute bars, the 09:25 cards, clean touch
+columns. No costs. The population is production's own trades (confirmed close, day-type filter,
+structural stop): 3,609 trades. R is movement in stop distances; "ATR" is movement in the ticker's own
+ATR for the day, used wherever stops of different sizes are compared.
+
+## Walk-forward, the same for every experiment
+
+For each test year 2019 to 2026 everything that is chosen or fitted uses only the years before it
+(from 2017). Results are read on the eight test years together, and on 2024 to 2026 alone.
+Differences are per session date (dates with no trade count as zero), standard error over dates.
+A result **holds** when it is at least 1.96 standard errors better than the baseline over 2019 to
+2026 **and** has the same sign on 2024 to 2026. Holm at 5% over the headline tests listed below.
+
+## E1. Distance: can the hit rate of a level be predicted from how far away it is?
+
+One row per trade and level ahead of the fill: card T1, T2, T3 and the marks 0.25, 0.50, 0.75 and 1.00
+ATR past the trigger. Outcome: reached on or before the first stop bar. Four predictors of the
+outcome, each walking forward:
+- **Printed rate:** the level kind's rate in the earlier years (what a card would print today).
+- **Random walk:** stop distance / (stop distance + level distance). No fitting.
+- **Distance model:** logistic on the log of level distance over stop distance.
+- **Distance plus:** the same with level distance in ATR, stop distance in ATR, entry minute and
+  whether the level is a card target or a mark.
+Measured by Brier score against the printed rate, and by calibration (predicted against actual in
+five bands). Headline test 1: distance model against printed rate.
+Also read: at the same predicted probability, are card targets reached more or less often than marks.
+
+## E2. Stop-out advice at the entry: do indicators known at the fill predict the outcome?
+
+Features at the fill: entry minute, stop distance in ATR, how far the fill is beyond the trigger in
+ATR, T1 distance in ATR and in stop distances, gap in the trade's direction in ATR, premarket range
+in ATR, session range so far in ATR, minutes from the trigger's first touch to the fill, the last 15
+minutes' move in the trade's direction in ATR, opening volume ratio (first 5 minutes), 5 minute and
+daily EMA position, with the prior day, FTFC, strength against SPY, VIX close of the prior day, side,
+ticker. Outcomes: stopped at the first stop; T1 reached before the stop; first mark beyond the fill
+reached; R above zero.
+Two models per outcome, walking forward: a logistic regression (standardised, missing values set to
+the training median with a flag) and gradient-boosted trees (depth 3). Measured by AUC and Brier
+against the earlier years' base rate. Headline tests 2 to 5: the logistic model's Brier gain on each
+outcome.
+**As advice:** each test year's trades are split at the training predictions' terciles of stop risk.
+Read: stop rate, T1 rate and R per trade in the high third against the low third. Headline test 6:
+high-third stop rate less low-third. Headline test 7: R per day after dropping the high third,
+against all trades.
+
+## E3. Stops: is there a better stop distance?
+
+Same entries and targets, ratchet exit, with the stop at 0.20, 0.30, 0.40, 0.50, 0.65, 0.80 and 1.00
+ATR from the fill, and three clamps of the structural stop (never nearer than 0.25 ATR; never
+further than 0.50 ATR; both). Measured in ATR per day, T1 reached before the stop, and share stopped
+at the first stop. Walk-forward: each year uses the stop with the highest ATR per day in the earlier
+years. Headline test 8: that against the structural stop in ATR per day. Also read: for trades that
+reached T1, how far price went against them first, in ATR (the stop that would have kept 90% and 95%
+of them).
+
+## E4. Advice during the trade: does the first half hour say whether it will stop out?
+
+At 5, 10, 15, 30 and 60 minutes after the fill, for trades still open with T1 not yet reached: the
+current move in stop distances, the worst and best so far, T1 distance and stop distance in ATR.
+Outcome: the first stop is hit before T1. Logistic model per checkpoint, walking forward; AUC and
+Brier against the base rate. Headline test 9: Brier gain at 15 minutes.
+**As a rule:** leave at the checkpoint (next bar's open) when the trade has no target yet and its
+last close is at or below a threshold: checkpoints 5, 10, 15, 30; thresholds 0, -0.25 and -0.5 stop
+distances; plus leave at 60 or 120 minutes if no target has been reached. Fourteen rules. Each year
+uses the rule with the highest R per day in the earlier years. Headline test 10: that against the
+ratchet in R per day.
+
+## E5. Entry distance and time: are late or stretched entries worse?
+
+Single rules, each a skip: fill more than 0.05, 0.10, 0.15 or 0.25 ATR beyond the trigger; entry
+after 10:00, 10:30 or 11:00; stop distance under 0.15 or 0.25 ATR, or over 0.60 or 0.80 ATR; T1
+nearer than 0.5 stop distances or further than 2 or 3. Read for each: trades dropped, T1 rate and R
+per trade kept against dropped. Walk-forward: each year uses the rule with the highest R per day in
+the earlier years (or no rule if none beats all trades). Headline test 11: that against all trades
+in R per day. Headline test 12: the same for T1 rate of kept trades against all trades.
+
+## What counts as better
+
+A change is recommended only if its headline test holds. A predictor is recommended for printing
+only if its Brier gain holds and its calibration bands are within 5 points of actual on 2024 to
+2026. Everything else is reported as tried and not better.
