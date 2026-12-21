@@ -1,0 +1,114 @@
+# Level study: the experiment log
+
+One entry per experiment, oldest first, so the history can be read in one place. Each entry says what
+was asked, what came out, and where the frozen rules, scripts, trade lists and results are. All of it
+is analysis on history: SPY, QQQ, IWM, one-minute unadjusted bars, 2017-01-03 to 2026-12-07, the 09:25
+cards unless stated. No costs anywhere. Nothing here changed the brief, the monitor or any stored row.
+
+Paths are under `docs/superpowers/spikes/`. Every folder holds a `prereg.md` (rules written before the
+run) where one is named, the scripts, gzipped ledgers with `SHA256SUMS`, and a `results/` folder.
+
+Validation rule for this program (owner, 2026-12-19 and 2026-12-21): validate on history with
+walk-forward and a holdout. Never wait for future sessions to decide.
+
+| # | Date | Experiment | Note |
+|---|---|---|---|
+| 1 | 2026-12-08 | Phase 2 experiments on the full history | `2026-12-08-level-study-experiments.md` |
+| 2 | 2026-12-10 | Replayable signal exits | `2026-12-10-replayable-signal-exits.md` |
+| 3 | 2026-12-11 | Stops and cohorts | `2026-12-08-level-study-experiments/stops-and-cohorts-2026-12-11.md` |
+| 4 | 2026-12-13 | A fairer yardstick (round two) | `2026-12-13-fairer-yardstick.md` |
+| 5 | 2026-12-13 | Untested pathways (eight experiments) | `2026-12-13-untested-pathways.md` |
+| 6 | 2026-12-13 | The next intraday round | `2026-12-13-next-round.md` |
+| 7 | 2026-12-13 | T1 reach across every variant | `2026-12-13-t1-reach.md` |
+| 8 | 2026-12-13 | Strat lead, tracked forward nightly | `2026-12-13-t1-reach/strat-lead.md` |
+| 9 | 2026-12-14 | T1, T2, T3 reach by ticker and block | `2026-12-14-rung-reach.md` |
+| 10 | 2026-12-19 | Ticker walk-forward (SPY and QQQ against IWM) | `2026-12-19-ticker-walk-forward.md` |
+| 11 | 2026-12-19 | A strategy for IWM | `2026-12-19-iwm-strategy.md` |
+| 12 | 2026-12-19 | Target census from the open | `2026-12-19-target-census.md` |
+| 13 | 2026-12-21 | Card at 09:29 against 09:25, and quarter-ATR marks | `2026-12-21-card-time-and-quarter-atr.md` |
+| 14 | 2026-12-21 | Follow-through after a touch | `2026-12-21-follow-through.md` |
+
+Entries 1 to 5 are summarised in their own notes. Entries 6 to 14 follow.
+
+## 6. The next intraday round (2026-12-13)
+
+**Asked:** exits, stops and filters on production's trades under frozen pass rules, five blocks of 499
+dates, Holm across everything.
+**Result:** 65 verdict rows, 53 could be judged, none passes Holm. One passes its own rule: leaving
+IWM out (kept +0.108 against dropped -0.006 R per trade, z 2.32). A defect was found and fixed in the
+study code: 12 of 3,609 trades carried a target at or behind the fill. The monitor's with-stop window
+moved the share stopped from 48.0% to 47.5%.
+**Files:** `2026-12-13-next-round/` (`prereg.md`, `sim3.py`, `evaluate3.py`, `data/`, `results/`).
+
+## 7. T1 reach across every variant (2026-12-13)
+
+**Asked:** rank every variant by how often T1 is reached, manage for the hit, say what it costs.
+**Result:** 379,893 trades over 93 trade lists. 117 variants, 102 could be judged, 55 pass the reach
+rule, none passes Holm. Production reaches T1 on 34% of trades (38 / 34 / 33 / 35 / 34 by block).
+Entries read from Strat bars reach it about half the time. The 15 minute any-brief-level Strat entry
+taken out at T2 was the lead (+0.23 to +0.25 R per day, about level with production in ATR per day).
+**Files:** `2026-12-13-t1-reach/` (`prereg.md`, `hits.py`, `evaluate_hits.py`, `ledgers/`, `results/`).
+
+## 8. Strat lead, tracked forward (from 2026-12-13)
+
+**Asked:** track the Strat lead beside production on each new session.
+**Result:** runs nightly through `2026-12-08-level-study-experiments/forward.sh`; cumulative file
+`2026-12-13-t1-reach/strat-lead.md` with its trade list. It is a record, not a test: history decides.
+
+## 9. T1, T2, T3 reach by ticker and block (2026-12-14)
+
+**Result:** 51,025 trades. Production reaches T1 / T2 / T3 on 35% / 7% / 1% of trades. Strat entries
+about 50% / 18% / 6%. The prior-month 50% cluster 55% / 25% / 12%. The three tickers do not differ.
+**Files:** `2026-12-14-rung-reach/` (`prereg.md`, `rungs.py`, `ledgers/rungs.csv.gz`, `results/`).
+
+## 10. Ticker walk-forward (2026-12-19)
+
+**Asked:** is trading SPY and QQQ without IWM better, judged on history year by year.
+**Result:** "drop the worst ticker so far" picks IWM in every year 2018 to 2026. Kept +0.087 against
+dropped -0.010 R per trade (z 2.29), ahead in 8 of 9 years, p 0.011 against a Holm bar of 0.0083: it
+does not pass. R per day barely moves (+0.006, standard error 0.020).
+**Files:** `2026-12-19-ticker-walk-forward/` (`prereg.md`, `walk_forward.py`, `results/`).
+
+## 11. A strategy for IWM (2026-12-19)
+
+**Result:** IWM is stopped as often as the others (37% against 38%); its winners are smaller. 12 of 375
+cells hold on IWM, all from one family: a Strat entry at any brief level, entered on the break. The
+best is the 5 minute 2-2 reversal under the ratchet (+0.084 R per trade, z 3.2). None passes Holm;
+walking forward it is ahead in 4 of 8 years.
+**Files:** `2026-12-19-iwm-strategy/` (`prereg.md`, `iwm.py`, `results/`).
+
+## 12. Target census from the open (2026-12-19)
+
+**Asked:** forget R. From the 09:30 open, which levels does price reach by the close.
+**Result:** the trigger on 61% to 69% of days it is ahead of the open. T1 on about 20% of days per
+side (IWM / QQQ / SPY: 20 / 19 / 20 up, 22 / 20 / 20 down), on either side 34% / 31% / 30% of days.
+T2 5% to 6%. T3 0% to 4%. ATR guides: 0.5 ATR 20% to 24%, 1.0 ATR 8% to 9%. Structural levels by
+distance from the open: under 0.25 ATR about 80%, 0.25 to 0.50 about 50%, 0.50 to 1.00 about 22%, over
+1.00 ATR 1% to 2%. Median travel from the open is 0.35 ATR each way; T1 sits about 0.7 ATR away. IWM's
+levels are hit as often as the others'.
+**Files:** `2026-12-19-target-census/` (`prereg.md`, `census.py`, `ledgers/`, `results/`).
+
+## 13. Card at 09:29, and quarter-ATR marks (2026-12-21)
+
+**Asked:** does printing the card at 09:29 change how often levels are hit; is the 0.25 ATR mark hit
+more than the 0.5; how far does price continue.
+**Result:** the 09:29 card differs from the 09:25 card on few days (trigger on 4% to 8% of days by a
+median 0.02 ATR) and the hit rates do not move (T1 on either side 34.0% to 33.8% IWM, 31.4% to 31.3%
+QQQ, 30.3% to 30.1% SPY). Marks beyond the premarket high or low: 0.25 ATR on 56% / 54% / 52% of
+days, 0.50 on 37% / 36% / 34%, 0.75 on 21%, 1.00 on 12%. After a trigger is hit the median further
+travel is 0.27 to 0.32 ATR and the opposite trigger is hit later on 33% to 38% of those days.
+**Files:** `2026-12-21-card-time-and-quarter-atr/` (`prereg.md`, `study.py`, `ledgers/`, `results/`).
+
+## 14. Follow-through after a touch (2026-12-21)
+
+**Asked:** a touch that reverses is worthless; which levels and entries lead to real runs. Fit 2017
+to 2023, holdout 2024 to 2026, walk-forward by year, Holm.
+**Result:** after the first touch of any level price is beyond it later about half the time (46% to
+57% at 5, 15, 30, 60 minutes and the close). 70% of trigger touches close back through the trigger
+within five minutes; 12% become a real run. A confirmed entry does: production's close 25%, a 5 minute
+2-2 beyond the trigger 32%, a 15 minute 2-2 36% on the holdout, in every year, passing Holm. No exit
+beats the ratchet on the holdout; out at the first quarter mark wins on 66% of trades and earns less.
+No filter holds on R; FTFC reversed. Walking forward, each level's hit rate from earlier years lands
+within 1 to 4 points of the next year.
+**Files:** `2026-12-21-follow-through/` (`prereg.md` with its addendum, `follow.py`, `score.py`,
+`frozen.json`, `ledgers/fit`, `ledgers/holdout`, `results/`).

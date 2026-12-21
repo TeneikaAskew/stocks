@@ -245,7 +245,7 @@ def print_entries(rows: list[dict]) -> str:
              (f"{100 * r['diff']:+.1f} pts (z {r['z']:.1f})" if "diff" in r and math.isfinite(r["z"]) else "")]
             for r in rows]
     return table(["Ticker", "Side", "Entry", "Entries", "Median minute", "Real run", "Median further run (ATR)",
-                  "Reaches card T1", "Touch entry, same side-days", "Real run less the touch"], body)
+                  "Reaches the next card target", "Touch entry, same side-days", "Real run less the touch"], body)
 
 
 def print_exits(rows: list[dict], reach: list[dict]) -> str:
@@ -342,12 +342,17 @@ def holdout() -> int:
     got = everything(data, frozen["volume_medians"], frozen["filter_direction"])
     tests = []
 
-    def add(kind: str, scope: str, what: str, fit_value: float, value: float, se: float, unit: str) -> None:
-        direction = 1 if fit_value >= 0 else -1
+    def add(kind: str, scope: str, what: str, fit_value: float, value: float, se: float, unit: str,
+            direction: int | None = None) -> None:
+        """*direction*: the frozen one (filters: the better side is already the first term, so +1);
+        None for exits and entries, whose direction is the sign the fit period showed."""
+        if direction is None:
+            direction = 1 if fit_value >= 0 else -1
         z = z_of(direction * value, se)
+        same = bool(value * fit_value > 0)
         tests.append({"kind": kind, "scope": scope, "what": what, "fit": fit_value, "holdout": value, "se": se,
-                      "unit": unit, "z": z, "p": upper_tail(z), "same_sign": bool(direction * value > 0),
-                      "holds": bool(math.isfinite(z) and z >= Z_BAR)})
+                      "unit": unit, "z": z, "p": upper_tail(z), "same_sign": same,
+                      "holds": bool(math.isfinite(z) and z >= Z_BAR and same)})
 
     for r in got["exits"]:
         if r["exit"] != "ratchet":
@@ -357,9 +362,9 @@ def holdout() -> int:
         fit_values = frozen["filter_fit"][r["scope"]][r["filter"]]
         side = "true" if r["direction"] == 1 else "false"
         add("filter, real run", r["scope"], f"{FILTER_LABEL[r['filter']]} ({side} is the better side)",
-            fit_values["real_run"], r["rr_diff"], r["rr_se"], "share")
+            fit_values["real_run"], r["rr_diff"], r["rr_se"], "share", 1)
         add("filter, R per trade", r["scope"], f"{FILTER_LABEL[r['filter']]} ({side} is the better side)",
-            fit_values["r_trade"], r["r_diff"], r["r_se"], "R per trade")
+            fit_values["r_trade"], r["r_diff"], r["r_se"], "R per trade", 1)
     for r in got["entries"]:
         if r["side"] == "both" and "diff" in r:
             add("entry vs touch", r["scope"], r["entry"], frozen["entry_fit"][r["scope"]][r["entry"]], r["diff"],
@@ -380,8 +385,10 @@ def holdout() -> int:
             f"**Tests:** {len(tests)}. **Hold on the holdout** (at least {Z_BAR} standard errors in the fit "
             f"period's direction): {len(held)}. **Pass Holm at 5% over all {len(tests)}:** "
             f"{sum(t['holm'] for t in tests)}.\n\n**The exit chosen on the fit period, against the ratchet on the "
-            "holdout:** " + "; ".join(chosen) + "\n\n## Every test\n\nz is in the direction the fit period pointed, "
-            "so a negative z means the holdout went the other way.\n\n"
+            "holdout:** " + "; ".join(chosen) + "\n\n## Every test\n\nz is in the frozen direction (for a filter, the side the fit "
+            "period's real-run rate favoured; for an exit or an entry, the sign the fit period showed), so a "
+            "negative z means the holdout went the other way. A test holds only when z is at least 1.96 and the "
+            "holdout has the fit period's sign.\n\n"
             + table(["Test", "Ticker", "What", "Fit", "Holdout", "z", "Same sign", "Holds", "p vs Holm bar",
                      "Passes Holm"], body) + describe(got))
     out = HERE / "results"
@@ -470,6 +477,18 @@ def walk() -> int:
         row.append(f"{100 * np.mean(gaps):.1f} pts")
         body.append(row)
     out.append(table(["Reached"] + [str(y) for y in WALK_YEARS] + ["Mean gap"], body))
+    out.append("\n## Entries by year (added after the holdout was read; a description, no test)\n\n"
+               "Real-run rate from the entry, then the share reaching the next card target before a close back "
+               "through the trigger. All three tickers, both sides.\n\n")
+    entries = data["entries"]
+    entries["year"] = entries["day"].str[:4].astype(int)
+    body = []
+    for column, label in (("real_run", "Real run"), ("t1_hit", "Next card target")):
+        for kind in ENTRIES:
+            g = entries[entries["entry"] == kind]
+            row = [label, kind] + [f"{100 * g[g['year'] == y][column].mean():.0f}" for y in range(2017, 2027)]
+            body.append(row)
+    out.append(table(["Measure (%)", "Entry"] + [str(y) for y in range(2017, 2027)], body))
     (HERE / "results" / "walk-forward.md").write_text("".join(out))
     print("".join(out)[:1500])
     return 0

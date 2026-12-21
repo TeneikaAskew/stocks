@@ -88,7 +88,7 @@ Every choice in `frozen.json` was made from the numbers on this page. Nothing he
 
 ## Part 1: entries, measured from the entry
 
-| Ticker | Side | Entry | Entries | Median minute | Real run | Median further run (ATR) | Reaches card T1 | Touch entry, same side-days | Real run less the touch |
+| Ticker | Side | Entry | Entries | Median minute | Real run | Median further run (ATR) | Reaches the next card target | Touch entry, same side-days | Real run less the touch |
 |---|---|---|---|---|---|---|---|---|---|
 | IWM | up | touch | 947 | 9 | 13% | 0.04 | 8% |  |  |
 | IWM | up | confirmed close | 379 | 10 | 26% | 0.10 | 19% | 20% | +6.1 pts (z 3.3) |
