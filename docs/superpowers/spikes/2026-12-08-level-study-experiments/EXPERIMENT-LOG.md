@@ -29,8 +29,9 @@ walk-forward and a holdout. Never wait for future sessions to decide.
 | 14 | 2026-12-21 | Follow-through after a touch | `2026-12-21-follow-through.md` |
 | 15 | 2026-12-21 | November 2026 on the 09:25, 09:29 and live cards | `2026-12-21-november-card-check.md` |
 | 16 | 2026-12-21 | Experiment program: rates, predictability, stop-outs, stops, distances | `2026-12-21-experiment-program.md` |
+| 17 | 2026-12-21 | IWM's far targets and up side; side, index-agreement, gap, VIX and opening rules on all three | `2026-12-21-iwm-far-targets.md` |
 
-Entries 1 to 5 are summarised in their own notes. Entries 6 to 16 follow.
+Entries 1 to 5 are summarised in their own notes. Entries 6 to 17 follow.
 
 ## 6. The next intraday round (2026-12-13)
 
@@ -161,3 +162,15 @@ where the others' do; its far T1s are reached half as often (7% against 12% and 
 give more back (+0.85 R against +1.16 and +1.12 after T1). The whole program rerun on cards built
 from the official daily bars (3,835 trades against 3,609): 26 of 27 verdicts unchanged, T1 rate 34.3%
 against 34.5% (`2026-12-21-experiment-program/official-daily/`).
+
+## 17. IWM's far targets and up side, and more on QQQ and SPY (2026-12-21)
+
+**Asked:** test the two IWM leads properly, and run whatever else can be run on SPY and QQQ.
+**Result:** 21 rules and a walk-forward choice per ticker on both builds of the cards, 66 tests,
+none holds. Dropping IWM's far-target trades changes nothing (+0.000 R per day): a far target is a
+wrong number on the card, not a losing trade. Dropping IWM's up side adds 0.009 (z 0.8). QQQ's result
+is its up side (without it -0.041 R per day, z -2.9). Splitting by gap, VIX or the opening drive
+costs on QQQ and SPY. When both other indexes are beyond their own trigger at the fill, T1 is
+reached 38% of the time against 32% when neither is (8 of 10 years); as a rule it loses and as a
+model input it adds nothing. Event days were not run: the stored events file is not fit to test on.
+**Files:** `2026-12-21-iwm-far-targets/` (`prereg.md`, `tickers.py`, `ledgers/`, `results/`).
