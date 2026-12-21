@@ -129,7 +129,7 @@ def run_symbol(args: tuple) -> dict:
                     "mfe_r": float((sign * (fav[:m] - fill)).max()) / risk,
                     "risk_atr": risk_atr, "t1_dist_atr": out["t1_dist_atr"], "has_t1": out["has_t1"],
                     "stop_first": int(s_bar is not None and (t1_bar is None or s_bar <= t1_bar)),
-                    "r": r})
+                    "r": r, "r_exit_here": sign * (float(bars.open[fb + m]) - fill) / risk})
             # E1: levels
             for kind, label, price in ([("card", f"T{i + 1}", p) for i, p in enumerate(brief)]
                                        + [("mark", f"M{int(round(sign * (p - trigger) / atr * 100)):03d}", p) for p in marks]):
@@ -137,7 +137,8 @@ def run_symbol(args: tuple) -> dict:
                 levels.append({"symbol": symbol, "day": day, "side": name, "kind": kind, "level": label,
                                "dist_atr": sign * (price - fill) / atr, "risk_atr": risk_atr,
                                "entry_minute": int(bars.minute[fb]),
-                               "reached": int(t is not None and (s_bar is None or t <= s_bar))})
+                               "reached": int(t is not None and (s_bar is None or t <= s_bar)),
+                               "r_out": sim2.walk(bars, side, fb, fill, stop, [price], exit_rung=1)[0]})
     print(f"{symbol}: {len(day_rows)} sessions, {len(ledger)} trades, {len(levels)} level rows, {len(checks)} checkpoints",
           flush=True)
     return {"trades": pd.DataFrame(ledger), "levels": pd.DataFrame(levels), "checks": pd.DataFrame(checks),

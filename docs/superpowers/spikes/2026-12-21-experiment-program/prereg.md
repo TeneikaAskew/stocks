@@ -125,3 +125,29 @@ open (trigger, T1 to T3, the four marks; both sides). Outcome: touched by the cl
 the earlier years: the level's printed rate; a logistic on the log of its distance from the open in
 ATR; the same with the level's kind and side. Headline 18: the distance logistic against the printed
 rate (Brier).
+
+## Round three, written after round two was read and before any round three command was run
+
+Rounds one and two: whether a level is reached and whether a trade stops out can be predicted; which
+trade makes money cannot (test 5), and no rule built on the predictions beats production (tests 7,
+8, 10, 11, 15, 16, 17). Round three asks the owner's other question: how far does price run, and can
+that be known in advance. Same walk-forward and "holds" rule; Holm over all twenty-four tests.
+
+**D1. How far the day runs, known before the open.** One row per ticker and session. Outcomes: the
+session's range is 1 ATR or more; price travels 0.5 ATR or more above the open; the same below.
+Inputs known at 09:30: the gap in ATR (signed and absolute), premarket range in ATR, where the open
+sits in the premarket range, the prior session's range in ATR, VIX close of the prior day, day of the
+week, ticker. A second set adds what is known at 09:35: the first five minutes' range and move in
+ATR and the opening volume ratio. Logistic models, walking forward; Brier against the earlier years'
+base rate. Headline 19: range of 1 ATR or more, inputs at the open. Headline 20: the same with the
+09:35 inputs. Headline 21: 0.5 ATR above the open, inputs at the open (below the open is read beside
+it).
+
+**D2. From the open with the day's context.** The level-day rows of R5 with the D1 inputs at the
+open added (gap and open position signed toward the level's side). Headline 22: that model against
+R5's distance-only model (Brier).
+
+**D3. Runners.** Production's trades. Outcome: the trade ends at 2 R or better under the ratchet;
+also read: the 0.75 and 1.00 ATR marks reached before the stop. The E2 inputs, logistic, walking
+forward. Headline 23: Brier gain on "2 R or better". Headline 24: movement in ATR per trade, the
+third of test-year trades the model rates most likely to run less the third it rates least likely.
