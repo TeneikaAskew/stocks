@@ -151,3 +151,15 @@ R5's distance-only model (Brier).
 also read: the 0.75 and 1.00 ATR marks reached before the stop. The E2 inputs, logistic, walking
 forward. Headline 23: Brier gain on "2 R or better". Headline 24: movement in ATR per trade, the
 third of test-year trades the model rates most likely to run less the third it rates least likely.
+
+## Round four, written after round three was read and before any round four command was run
+
+Three predictors hold on Brier and miss the calibration bar on 2024 to 2026: the level model of E1
+(distance plus), the 15 minute model of E4, and the big-range day model of D1 at the open. Round four
+tests one fix, walking forward: for each test year from 2021, an isotonic recalibration fitted only
+on the model's own out-of-sample predictions for the earlier test years (2019 up to the year before)
+is applied to that year's predictions. Read on 2021 to 2026: Brier of the recalibrated prediction
+against the base rate (holds as before) and against the raw prediction; and the five bands on 2024
+to 2026. **A predictor is ready to print when its gain over the base rate holds and every one of the
+five bands on 2024 to 2026 is within 5 points.** Headline tests 25 to 27: the recalibrated gain over
+the base rate for the three predictors. Holm over all twenty-seven.
