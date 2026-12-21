@@ -15,7 +15,7 @@ Merged 2026-06-10 from:
   Granular, one section per experiment surface.
 - **Book membership is defined by position relative to the `# BOOK II` heading, not
   by id number.** The id space is not contiguous across the boundary: Book II holds
-  `E-26`…`E-31`, `E-33`, `E-34` and `E-35`. Until 2026-09-22 this section advertised
+  `E-26`…`E-31`, `E-33`, `E-34`, `E-35` and `E-36`. Until 2026-09-22 this section advertised
   Book I as `E-01…E-24`, which silently dropped `E-25` and `E-32` — the latter being
   the follow-up to the ledger's only claimed real edge. Ten other documents
   simultaneously advertised `E-01…E-34`, sweeping all of Book II into Book I, so the
@@ -480,6 +480,7 @@ Artifacts: `gs://adept-mountain-474619-d4-trading-data/research/{strat,magnitude
 - **Verdict:** ✅ **real edge** — gross 24/24; net-positive on SPY/IWM/QQQ @5m + SPY @15m under realistic fill at true spreads (see E-32). PRIMARY (trigger break) is the deterministic `STRAT-RULES`; only the take/skip filter is learned.
 - **Gaps:** stop-limit entry, PT/SL sweep, true ~0.6bp SPY spread untested; would change the verdict.
 - **Artifacts:** `breakout_meta_walk_forward.py`; `gs://.../<ticker>_<tf>/breakout_meta_wf_pt1.0_sl0.5_h12_*.json`; `MODEL_RETHINK_PLANS.md` §RESULTS.
+- **CHALLENGED (2026-12-21, E-36):** `build_breakout_events` keeps an event only when the *completed* next bar broke exactly one side of bar t (`if up_break == dn_break: continue`, `gcp/research/strat_engine/breakout_meta_walk_forward.py:287-290`), which drops breaks that reverse through the other side later in the same bar. That is not known at entry. An independent reproduction on first-break events (E-36, track `w-breakout-meta`) found base follow-through about 32% instead of about 35% and no net edge in 2019-2024 walk-forward or on a sealed 2025-2026 holdout. The verdict above and E-32's stand as written until this script is re-run with first-break events; treat both as unconfirmed.
 
 ## E-19 · Leakage audits (magnitude + strat)
 - **Engine/area:** both (integrity) · **Status:** validated clean · **Date:** ~2026-05-26/28.
@@ -1536,3 +1537,31 @@ capacity paragraph asserting "`--timeout 600`" was a claim made without
 measuring wall-clock. Any future bulk UPDATE over this table needs the same
 treatment.
 
+## E-36 — Experiment lab: stops, stop-out advisories, hit rates, and a sealed-holdout search for entries that work (2026-12-21)
+
+- **Engine/area:** brief (FEAT-STRAT-001) and signal monitor (FEAT-SIGNAL-001), SPY/QQQ/IWM · **Status:** research record, nothing shipped · **Record:** `docs/research/2026-12-21-experiment-lab/README.md`.
+- **Question:** before any specification, do better stops, indicator-based stop-out advisories, better hit rates or better predictability exist in the data; and if the current entries do not work, which entry logic would?
+- **Data:** 1-minute bars 2015-01 to 2026-12-07 and 09:25 level maps 2017-01-03 to 2026-11-18 from the 2026-12-08 research archive; live fires 2026-05-01 to 2026-12-18.
+- **Structure:** 18 tracks in three rounds, about 13,060 rule variants, each track followed by an adversarial verifier (look-ahead, walk-forward honesty, headline recomputed from trade-level files, trades re-derived by hand). Rounds one and two: walk-forward by year. Round three: development 2017-2024, one frozen rule per track, one run on a sealed holdout 2025-01-01 to 2026-12-07.
+- **Results, rounds one and two (fixes to the current systems):**
+  - Brief stop: the structural stop beats 60 alternatives; a half-width stop is -0.020 ATR per trade out of sample (z -2.4).
+  - Brief exit: holding past T1 beats exiting at T1 by about 0.02 ATR per trade (z 3.2); no time stop or nearer target helps.
+  - Stop-out warning: accurate and calibrated (AUC 0.73 at +10 minutes) but a restatement of distance to the stop; exiting on it -0.009 R per trade (z -1.2); 216 exit variants, none better than holding.
+  - T1 hit rate: predictable from T1 distance (AUC 0.76); selecting near-target cards raises reach from 34% to 50-58% with no gain in money per trade.
+  - Signal monitor: 45,000 replayed production fires 2015-2026 have no directional edge (30 minutes -0.001 ATR, z -0.5); 112 stop x exit variants and 175 selection rules do not change that; the nearest-level stop is too tight.
+  - Linking opposite monitor fires to open brief trades costs about 0.02 R per trade (z -2.2 to -2.7).
+  - Cross-ticker confirmation, 09:25 regime and runner-day prediction: nothing clears a multiple-comparison bar.
+  - The offline replay reproduces 37.5% of live fires: the live direction selection (`exit_config_overrides` history, insight direction) is not replayed.
+- **Results, round three (new entries, sealed holdout, net of 1 cent):**
+  | Entry family | Development 2019-2024 | Holdout 2025-2026 | Survives |
+  |---|---|---|---|
+  | Prior-month 50% cluster morning leg | +0.063 ATR per trade, z 4.5 | 95 trades, +0.049 ATR, z 2.2 | yes, but the earlier study had seen the window |
+  | Opening-range breakout, 15-minute range | +0.020 ATR, z 2.3 | 1,431 trades, +0.012 ATR, z 0.95 | no (lean) |
+  | Noise-band momentum, SPY and QQQ | +0.034 ATR, z 4.2 | 823 trades, +0.011 ATR, z 0.63 | no (lean) |
+  | Breakout follow-through score (E-18 reproduced on first-break events) | bar not reached | 220 trades, +0.038 ATR, z 0.47 | no |
+  | Strat setups with full timeframe continuity | bar not reached | 1,804 trades, -0.002 ATR, z -0.1 | no |
+  | Redesigned mean reversion | bar not reached | 108 trades, -0.016 ATR, z -0.85 | no |
+  | 10:00 day read | bar not reached | 338 trades, +0.001 ATR, z 0.04 | no |
+- **Verdict:** no fix to stops, exits or filters adds edge, because the brief's entries and the monitor's fires carry little or no directional information. Continuation entries held to the close lean slightly positive (about +0.01 ATR per trade); fades are flat or negative. One specific rule (the prior-month 50% cluster morning leg) cleared the holdout bar, with prior exposure to the window. The registry's E-18 edge did not reproduce once its event definition was made knowable at entry (see the note under E-18).
+- **Gaps:** not tested for lack of data in the lab: true order flow, intraday options positioning, single stocks with a catalyst, holding periods beyond a session. Monitor history covers 09:30 to about 11:10 ET per session and default exit terms. E-18 and E-32 are to be re-run with first-break events through the repository script.
+- **Artifacts:** `gs://adept-mountain-474619-d4-trading-data/research-archive/2026-12-21-experiment-lab/lab-evidence-rounds-1-3-2026-12-21.tar.gz` (sha256 `997abb9567d17b2a60d734d820004288240c87c356438f6f55a51f2d0ba4f74d`); `docs/research/2026-12-21-experiment-lab/tracks/`.
