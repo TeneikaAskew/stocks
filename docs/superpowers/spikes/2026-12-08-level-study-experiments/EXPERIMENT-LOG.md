@@ -110,5 +110,8 @@ within five minutes; 12% become a real run. A confirmed entry does: production's
 beats the ratchet on the holdout; out at the first quarter mark wins on 66% of trades and earns less.
 No filter holds on R; FTFC reversed. Walking forward, each level's hit rate from earlier years lands
 within 1 to 4 points of the next year.
+Follow-up the same day: the 2-2 entries traded with production's stop and ratchet reach T1 on 29% of
+trades against 35% for production and earn no more R per day (holdout -0.080 and -0.106 against
+production); walking forward they are ahead in 0 of 8 years. The entry result does not carry over.
 **Files:** `2026-12-21-follow-through/` (`prereg.md` with its addendum, `follow.py`, `score.py`,
-`frozen.json`, `ledgers/fit`, `ledgers/holdout`, `results/`).
+`entries_r.py`, `frozen.json`, `ledgers/`, `results/`).

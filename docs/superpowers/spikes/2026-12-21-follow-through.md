@@ -25,7 +25,9 @@ measured from the entry price, and "back to the trigger" is a one-minute close o
 3. **Waiting for confirmation is the one thing that holds.** Measured on the same days, an entry after
    a 5 minute or 15 minute 2-2 beyond the trigger becomes a real run about twice as often as the touch,
    and reaches the next card target about four times as often. All twelve entry tests hold on the
-   holdout and pass Holm. It is true in every single year, 2017 to 2026.
+   holdout and pass Holm. It is true in every single year, 2017 to 2026. **But it does not carry over
+   to a trade with a stop:** run the same day with production's stop and ratchet, the 2-2 entries
+   reach T1 less often than production's entry (29% against 35%) and earn no more.
 4. **No exit beats production's ratchet.** Every alternative earned less on the holdout. Taking the
    whole trade off at the first quarter mark wins on 66% of trades and still earns less.
 5. **No filter holds on R.** Opening volume lifts the real-run rate a little; it does not change R.
@@ -177,13 +179,44 @@ Seven filters, each per ticker and together, each on the real-run rate and on R 
 - Every filter as a way to earn more R. FTFC as a filter in either direction.
 - Taking profit at the close marks: hit 64% of the time and worth less than the ratchet.
 
+## The next step, taken the same day: the 2-2 entries with a stop
+
+The entry result above was the only thing that survived the holdout, and it was measured without a
+stop. So it was run at once with production's own stop and ratchet (rules: second addendum of the
+prereg, written before the run; tables in `results/entries-r.md`). All three tickers:
+
+| Entry | Trades, holdout | Mean stop distance (ATR) | Stopped at the first stop | T1 before the stop, fit / holdout | R per day, fit | R per day, holdout | R per day less production, holdout |
+|---|---|---|---|---|---|---|---|
+| Confirmed close (production) | 1,139 | 0.46 | 34% | 34% / 35% | +0.070 | +0.117 | |
+| 5 minute 2-2 beyond the trigger | 1,909 | 0.54 | 20% | 30% / 29% | +0.068 | +0.037 | -0.080 (z -1.5) |
+| 15 minute 2-2 beyond the trigger | 1,533 | 0.63 | 12% | 30% / 29% | +0.069 | +0.011 | -0.106 (z -1.8) |
+
+- **The 2-2 entries do not beat production's entry.** They are stopped far less often because they
+  sit further from the stop, and for the same reason each target is further away in stop distances.
+  T1 is reached before the stop on 29% to 30% of their trades against 34% to 35% for production. On
+  the fit years they earn the same R per day as production; on the holdout less. None of the four
+  tests holds.
+- **Walking forward by year** (each year using the entry that earned most in the years before): all
+  three tickers together are ahead of production in 0 of 8 years (-0.022 R per day, z -0.8). IWM alone
+  picks the 15 minute 2-2 every year and is ahead in 6 of 8 years, by +0.011 R per day (z 0.6), which
+  is not a difference.
+- So the higher real-run rate of the later entries was the caution spelled out above: they start
+  further from the trigger. With a stop in place they are no better.
+
+## Where this leaves the program
+
+Tried on these ten years and now closed: other exits, other stops, filters, other entries, a separate
+plan for IWM, a later card time. None beats production's confirmed close with the ratchet on a holdout.
+What did validate is the map itself: how often each level is reached, and how often a touch runs, is
+the same year after year.
+
 ## Single best next step
 
-Score the 5 minute and 15 minute 2-2 beyond the trigger as **entries with production's stop and
-ratchet**, in R per day and in T1, T2, T3 reached before the stop, walking forward by year on the same
-ten years (each year choosing between production's entry and the 2-2 from the years before it). It is
-the only thing in this study that survived the holdout, and this study measured it without a stop.
-Everything needed is in this folder; it needs no new data.
+Put those validated numbers on the card and leave the trade rules alone: beside each level print how
+often it is reached and how often a touch becomes a real run, computed only from sessions before the
+card's date, and add the 0.25 and 0.50 ATR marks past the trigger as nearer marks with their own
+rates (reached before the stop on 64% and 35% of production's trades). A draft spec for that change
+goes to the owner for approval; the walk-forward table above is its validation.
 
 ## Limits
 
@@ -195,6 +228,8 @@ Everything needed is in this folder; it needs no new data.
 - After the first holdout scoring the "holds" rule for filter tests was corrected to the frozen
   direction as the prereg states (the first run used each statistic's own fit sign); the count of
   tests that hold went from 23 to 22. The entries-by-year table was added after the holdout was read.
+- The second addendum says "six tests"; the arithmetic is two entries by two measures, four tests,
+  and four were run.
 - The 2-2 follow rates have no baseline (how often a 2-2 appears with no touch at all).
 - 6 of the 2,470 fit trades differ from the baseline trade list by the known fix (targets at or behind
   the fill are not targets); fills and stops match on all 3,609 trades.
