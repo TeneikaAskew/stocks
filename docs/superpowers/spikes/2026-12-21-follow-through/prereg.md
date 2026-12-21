@@ -148,3 +148,23 @@ table is added at the owner's request (message of 03:52Z: validate by walk-forwa
    beside the same rate over all earlier years (the number a card would have printed that year), and
    the gap between the two. For production's trades by year: the first and second quarter marks and
    the card's T1 reached before the first stop, beside the rate over all earlier years.
+
+## Second addendum, 2026-12-21: the 2-2 entries with a stop (written before this run)
+
+The holdout has been read for everything above. This run follows the note's "single best next step"
+at the owner's instruction (03:52Z: validate by walk-forward on history, no waiting for new data).
+What has not been computed on any year: the two 2-2 entries defined above, traded with a stop.
+
+- **Entries:** production's confirmed close; the 5 minute 2-2 beyond the trigger; the 15 minute 2-2
+  beyond the trigger (definitions above, unchanged; one trade per side per day for each).
+- **Stop and exit for all three:** the card's stop for the side and production's ratchet over the
+  card's targets strictly beyond the fill. Nothing else is varied.
+- **Measured:** R per trade, R per day, movement in ATR per day (R times the trade's risk in ATR, so
+  entries with different stop distances can be compared in price), T1 / T2 / T3 reached before the
+  first stop, share stopped at the first stop.
+- **Test:** the sign of each 2-2 entry's per-date difference from production in R per day on the fit
+  years; on the holdout it holds when it is at least 1.96 standard errors in that direction with the
+  same sign. Six tests (two entries, R and ATR, all three tickers together) plus the same per ticker
+  as descriptions; Holm over the six.
+- **Walk-forward by year:** for each year 2019 to 2026 and each ticker, the entry with the highest R
+  per day in all earlier years is used that year and compared with production per date.
