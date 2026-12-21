@@ -163,3 +163,39 @@ against the base rate (holds as before) and against the raw prediction; and the 
 to 2026. **A predictor is ready to print when its gain over the base rate holds and every one of the
 five bands on 2024 to 2026 is within 5 points.** Headline tests 25 to 27: the recalibrated gain over
 the base rate for the three predictors. Holm over all twenty-seven.
+
+## Round five, written after round four was read and before any round five command was run
+
+Asked by the owner after the first report: go deeper, ticker by ticker. Everything so far pooled the
+three tickers. Same data, walk-forward and "holds" rule. These are 30 more comparisons; they are
+read with Holm inside this round, and a single ticker's result is a lead, not a finding, unless it
+passes it.
+
+**T1. Each ticker and each side on its own.** Nine scopes: IWM, QQQ, SPY, and each split into up and
+down. In each scope, three walk-forward choices, each year from the scope's own earlier years:
+the stop (the eleven of E3, in ATR per day), the leave-early rule (the fifteen of E4, in R per day),
+the skip rule (the fourteen of E5 or none, in R per day). Each against production in that scope.
+27 tests.
+
+**T2. Does a ticker need its own model?** For "stopped at the first stop" and "T1 reached before the
+stop": a model fitted on the ticker's own earlier trades against the pooled model, scored on that
+ticker's test-year trades (Brier). A description.
+
+**T3. Where each ticker's levels sit.** Per ticker: the stop's distance from the fill, T1's distance
+in ATR and in stop distances, the share of T1s more than 0.60 ATR away, and the rate each is reached.
+A description: it asks whether IWM's targets are simply placed further away.
+
+**T4. A plan that changes with the day.** The big-range model of D1 with inputs at the open, walking
+forward, splits each test year's trades into thirds by its training-year cut points. Read per third:
+T1, T2 and the 0.75 and 1.00 ATR marks reached, and R per trade under the ratchet, out at T1 and out
+at the first quarter mark. Three rules, each against the ratchet in R per day: (a) on small-range
+days leave at the first quarter mark, otherwise the ratchet; (b) on small-range days leave at T1,
+otherwise the ratchet; (c) trade only the big-range third. Headline tests: the three rules.
+
+## Round six: the whole program again on cards built from the official daily bars
+
+The cards are rebuilt for all ten years with production's daily bars (`market_data_daily`) in place
+of daily bars derived from minute bars, the flaw found in the November check. Then the follow-through
+ledgers, the program's ledgers and rounds one to four are run unchanged on those cards. Read: the
+number of trades, T1 and first-mark rates, R per day, and each of the 27 headline tests beside its
+first value. A test that held and no longer holds, or the reverse, is named.
