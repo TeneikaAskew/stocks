@@ -50,3 +50,33 @@ Nine tests on IWM per build: the eight rules, each fixed, and the walk-forward c
 - Would the leads have been visible early: the same two gaps computed on the years before each test
   year.
 - What IWM's far T1s are: the level's name and timeframe, against the other two tickers.
+
+## Part B: SPY and QQQ as well. Written before any command of this test was run
+
+The owner added, before anything had run: "Any other experiments you can run with spy and qqq as
+well do so". So QQQ and SPY are not only controls. Each ticker gets the same treatment and its own
+verdict, and three more families of rules are added. The same three safeguards apply (walk-forward
+choice from the ticker's own earlier years, the other tickers beside it, both builds of the cards)
+and the same "holds" rule. Holm per ticker and build over that ticker's tests (21 rules and the
+walk-forward choice).
+
+**B1. The mirror of the side rules.** D1 to D4 are U1 to U4 on the down side: no trade; leave at T1;
+leave at the first quarter mark; stop at 0.20 ATR.
+
+**B2. Do the indexes agree?** At the fill, each of the other two tickers either has its last
+one-minute close beyond its own same-side trigger (it agrees) or not; a ticker with no card or no
+bars that day counts as not agreeing. A ticker is against the trade when its last close is beyond
+its own opposite-side trigger.
+- X1: trade only when at least one other ticker agrees. X2: only when both agree. X3: no trade when
+  a ticker is against it.
+- Read first: T1 rate, stop rate and R per trade by the number that agree, per ticker.
+- As model inputs: the three readings added to the 20 inputs of the stop-out and T1 models of the
+  experiment program; Brier gain over the 20-input model, walking forward, all tickers together.
+
+**B3. Gap, VIX and the opening drive.** G1: trade only with the gap (the open is beyond the prior
+close in the trade's direction). G2: only against it. V1: only when the prior day's VIX close is
+under 15. V2: only when it is 20 or more. O1: only when the first five minutes moved in the trade's
+direction. O2: only when they did not.
+
+**Not run: event days.** The stored economic events file marks every day of 2024 as an FOMC day and
+has no CPI or jobs dates before 2024, so a test on it would be a test of the file.
