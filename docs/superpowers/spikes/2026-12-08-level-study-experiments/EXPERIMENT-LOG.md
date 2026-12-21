@@ -28,8 +28,9 @@ walk-forward and a holdout. Never wait for future sessions to decide.
 | 13 | 2026-12-21 | Card at 09:29 against 09:25, and quarter-ATR marks | `2026-12-21-card-time-and-quarter-atr.md` |
 | 14 | 2026-12-21 | Follow-through after a touch | `2026-12-21-follow-through.md` |
 | 15 | 2026-12-21 | November 2026 on the 09:25, 09:29 and live cards | `2026-12-21-november-card-check.md` |
+| 16 | 2026-12-21 | Experiment program: rates, predictability, stop-outs, stops, distances | `2026-12-21-experiment-program.md` |
 
-Entries 1 to 5 are summarised in their own notes. Entries 6 to 15 follow.
+Entries 1 to 5 are summarised in their own notes. Entries 6 to 16 follow.
 
 ## 6. The next intraday round (2026-12-13)
 
@@ -132,3 +133,24 @@ sides and is more than 0.15 ATR away on 6; production's rules on it give 11 trad
 against 12 and +2.77 on the 09:25 rebuild, one trade (QQQ 11-20 put, +3.47 R) making the difference.
 The cause of the gap between the live card and the rebuild was not checked.
 **Files:** `2026-12-21-november-card-check/` (`prereg.md`, `november.py`, `ledgers/`, `results/`).
+
+Follow-up to entry 15, the same day: the gap between the live card and the rebuild is the daily bars,
+not the clock. The study derives the daily close from the last minute bar; production uses the
+official daily bar, and so filters stale premarket prints at the official close that the study keeps.
+A rebuild on official daily bars reproduces 52 of 53 live T1s. Over 2025-07 to 2026-12 the study's
+T1 rate is 36.6% against 37.4% on official-daily cards (`2026-12-21-november-card-check/results/daily-source.md`).
+
+## 16. Experiment program (2026-12-21)
+
+**Asked:** serious experiments across several hypotheses, walk-forward, before any spec: better
+rates, predictability, stop-out advice, stops, distances.
+**Result:** 24 headline tests in three rounds, 12 hold, 11 pass Holm, all about knowing the odds.
+Whether a level is reached is set by its distance against the stop's (Brier 0.164 for a flat rate,
+0.151 for the distance model); from the open by its distance from the open (0.137 to 0.125). At the
+fill trades sort into thirds that stop out 23%, 38% and 52% of the time; 15 minutes in the bands run
+7% to 69%. A big-range day can be seen from the premarket range (16% to 48%); its direction cannot.
+Nothing that acts on the predictions beats production: seven stop distances, three clamps, fourteen
+leave-early rules, fourteen skip rules, model-chosen targets and model-advised exits all earn less
+or the same. Which trade makes money is not predictable.
+**Files:** `2026-12-21-experiment-program/` (`prereg.md`, `build.py`, `score.py`, `score2.py`,
+`round3.py`, `ledgers/`, `results/`).

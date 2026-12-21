@@ -121,7 +121,9 @@ rebuild (+16.41 R). That is a comparison of rule versions, not of card times.
 
 - November agrees with the ten-year result: moving the card from 09:25 to 09:29 changes almost
   nothing.
-- The gap that matters is between the rebuild and the live card. Its cause was **not checked** here.
+- **Checked later the same day: the cause is the daily bars, not the clock.** See "The cause of the gap" in
+  `2026-12-21-experiment-program.md` and `2026-12-21-november-card-check/results/daily-source.md`.
+- When this note was first written the cause had not been checked. The candidates listed then:
   Candidates, none confirmed: the live row is built from the 09:20 premarket snapshot and not from
   stored bars; the rebuild's parameters come from the study's fixture
   (`tests/fixtures/level_study/level_param_policy.json`) and not from the production parameter
