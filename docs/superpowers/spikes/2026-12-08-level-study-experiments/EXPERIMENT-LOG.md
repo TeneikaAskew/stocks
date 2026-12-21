@@ -154,3 +154,10 @@ leave-early rules, fourteen skip rules, model-chosen targets and model-advised e
 or the same. Which trade makes money is not predictable.
 **Files:** `2026-12-21-experiment-program/` (`prereg.md`, `build.py`, `score.py`, `score2.py`,
 `round3.py`, `ledgers/`, `results/`).
+
+Rounds five and six, the same day. Each ticker and side on its own: 27 walk-forward comparisons of
+stops, leave-early rules and skip rules, none holds; no ticker needs its own model. IWM's levels sit
+where the others' do; its far T1s are reached half as often (7% against 12% and 13%) and its winners
+give more back (+0.85 R against +1.16 and +1.12 after T1). The whole program rerun on cards built
+from the official daily bars (3,835 trades against 3,609): 26 of 27 verdicts unchanged, T1 rate 34.3%
+against 34.5% (`2026-12-21-experiment-program/official-daily/`).

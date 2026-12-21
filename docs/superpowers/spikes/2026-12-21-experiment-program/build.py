@@ -10,6 +10,7 @@ import argparse
 import gzip
 import hashlib
 import math
+import os
 import sys
 from multiprocessing import Pool
 from pathlib import Path
@@ -161,7 +162,7 @@ def main() -> int:
     vix["vix_prev"] = vix["close"].shift(1)
     t = t.merge(vix[["date", "vix_prev"]].rename(columns={"date": "day"}), on="day", how="left")
     frames["trades"] = t
-    out = HERE / "ledgers"
+    out = Path(os.environ.get("LAB_OUT", HERE)) / "ledgers"
     out.mkdir(exist_ok=True)
     sums = []
     for name, frame in frames.items():

@@ -197,7 +197,7 @@ def r4(trades: pd.DataFrame, kept15: pd.DataFrame) -> None:
 
 
 def r5() -> None:
-    base = HERE.parent / "2026-12-21-follow-through" / "ledgers"
+    base = s1.FOLLOW
     f = pd.concat([pd.read_csv(base / part / "touches.csv.gz", usecols=["symbol", "day", "side", "level", "distance_atr", "touched"])
                    for part in ("fit", "holdout")], ignore_index=True)
     f["year"] = f["day"].str[:4].astype(int)
@@ -251,7 +251,7 @@ def main() -> int:
     kept15 = r3(trades, checks, dates, late_dates)
     r4(trades, kept15)
     r5()
-    tests = json.loads((HERE / "results" / "tests.json").read_text())
+    tests = json.loads((s1.BASE / "results" / "tests.json").read_text())
     tests = [t for t in tests if t["n"] <= 12] + s1.TESTS
     order = sorted(range(len(tests)), key=lambda i: tests[i]["p"])
     alive = True
@@ -268,8 +268,8 @@ def main() -> int:
             + table(["#", "Test", "Effect, 2019 to 2026", "z", "2024 to 2026", "Holds", "Passes Holm (18 tests)"],
                     [[r["n"], r["name"], show(r, "effect"), num(r["z"], 2), show(r, "late"), "**yes**" if r["holds"] else "no",
                       "yes" if r["holm"] else "no"] for r in tests]))
-    (HERE / "results" / "results-round-two.md").write_text(head + "".join(OUT))
-    (HERE / "results" / "tests-all.json").write_text(json.dumps(tests, indent=1, default=float) + "\n")
+    (s1.BASE / "results" / "results-round-two.md").write_text(head + "".join(OUT))
+    (s1.BASE / "results" / "tests-all.json").write_text(json.dumps(tests, indent=1, default=float) + "\n")
     print(head + "".join(OUT))
     return 0
 

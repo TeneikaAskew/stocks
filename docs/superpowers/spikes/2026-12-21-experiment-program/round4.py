@@ -63,7 +63,7 @@ def main() -> int:
                      f"{worst_raw:.1f}", f"{worst_cal:.1f}", "**yes**" if ready else "no"])
         out.append(f"\n### {label}: bands on 2024 to 2026 after recalibration\n\n" + table(
             ["Predicted band", "Rows", "Mean predicted", "Actual", "Actual less predicted (points)"], cal))
-    tests = [t for t in json.loads((HERE / "results" / "tests-final.json").read_text()) if t["n"] <= 24] + s1.TESTS
+    tests = [t for t in json.loads((s1.BASE / "results" / "tests-final.json").read_text()) if t["n"] <= 24] + s1.TESTS
     order = sorted(range(len(tests)), key=lambda i: tests[i]["p"])
     alive = True
     for rank, i in enumerate(order):
@@ -77,8 +77,8 @@ def main() -> int:
             + f"\nHeadline tests 25 to 27 hold: {[t['n'] for t in tests if t['n'] >= 25 and t['holds']]}; pass Holm over all "
               f"{len(tests)}: {[t['n'] for t in tests if t['n'] >= 25 and t['holm']]}. Tests holding overall: "
               f"{sum(t['holds'] for t in tests)} of {len(tests)}; passing Holm: {sum(t['holm'] for t in tests)}.\n")
-    (HERE / "results" / "results-round-four.md").write_text(head + "".join(out))
-    (HERE / "results" / "tests-final.json").write_text(json.dumps(tests, indent=1, default=float) + "\n")
+    (s1.BASE / "results" / "results-round-four.md").write_text(head + "".join(out))
+    (s1.BASE / "results" / "tests-final.json").write_text(json.dumps(tests, indent=1, default=float) + "\n")
     print(head + "".join(out))
     return 0
 

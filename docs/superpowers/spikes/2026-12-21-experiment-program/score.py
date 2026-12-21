@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import warnings
 from pathlib import Path
 
@@ -19,6 +20,8 @@ from sklearn.preprocessing import StandardScaler
 
 warnings.filterwarnings("ignore")
 HERE = Path(__file__).resolve().parent
+BASE = Path(os.environ.get("LAB_OUT", HERE))          # where ledgers/ and results/ are (the default is this folder)
+FOLLOW = Path(os.environ.get("FOLLOW_LEDGERS", HERE.parent / "2026-12-21-follow-through" / "ledgers"))
 YEARS = list(range(2019, 2027))
 LATE = (2024, 2025, 2026)
 Z_BAR, ALPHA = 1.96, 0.05
@@ -32,7 +35,7 @@ OUT: list[str] = []
 
 
 def load(name: str) -> pd.DataFrame:
-    f = pd.read_csv(HERE / "ledgers" / f"{name}.csv.gz", float_precision="round_trip")
+    f = pd.read_csv(BASE / "ledgers" / f"{name}.csv.gz", float_precision="round_trip")
     f["year"] = f["day"].str[:4].astype(int)
     return f
 
@@ -432,9 +435,9 @@ def main() -> int:
             + table(["#", "Test", "Effect, 2019 to 2026", "z", "2024 to 2026", "Holds", "Passes Holm"],
                     [[r["n"], r["name"], show(r, "effect"), num(r["z"], 2), show(r, "late"), "**yes**" if r["holds"] else "no",
                       "yes" if r["holm"] else "no"] for r in TESTS]))
-    (HERE / "results").mkdir(exist_ok=True)
-    (HERE / "results" / "results.md").write_text(head + "".join(OUT))
-    (HERE / "results" / "tests.json").write_text(json.dumps(TESTS, indent=1, default=float) + "\n")
+    (BASE / "results").mkdir(exist_ok=True)
+    (BASE / "results" / "results.md").write_text(head + "".join(OUT))
+    (BASE / "results" / "tests.json").write_text(json.dumps(TESTS, indent=1, default=float) + "\n")
     print(head + "".join(OUT))
     return 0
 

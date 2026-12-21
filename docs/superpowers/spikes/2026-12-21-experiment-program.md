@@ -52,7 +52,7 @@ own out-of-sample predictions from earlier years.
 | From the open: a level touched by the close, from its distance (R5) | yes | 4.1 points | not needed | **yes** |
 | At the fill: a level reached before the stop, from distance, stop distance and entry time (E1) | yes | 3.3 | 2.8 | **yes** |
 | At the fill: T1 reached before the stop, 20 readings (R1) | yes | 5.0 | not run | yes, at the limit |
-| 15 minutes in: stopped before T1 (E4) | yes | 6.6 | 4.2 | **yes, recalibrated** |
+| 15 minutes in: stopped before T1 (E4) | yes | 6.6 | 4.2 (6.2 on the official-daily cards) | **not yet** |
 | At the open: session range of 1 ATR or more (D1) | yes | 16.7 | 6.8 | **no** |
 
 After recalibration the level model on 2024 to 2026 predicted 3%, 10%, 23%, 40%, 66% and got 5%,
@@ -202,6 +202,69 @@ in the premarket range, premarket range, VIX): Brier 0.1250 to 0.1237 (test 22, 
 0.67; test 23 holds, does not pass Holm) but its "most likely" third does not move further in ATR
 than its "least likely" third (+0.005 ATR per trade, z 0.3, test 24).
 
+## Round five: each ticker and each side on its own
+
+Asked by the owner after the first report. Everything above pooled the three tickers.
+
+**T1. No ticker and no side has its own better rule.** Nine scopes (IWM, QQQ, SPY, each also split
+into up and down), three walk-forward choices in each (the stop, a leave-early rule, a skip rule),
+each made from that scope's own earlier years: 27 comparisons, **none holds**. The nearest to a lead
+is IWM on the up side with a 0.20 ATR stop (+0.004 ATR per day, z 1.5, ahead in 6 of 8 years). SPY
+is worse with any other stop than its own (z -2.7).
+
+**T2. No ticker needs its own model.** A model fitted on one ticker's own trades is worse than the
+pooled model on that ticker in all six cases, clearly so for SPY (z -4.8 and -4.6). The three behave
+alike, and pooling them is the better estimate.
+
+**T3. The levels sit in the same place on all three.**
+
+| | Median stop distance (ATR) | Median T1 distance (ATR) | T1 more than 0.60 ATR away | T1 reached | of the far ones | of the near ones | First mark reached | Stopped | R per trade |
+|---|---|---|---|---|---|---|---|---|---|
+| IWM | 0.40 | 0.41 | 28% | 34% | **7%** | 45% | 65% | 37% | -0.010 |
+| QQQ | 0.38 | 0.43 | 30% | 33% | 12% | 42% | 64% | 39% | +0.080 |
+| SPY | 0.38 | 0.43 | 30% | 36% | 13% | 46% | 64% | 38% | +0.107 |
+
+**What is different about IWM, as far as the data shows.** Its stops, its target distances, its stop-out
+rate and its near targets match the others. Its days run as far in ATR (median session range 0.82
+ATR against 0.80 and 0.78). Two things differ. Its far targets are reached about half as often (7%
+against 12% and 13%; by period 4%, 7%, 8% for IWM against 14% to 16%, 7% to 13%, 12% to 13% for the
+others; z 3.1, found after looking, so a lead). And its winners give more back: trades that reached
+T1 end at +0.85 R on IWM against +1.16 and +1.12, and at 0.33 ATR against 0.43 and 0.42. The loss on
+IWM is all on the up side (-0.052 R per trade up, +0.026 down). None of the rules tried turns this
+into a better IWM plan on years it was not chosen on.
+
+**T4. A plan that changes with the day.** The big-day model sorts days correctly: on days it expected
+to be big, T1 was reached 37% of the time against 30% on small days, T2 8% against 5%, the 1.00 ATR
+mark 13% against 5%, and stop-outs fell from 42% to 32%. But R per trade was not higher on those days
+(+0.039 against +0.091), and none of three day-dependent rules beats the ratchet: leave at the first
+mark on small days (-0.024 R per day), leave at T1 on small days (-0.009), trade only the big third
+(-0.069, z -2.1).
+
+## Round six: the whole program again on cards built from the official daily bars
+
+The cards for all ten years were rebuilt with production's daily bars, then every round was run
+unchanged (`official-daily/`).
+
+| | Study's cards | Official-daily cards |
+|---|---|---|
+| Sessions with a card | 2,483 | 2,491 |
+| Production trades | 3,609 | 3,835 |
+| T1 reached before the stop | 34.5% | 34.3% |
+| First mark reached | 64.2% | 64.5% |
+| Stopped at the first stop | 38.0% | 38.3% |
+| R per day | +0.084 | +0.087 |
+| Headline tests that hold, of 27 | 15 | 16 |
+
+- **Every verdict stands.** 26 of 27 tests have the same answer. The one that moved is test 21
+  (0.5 ATR above the open, known at 09:30): z 1.7 became z 2.1, and it still does not pass Holm.
+- Round five on these cards: again 0 of 27 per-ticker comparisons hold; IWM's far T1s again 7%
+  against 11%.
+- One thing got worse: the 15 minute model's recalibrated bands are within 6.2 points, not 4.2. By
+  the frozen bar it is ready on one build and not on the other, so it is **not ready**; it still
+  sorts trades correctly.
+- Limit: `market_data_daily` starts 2016-05-02 for these tickers, so the 2017 cards have less than
+  a year of official daily history behind them (prior-year levels come from a partial 2016).
+
 ## The cause of the gap between the live card and the study's rebuilds
 
 Asked on 2026-12-21 after the November check. Checked by rebuilding the nine late-slot sessions of
@@ -232,7 +295,7 @@ November four ways with the repo's own maps command, and comparing each to the s
   study's; T1 is reached on 37.4% against 36.6%, and R per trade is +0.121 against +0.112. So the
   study's rates stand to within about a point, and its cards lose about one trade in twenty to
   false far triggers.
-- Not done: rebuilding all ten years on official daily bars (the export read here starts 2022-06).
+- Done afterwards for all ten years: round six above.
 
 ## Limits
 
@@ -255,7 +318,8 @@ python3 $D/build.py --maps <maps> --bars-dir <bars> --follow docs/superpowers/sp
 python3 $D/score.py
 (cd $D && python3 score2.py)
 (cd $D && python3 round3.py build --maps <maps> --bars-dir <bars> --vix <vix_daily.csv> && python3 round3.py score)
-(cd $D && python3 round4.py)
+(cd $D && python3 round4.py && python3 round5.py)
+# round six: the same with LAB_OUT=$D/official-daily FOLLOW_LEDGERS=$D/official-daily/follow, on maps built with --daily-dir
 ```
 The scoring reads only the committed ledgers. Results: `results/results.md`,
 `results/results-round-two.md`, `results/results-round-three.md`, `results/results-round-four.md`;

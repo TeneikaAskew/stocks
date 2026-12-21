@@ -70,7 +70,7 @@ def build(a) -> int:
     vix = pd.read_csv(a.vix, usecols=["date", "close"]).sort_values("date")
     vix["vix_prev"] = vix["close"].shift(1)
     frame = frame.merge(vix[["date", "vix_prev"]].rename(columns={"date": "day"}), on="day", how="left")
-    with open(HERE / "ledgers" / "daylevel.csv.gz", "wb") as handle:
+    with open(s1.BASE / "ledgers" / "daylevel.csv.gz", "wb") as handle:
         with gzip.GzipFile(filename="", mode="wb", fileobj=handle, mtime=0) as zipped:
             zipped.write(frame.to_csv(index=False, float_format="%.7g").encode())
     print(f"daylevel: {len(frame)} rows")
@@ -139,7 +139,7 @@ def d1(f: pd.DataFrame) -> None:
 
 
 def d2(days: pd.DataFrame) -> None:
-    base = HERE.parent / "2026-12-21-follow-through" / "ledgers"
+    base = s1.FOLLOW
     f = pd.concat([pd.read_csv(base / part / "touches.csv.gz", usecols=["symbol", "day", "side", "level", "distance_atr", "touched"])
                    for part in ("fit", "holdout")], ignore_index=True)
     f = f.merge(days[["symbol", "day", "gap_atr", "pre_range_atr", "open_pos", "prior_range_atr", "vix_prev"]], on=["symbol", "day"], how="left")
@@ -210,7 +210,7 @@ def score(_a) -> int:
     d1(days)
     d2(days)
     d3(load("trades"), load("levels"))
-    tests = [t for t in json.loads((HERE / "results" / "tests-all.json").read_text()) if t["n"] <= 18] + s1.TESTS
+    tests = [t for t in json.loads((s1.BASE / "results" / "tests-all.json").read_text()) if t["n"] <= 18] + s1.TESTS
     order = sorted(range(len(tests)), key=lambda i: tests[i]["p"])
     alive = True
     for rank, i in enumerate(order):
@@ -226,8 +226,8 @@ def score(_a) -> int:
             + table(["#", "Test", "Effect, 2019 to 2026", "z", "2024 to 2026", "Holds", "Passes Holm (24 tests)"],
                     [[r["n"], r["name"], show(r, "effect"), num(r["z"], 2), show(r, "late"), "**yes**" if r["holds"] else "no",
                       "yes" if r["holm"] else "no"] for r in tests]))
-    (HERE / "results" / "results-round-three.md").write_text(head + "".join(OUT))
-    (HERE / "results" / "tests-final.json").write_text(json.dumps(tests, indent=1, default=float) + "\n")
+    (s1.BASE / "results" / "results-round-three.md").write_text(head + "".join(OUT))
+    (s1.BASE / "results" / "tests-final.json").write_text(json.dumps(tests, indent=1, default=float) + "\n")
     print(head + "".join(OUT))
     return 0
 
