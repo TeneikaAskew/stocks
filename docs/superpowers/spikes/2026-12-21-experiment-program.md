@@ -9,12 +9,12 @@ and three were each frozen after the round before was read and before their own 
 3,609 trades (confirmed close, day-type filter, structural stop, ratchet). No costs.
 **Method:** every model and every choice for a test year uses only the years before it. Test years
 2019 to 2026. A result holds when it is at least 1.96 standard errors better than the baseline and
-has the same sign on 2024 to 2026. Holm at 5% over all 24 headline tests.
+has the same sign on 2024 to 2026. Holm at 5% over all 27 headline tests.
 
 ## Short answer
 
-Twenty-four headline tests in three rounds. **Twelve hold; eleven of them pass Holm. All twelve are
-about knowing the odds. None of the tests of a changed stop, exit, target or skip rule holds.**
+Twenty-seven headline tests in four rounds. **Fifteen hold; fourteen of them pass Holm. All fifteen
+are about knowing the odds. None of the tests of a changed stop, exit, target or skip rule holds.**
 
 | What was asked | Answer | Evidence |
 |---|---|---|
@@ -43,19 +43,24 @@ about knowing the odds. None of the tests of a changed stop, exit, target or ski
 None of this is a spec. It is what the experiments support.
 
 **Which predictors are ready to print, by the bar frozen in the prereg** (Brier gain holds and every
-band on 2024 to 2026 within 5 points of what happened):
+one of five bands on 2024 to 2026 within 5 points of what happened). Round four added one fix for
+the ones that missed, tested walking forward: each year's prediction is recalibrated on the model's
+own out-of-sample predictions from earlier years.
 
-| Predictor | Gain holds | Worst band on 2024 to 2026 | Ready |
-|---|---|---|---|
-| From the open: touched by the close, from distance (R5) | yes | 4.1 points | **yes** |
-| At the fill: T1 reached before the stop, 20 readings (R1) | yes | 5.0 points | yes, at the limit |
-| At the fill: any level reached, from distance (E1) | yes | 6.6 points (predicted 69%, got 62%) | not yet |
-| 15 minutes in: stopped before T1 (E4) | yes | 6.6 points (predicted 14%, got 7%) | not yet |
-| Big-range day at the open (D1) | yes | 16.7 points (predicted 63%, got 46%) | no |
+| Predictor | Gain holds | Worst band, raw | Worst band, recalibrated | Ready |
+|---|---|---|---|---|
+| From the open: a level touched by the close, from its distance (R5) | yes | 4.1 points | not needed | **yes** |
+| At the fill: a level reached before the stop, from distance, stop distance and entry time (E1) | yes | 3.3 | 2.8 | **yes** |
+| At the fill: T1 reached before the stop, 20 readings (R1) | yes | 5.0 | not run | yes, at the limit |
+| 15 minutes in: stopped before T1 (E4) | yes | 6.6 | 4.2 | **yes, recalibrated** |
+| At the open: session range of 1 ATR or more (D1) | yes | 16.7 | 6.8 | **no** |
 
-The three that miss are right about the order and too confident at the ends. They sort trades
-correctly every year (R4); the printed number needs shrinking toward the middle before it goes on a
-card, and that recalibration has to be tested walk-forward like everything else here.
+After recalibration the level model on 2024 to 2026 predicted 3%, 10%, 23%, 40%, 66% and got 5%,
+13%, 24%, 38%, 65%. The 15 minute model predicted 12%, 19%, 31%, 44%, 68% and got 9%, 17%, 35%,
+45%, 69%. The big-day model is still off by up to 7 points and stays a rough reading, not a number
+to print. (The plain distance-only level model of E1 misses the bar at 6.6 points; the fuller one
+above is the one that passes.) Round four's three tests bring the total to 27 headline tests: 15
+hold, 14 pass Holm.
 
 ## Round one
 
@@ -250,6 +255,8 @@ python3 $D/build.py --maps <maps> --bars-dir <bars> --follow docs/superpowers/sp
 python3 $D/score.py
 (cd $D && python3 score2.py)
 (cd $D && python3 round3.py build --maps <maps> --bars-dir <bars> --vix <vix_daily.csv> && python3 round3.py score)
+(cd $D && python3 round4.py)
 ```
 The scoring reads only the committed ledgers. Results: `results/results.md`,
-`results/results-round-two.md`, `results/results-round-three.md` (all 24 tests in the last).
+`results/results-round-two.md`, `results/results-round-three.md`, `results/results-round-four.md`;
+all 27 tests are in `results/tests-final.json`.

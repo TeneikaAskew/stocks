@@ -144,7 +144,7 @@ T1 rate is 36.6% against 37.4% on official-daily cards (`2026-12-21-november-car
 
 **Asked:** serious experiments across several hypotheses, walk-forward, before any spec: better
 rates, predictability, stop-out advice, stops, distances.
-**Result:** 24 headline tests in three rounds, 12 hold, 11 pass Holm, all about knowing the odds.
+**Result:** 27 headline tests in four rounds, 15 hold, 14 pass Holm, all about knowing the odds.
 Whether a level is reached is set by its distance against the stop's (Brier 0.164 for a flat rate,
 0.151 for the distance model); from the open by its distance from the open (0.137 to 0.125). At the
 fill trades sort into thirds that stop out 23%, 38% and 52% of the time; 15 minutes in the bands run

@@ -286,5 +286,41 @@
   "holds": false,
   "p": 0.3944608942466388,
   "holm": false
+ },
+ {
+  "n": 25,
+  "name": "Round four, recalibrated: At the fill: a level reached before the stop (E1, distance plus) (Brier gain over the base rate)",
+  "effect": 0.04804348740519281,
+  "se": 0.0021969884845321397,
+  "z": 21.86788312430501,
+  "late": 0.04277630161840318,
+  "unit": "Brier",
+  "holds": true,
+  "p": 2.6269560578503133e-106,
+  "holm": true
+ },
+ {
+  "n": 26,
+  "name": "Round four, recalibrated: 15 minutes in: stopped before T1 (E4) (Brier gain over the base rate)",
+  "effect": 0.04263332108170094,
+  "se": 0.004394198648755212,
+  "z": 9.702183376206285,
+  "late": 0.044562802883717945,
+  "unit": "Brier",
+  "holds": true,
+  "p": 1.4755731157754102e-22,
+  "holm": true
+ },
+ {
+  "n": 27,
+  "name": "Round four, recalibrated: At the open: session range of 1 ATR or more (D1) (Brier gain over the base rate)",
+  "effect": 0.013278800844345483,
+  "se": 0.0028770028612712145,
+  "z": 4.615497962514432,
+  "late": 0.013881162406599097,
+  "unit": "Brier",
+  "holds": true,
+  "p": 1.9607694430536766e-06,
+  "holm": true
  }
 ]
