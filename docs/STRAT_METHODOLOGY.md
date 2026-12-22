@@ -1,6 +1,6 @@
 # The Strat — Complete Pattern Definitions
 
-**Last reviewed:** unknown · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 **Source of truth** for all Strat logic in this codebase.
 When code and this doc diverge, **this doc wins**.
@@ -74,8 +74,8 @@ Example: MSFT triple inside break below 520.15 (AYCE).
 |---|---|---|---|---|---|
 | **22 REV Up** | `prev == '2D' AND type == '2U'` | `22_bull_reversal` | "22 REV to the upside" | CALL | +1.0 |
 | **22 REV Down** | `prev == '2U' AND type == '2D'` | `22_bear_reversal` | "22 REV to the downside" | PUT | +1.0 |
-| **22 CON Up** | `prev == '2U' AND type == '2U'` | `22_bull_continuation` | "22 CON to the upside" | CALL | +0.5 |
-| **22 CON Down** | `prev == '2D' AND type == '2D'` | `22_bear_continuation` | "22 CON to the downside" | PUT | +0.5 |
+| **22 CON Up** | `prev == '2U' AND type == '2U'` | `22_bull_continuation` | "22 CON to the upside" | CALL | +0.75 |
+| **22 CON Down** | `prev == '2D' AND type == '2D'` | `22_bear_continuation` | "22 CON to the downside" | PUT | +0.75 |
 
 ---
 
@@ -83,10 +83,10 @@ Example: MSFT triple inside break below 520.15 (AYCE).
 
 | Pattern | Condition | Label | Display | Bias | Bonus |
 |---|---|---|---|---|---|
-| **212 REV Up** | `prev2 == '2D' AND prev == '1' AND type == '2U'` | `212_bull_reversal` | "212 REV to the upside" | CALL | +1.0 |
-| **212 REV Down** | `prev2 == '2U' AND prev == '1' AND type == '2D'` | `212_bear_reversal` | "212 REV to the downside" | PUT | +1.0 |
-| **212 CON Up** | `prev2 == '2U' AND prev == '1' AND type == '2U'` | `212_bull_continuation` | "212 CON to the upside" | CALL | +0.75 |
-| **212 CON Down** | `prev2 == '2D' AND prev == '1' AND type == '2D'` | `212_bear_continuation` | "212 CON to the downside" | PUT | +0.75 |
+| **212 REV Up** | `prev2 == '2D' AND prev == '1' AND type == '2U'` | `212_bull_reversal` | "212 REV to the upside" | CALL | +1.5 |
+| **212 REV Down** | `prev2 == '2U' AND prev == '1' AND type == '2D'` | `212_bear_reversal` | "212 REV to the downside" | PUT | +1.5 |
+| **212 CON Up** | `prev2 == '2U' AND prev == '1' AND type == '2U'` | `212_bull_continuation` | "212 CON to the upside" | CALL | +1.0 |
+| **212 CON Down** | `prev2 == '2D' AND prev == '1' AND type == '2D'` | `212_bear_continuation` | "212 CON to the downside" | PUT | +1.0 |
 
 ---
 
@@ -94,8 +94,8 @@ Example: MSFT triple inside break below 520.15 (AYCE).
 
 | Pattern | Condition | Label | Bias | Bonus |
 |---|---|---|---|---|
-| **312 Up** | `prev2 == '3' AND prev == '1' AND type == '2U'` | `312_bull_reversal` | CALL | +1.0 |
-| **312 Down** | `prev2 == '3' AND prev == '1' AND type == '2D'` | `312_bear_reversal` | PUT | +1.0 |
+| **312 Up** | `prev2 == '3' AND prev == '1' AND type == '2U'` | `312_bull_reversal` | CALL | +1.5 |
+| **312 Down** | `prev2 == '3' AND prev == '1' AND type == '2D'` | `312_bear_reversal` | PUT | +1.5 |
 
 ---
 
@@ -103,8 +103,8 @@ Example: MSFT triple inside break below 520.15 (AYCE).
 
 | Pattern | Condition | Label | Display | Bias | Bonus |
 |---|---|---|---|---|---|
-| **132U** | `prev2 == '1' AND prev == '3' AND type == '2U'` | `132_bull_continuation` | "132U to the upside" | CALL | +1.0 |
-| **132D** | `prev2 == '1' AND prev == '3' AND type == '2D'` | `132_bear_continuation` | "132D to the downside" | PUT | +1.0 |
+| **132U** | `prev2 == '1' AND prev == '3' AND type == '2U'` | `132_bull_continuation` | "132U to the upside" | CALL | +1.25 |
+| **132D** | `prev2 == '1' AND prev == '3' AND type == '2D'` | `132_bear_continuation` | "132D to the downside" | PUT | +1.25 |
 
 Example: BABA "2D 132U to the upside" (AYCE).
 
@@ -114,8 +114,8 @@ Example: BABA "2D 132U to the upside" (AYCE).
 
 | Pattern | Condition | Label | Display | Bias | Bonus |
 |---|---|---|---|---|---|
-| **322U** | `prev2 == '3' AND prev == '2U' AND type == '2U'` | `322_bull_continuation` | "322 to the upside" | CALL | +0.75 |
-| **322D** | `prev2 == '3' AND prev == '2D' AND type == '2D'` | `322_bear_continuation` | "322 to the downside" | PUT | +0.75 |
+| **322U** | `prev2 == '3' AND prev == '2U' AND type == '2U'` | `322_bull_continuation` | "322 to the upside" | CALL | +1.25 |
+| **322D** | `prev2 == '3' AND prev == '2D' AND type == '2D'` | `322_bear_continuation` | "322 to the downside" | PUT | +1.25 |
 
 Example: IWM "322 first live + Daily failed directional to the upside" (AYCE).
 
@@ -125,8 +125,8 @@ Example: IWM "322 first live + Daily failed directional to the upside" (AYCE).
 
 | Pattern | Condition | Label | Bias | Bonus |
 |---|---|---|---|---|
-| **32 Up** | `prev == '3' AND type == '2U'` | `32_bull_reversal` | CALL | +0.75 |
-| **32 Down** | `prev == '3' AND type == '2D'` | `32_bear_reversal` | PUT | +0.75 |
+| **32 Up** | `prev == '3' AND type == '2U'` | `32_bull_reversal` | CALL | +1.0 |
+| **32 Down** | `prev == '3' AND type == '2D'` | `32_bear_reversal` | PUT | +1.0 |
 
 ---
 

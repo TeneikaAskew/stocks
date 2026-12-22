@@ -1,6 +1,6 @@
 # Dependency-Driven Roadmap
 
-**Last reviewed:** 2026-09-14 · **Last scanned:** 2026-11-24 · **Owner:** TBD · Dates, releases and owners are **TBD**. Status is planning
+**Last reviewed:** 2026-09-14 · **Last scanned:** 2026-12-22 · **Owner:** TBD · Dates, releases and owners are **TBD**. Status is planning
 status, never a production claim.
 
 Sequenced by **dependency**, not severity: a CRITICAL issue whose fix cannot be validated
@@ -119,7 +119,7 @@ These two carry the dependency load; their issue sets are listed completely rath
 7. Persist complete decision/config/model/code provenance — [#910](https://github.com/TeneikaAskew/stocks/issues/910)
 8. Make evaluation cohort-aware, baseline-compared and calibrated — [#909](https://github.com/TeneikaAskew/stocks/issues/909), [#890](https://github.com/TeneikaAskew/stocks/issues/890)
 9. Restore stale production surfaces or retire them — [#861](https://github.com/TeneikaAskew/stocks/issues/861), [#862](https://github.com/TeneikaAskew/stocks/issues/862), [#863](https://github.com/TeneikaAskew/stocks/issues/863)
-10. Close infrastructure drift and get frontend suites into CI — [#829](https://github.com/TeneikaAskew/stocks/issues/829), [#833](https://github.com/TeneikaAskew/stocks/issues/833), [#834](https://github.com/TeneikaAskew/stocks/issues/834), [#835](https://github.com/TeneikaAskew/stocks/issues/835), [solyra#28](https://github.com/TeneikaAskew/solyra/issues/28) (was #868; moved 2026-09-03 after the #957 frontend split)
+10. Close infrastructure drift and get frontend suites into CI — [#829](https://github.com/TeneikaAskew/stocks/issues/829), [#833](https://github.com/TeneikaAskew/stocks/issues/833), [#834](https://github.com/TeneikaAskew/stocks/issues/834), [#835](https://github.com/TeneikaAskew/stocks/issues/835), [solyra#28](https://github.com/TeneikaAskew/solyra/issues/28) (was #868; moved 2026-09-03 after the #957 frontend split; completed 2026-12-12, so the frontend-CI half is done)
 
 ## Product-development dependencies
 

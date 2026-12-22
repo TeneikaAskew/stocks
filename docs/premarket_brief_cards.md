@@ -1,6 +1,6 @@
 # Pre-market Brief Cards — What Produces Them & How Accurate They Are
 
-**Last reviewed:** unknown · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 A field guide to the cards on the **Pre-market brief** screen (the
 `Daily bias / FTFC / Strat 2U · 312_bull_reversal / RSI` header and the
@@ -22,7 +22,7 @@ For the underlying methodology see
 | Next-two call/put levels (PDH/PWH/PML/PQL/…) | level selector (see §4) | `lib/strat_levels.py` |
 | "TOP SETUP" card (48% win, −0.10%, conditions) | `compute_card_stats` + `generate_card` → `phase6_playbook_{ticker}.md` | `scripts/analysis/phase6_playbook.py:34, 185` |
 | Card JSON for the UI | regex parse of the markdown | `platform/api/routers/playbook.py:56` |
-| ★ star rating | client-side `floor(win_rate/20)` | `platform/src/routes/PlaybookPage.tsx` |
+| ★ star rating | client-side `Math.round(win_rate / 20)` | [solyra `DashboardPage.tsx`](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/DashboardPage.tsx) |
 | "Did the setup work" (real outcome) | EOD resolver walks intraday bars → `calls_eod_pnl_pct`, `*_hit_ts` | `gcp/premarket_playbook_resolver.py` |
 
 ## 2. How effective / trustworthy is each part

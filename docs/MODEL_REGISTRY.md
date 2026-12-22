@@ -1,6 +1,6 @@
 # Model Registry — Unified (Strat / Magnitude / Direction)
 
-**Last reviewed:** unknown · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 **Unified record — merged 2026-06-10. Two parallel editions grew on different branches; BOTH are preserved here in full, nothing dropped. Where they describe the same model/experiment with different wording, both wordings are kept.**
 
@@ -108,7 +108,7 @@ The binding limitation of A3/B1–B4 is the **information class**: every feature
 a deterministic transform of the instrument's own past OHLCV — exactly what EMH
 says is already priced. C-models inject information that surface lacks.
 
-### C1 — Flow-Direction engine ⭐  ·  targets: DIRECTION  ·  **READY**
+### C1 — Flow-Direction engine ⭐  ·  targets: DIRECTION  ·  **FAILED (run as B5/E5)**
 - **Target:** direction (triple-barrier first-touch, reusing B4 harness).
 - **Key NEW features (dealer positioning — never seen by A3/B4):**
   - **DEX** — net dealer delta exposure = aggregate(delta × OI), dealer-signed.
@@ -120,7 +120,7 @@ says is already priced. C-models inject information that surface lacks.
 - **Calculations to build:** DEX aggregation; vanna/charm from BS `d1/d2`
   (validate against finite-difference of delta). New module `lib/features/flow_direction.py`.
 - **Falsifiable prediction:** should help SPY/QQQ **more** than IWM (richer dealer flow).
-- **Status:** ✅ READY (data + history confirmed).
+- **Status:** ❌ FAILED: run as B5/E5, null and dilutive ([EXPERIMENT_REGISTRY](EXPERIMENT_REGISTRY.md) §B5).
 
 ### C1b — Flow-Direction intraday (per-bar DEX)  ·  DEFER
 - AV-REALTIME intraday snapshots dense but **recent only** → can't span 8 folds. v2.

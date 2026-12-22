@@ -1,6 +1,6 @@
 # Product Overview
 
-**Last reviewed:** 2026-08-30 · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** 2026-08-30 · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 ## What this is — VERIFIED — CODE
 

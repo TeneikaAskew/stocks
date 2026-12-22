@@ -1,6 +1,6 @@
 # Pipeline Architecture — Live vs Research
 
-**Last reviewed:** unknown · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 > Authoritative map of how the trading platform runs end-to-end: which jobs
 > fire when, how data flows, and where the indicator-combination work (regime
@@ -33,6 +33,7 @@ live signals, and a live-signal change never silently alters a backtest.
 RAW 1-min OHLCV  ──►  Cloud SQL: market_data_intraday  (SPY / IWM / QQQ)
    fetched by:
      • fetch-market-data-daily     23:00 ET,  Mon–Fri   (daily increment)
+     • av-intraday-nightly         21:00 ET,  Mon–Sat   (AV refetch, previous month to date)
      • av-intraday-monthly          1st of month         (bulk AV 1-min backfill)
 ```
 
@@ -84,7 +85,7 @@ signal-monitor-eod-resolver    16:30 ET, Mon–Fri
   → marks each alert win/loss after the close
 ```
 
-Supporting live/daily jobs: premarket brief (08:20), premarket-playbook
+Supporting live/daily jobs: premarket brief (08:30 and 09:20 ET Mon–Fri, 21:00 ET Sunday), premarket-playbook
 resolver, insight pipeline, the many fetchers (options, FRED rates, economic
 events, earnings, SEC filings, news sentiment, top movers). These enrich the
 context the live monitor and brief consume. Full schedule lives in
@@ -113,15 +114,17 @@ Sandbox/ad-hoc driver: `scripts/analysis/regime_combo_miner.py --ticker …`
 
 ### Track B — Strat next-candle combinations  *(Effort B)*
 
-The Strat engine is a 6-stage **research** pipeline (manual / on-demand via the
-`strat-engine` Cloud Run Job — it is *not* scheduled). The featurizer aggregates
-1-min bars into per-timeframe tables:
+The Strat engine is a 6-stage **research** pipeline. Stages 1–6 run manually
+(`strat_orchestrator`); the featurizer is scheduled, as the `strat-engine` Cloud
+Run Job's default args (`strat-engine-daily`, 23:35 ET Mon–Fri, then
+`strat-enrich-daily`, 02:00 ET Tue–Sat). It aggregates 1-min bars into
+per-timeframe tables:
 
 ```
 market_data_intraday
         │
         ▼
-strat_data_builder             (on-demand)  1m → 5m/15m/30m/60m/4h
+strat_data_builder             (23:35 ET, Mon–Fri)  1m → 5m/15m/30m/60m/4h
   → add_all_indicators + StratClassifier + levels/order-blocks
   → strat_features_<tf>  tables
         │
@@ -191,7 +194,7 @@ moves and/or the next Strat candle across IWM/SPY/QQQ.
 | `signal-monitor` | Live | 09:25 ET daily | `gcp/signal_monitor.py` | `signal_alerts` |
 | `signal-monitor-eod-resolver` | Live | 16:30 ET daily | `gcp/signal_monitor_eod_resolver.py` | win/loss |
 | `regime-combo` | Research A | Sun 05:00 ET weekly | `gcp/regime_combo_job.py` | `regime_combo_results` |
-| `strat-engine` (incl. Stage 3b) | Research B | manual | `…strat_orchestrator` | `strat_features_*`, GCS JSON |
+| `strat-engine` | Research B | 23:35 ET weekdays (featurizer, the default args); Stages 1–6 incl. 3b manual | `…strat_data_builder`; `…strat_orchestrator` | `strat_features_*`; GCS JSON |
 | `indicator-correlation` | Research (research image) | manual/weekly | `gcp/indicator_correlation_job.py` | `indicator_correlation` (target-modular: forward_return / regime / strat / signal) |
 | `fetch-market-data` | Foundation | 23:00 **ET** weekdays (`0 23 * * 1-5`, `America/New_York`) | fetcher | `market_data_intraday` |
 | `av-intraday-monthly` | Foundation | 1st monthly | fetcher | `market_data_intraday` |
