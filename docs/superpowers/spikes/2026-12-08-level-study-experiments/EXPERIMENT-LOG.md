@@ -30,8 +30,9 @@ walk-forward and a holdout. Never wait for future sessions to decide.
 | 15 | 2026-12-21 | November 2026 on the 09:25, 09:29 and live cards | `2026-12-21-november-card-check.md` |
 | 16 | 2026-12-21 | Experiment program: rates, predictability, stop-outs, stops, distances | `2026-12-21-experiment-program.md` |
 | 17 | 2026-12-21 | IWM's far targets and up side; side, index-agreement, gap, VIX and opening rules on all three | `2026-12-21-iwm-far-targets.md` |
+| 18 | 2026-12-22 | Indicators minute by minute and by timeframe (RSI, EMAs, VWAP, MACD, volume; 1, 5, 15, 30 minute) | `2026-12-22-indicator-study.md` |
 
-Entries 1 to 5 are summarised in their own notes. Entries 6 to 17 follow.
+Entries 1 to 5 are summarised in their own notes. Entries 6 to 18 follow.
 
 ## 6. The next intraday round (2026-12-13)
 
@@ -174,3 +175,18 @@ costs on QQQ and SPY. When both other indexes are beyond their own trigger at th
 reached 38% of the time against 32% when neither is (8 of 10 years); as a rule it loses and as a
 model input it adds nothing. Event days were not run: the stored events file is not fit to test on.
 **Files:** `2026-12-21-iwm-far-targets/` (`prereg.md`, `tickers.py`, `ledgers/`, `results/`).
+
+## 18. Indicators minute by minute and by timeframe (2026-12-22)
+
+**Asked:** what are the indicators doing before stop-outs, missed targets and targets reached; any
+abnormal patterns; 1, 5, 15 and 30 minute charts.
+**Result:** 32 readings by 4 outcomes; 19 hold on both periods and both builds, 10 pass Holm, all of
+them 1 minute readings, VWAP or volume, and all against stop-outs or T1. 1 minute RSI 76 or more at
+the fill: stopped 30%, T1 44%; under 63: 46% and 27%. None adds to a distance-only model and all
+together make the 20-reading model worse: a hot reading is what a market that has already moved looks
+like. Nothing predicts the next 30 minutes (direction called right 50.4%). The 5, 15 and 30 minute
+charts hold for nothing. In-trade warning signs are real (back through VWAP at 5 minutes: 59% stopped
+against 34%) and add nothing beside where price stands. RSI at 80 or more is a better entry on hit
+rates. The monitor's relative volume is inflated in the first ten minutes by premarket bars.
+**Files:** `2026-12-22-indicator-study/` (`prereg.md`, `build.py`, `score.py`, `ledgers/`,
+`results/` with `paths.png`).
