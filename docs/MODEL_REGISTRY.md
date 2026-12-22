@@ -157,7 +157,7 @@ says is already priced. C-models inject information that surface lacks.
 ---
 
 ## Build sequence
-1. **C1** (highest payoff, data ready, carries the falsifiable SPY/QQQ test).
+1. **C1**: done, failed as B5/E5 (it was first for payoff, ready data and the SPY/QQQ test).
 2. **C5 + C6** as near-free add-ons to the C1 run (isolate memory / recency).
 3. **C3** if C1 promising.
 4. **C4 / C7** only if the above hint at signal.
