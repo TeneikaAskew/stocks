@@ -207,4 +207,15 @@ the 16 tests on trades holds. FOMC-day trades stopped out more in the fit period
 z 2.3 and 2.8) and less in the holdout. CPI days reached T1 more often in all ten years (40% against
 34%) with z 1.9 and 1.8, short of the bar. R shows nothing. No trade fills after the 14:00
 statement: production takes no entry after 11:30.
-**Files:** `2026-12-24-event-days/` (`prereg.md`, `events.csv`, `score.py`, `results/`).
+**Files:** `2026-12-24-event-days/` (`prereg.md`, `events.csv`, `score.py`, `event_flag.py`,
+`results/`).
+
+Follow-on, the same day: do FOMC, CPI and payroll flags add to round three's big-range model (the
+program's test 19, reproduced to the printed digit on both builds first)? By the frozen rule, no:
+the Brier gain is above zero in both periods on both builds (+0.0026 and +0.0017 on 2019 to 2023,
++0.0020 and +0.0021 on 2024 to 2026) and reaches 1.96 standard errors on one build only (z 2.05 and
+1.49). The premarket range already carries CPI and payroll days (the model predicts 45% and 41% on
+them without any flag) and does not carry FOMC days: it predicts 30% against an actual 52% on 2024
+to 2026, and 58% to 61% with the flags. Most of the gain is on FOMC days. The FOMC flag alone, read
+as a description, has z 3.05 and 2.74 on 2019 to 2023 and stays above zero after: a lead. No group
+of event days is within the 5 point bar with or without the flags except payroll days.

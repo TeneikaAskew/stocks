@@ -1,0 +1,968 @@
+{
+ "adds": false,
+ "rule": "gain >= 1.96 se on 2019 to 2023 and > 0 on 2024 to 2026, on both builds",
+ "builds": {
+  "study": {
+   "baseline_line": "| Range of 1 ATR or more | 09:30 | 29.4% | 0.673 | 0.2080 | 0.1918 | +0.0170 (z +5.4) | +0.0109 |",
+   "rows": 5648,
+   "test_dates": 1986,
+   "line_0935": "| Range of 1 ATR or more | 09:35 | 29.4% | 0.698 | 0.2080 | 0.1853 | +0.0234 (z +7.3) | +0.0199 |",
+   "line_0935_reproduced": true,
+   "flag_rows_test_years": {
+    "FOMC": 176,
+    "CPI": 265,
+    "NFP": 259
+   },
+   "flag_dates_by_period": {
+    "2019 to 2023": {
+     "FOMC": 39,
+     "CPI": 57,
+     "NFP": 58,
+     "OTHER": 1092
+    },
+    "2024 to 2026": {
+     "FOMC": 23,
+     "CPI": 34,
+     "NFP": 34,
+     "OTHER": 645
+    },
+    "2019 to 2026": {
+     "FOMC": 62,
+     "CPI": 91,
+     "NFP": 92,
+     "OTHER": 1737
+    }
+   },
+   "gain": {
+    "2019 to 2023": {
+     "gain": 0.0025982,
+     "se": 0.0012671,
+     "z": 2.0505314,
+     "dates": 1250,
+     "rows": 3448
+    },
+    "2024 to 2026": {
+     "gain": 0.0019612,
+     "se": 0.0018098,
+     "z": 1.0836653,
+     "dates": 736,
+     "rows": 2200
+    },
+    "2019 to 2026": {
+     "gain": 0.0023622,
+     "se": 0.0010418,
+     "z": 2.2673725,
+     "dates": 1986,
+     "rows": 5648
+    }
+   },
+   "gain_fomc_only": {
+    "2019 to 2023": {
+     "gain": 0.0037106,
+     "se": 0.0012165,
+     "z": 3.0502108,
+     "dates": 1250,
+     "rows": 3448
+    },
+    "2024 to 2026": {
+     "gain": 0.001878,
+     "se": 0.0018058,
+     "z": 1.04003,
+     "dates": 736,
+     "rows": 2200
+    },
+    "2019 to 2026": {
+     "gain": 0.0030315,
+     "se": 0.0010168,
+     "z": 2.9813139,
+     "dates": 1986,
+     "rows": 5648
+    }
+   },
+   "gain_0935": {
+    "2019 to 2023": {
+     "gain": 0.0026368,
+     "se": 0.0012908,
+     "z": 2.0428094,
+     "dates": 1250,
+     "rows": 3448
+    },
+    "2024 to 2026": {
+     "gain": 0.0023274,
+     "se": 0.0017657,
+     "z": 1.3180802,
+     "dates": 736,
+     "rows": 2200
+    },
+    "2019 to 2026": {
+     "gain": 0.0025221,
+     "se": 0.0010429,
+     "z": 2.4183447,
+     "dates": 1986,
+     "rows": 5648
+    }
+   },
+   "gain_by_group": {
+    "2019 to 2023": {
+     "FOMC": {
+      "gain": 0.0973837,
+      "se": 0.0353723,
+      "z": 2.7531075,
+      "dates": 39,
+      "rows": 107
+     },
+     "CPI": {
+      "gain": -0.0097482,
+      "se": 0.0053683,
+      "z": -1.8158677,
+      "dates": 57,
+      "rows": 165
+     },
+     "NFP": {
+      "gain": -0.0166562,
+      "se": 0.0064605,
+      "z": -2.5781465,
+      "dates": 58,
+      "rows": 159
+     },
+     "OTHER": {
+      "gain": 0.0004971,
+      "se": 0.0003179,
+      "z": 1.5637601,
+      "dates": 1092,
+      "rows": 3006
+     }
+    },
+    "2024 to 2026": {
+     "FOMC": {
+      "gain": 0.0507208,
+      "se": 0.0563595,
+      "z": 0.8999503,
+      "dates": 23,
+      "rows": 69
+     },
+     "CPI": {
+      "gain": -0.0114696,
+      "se": 0.0084477,
+      "z": -1.3577271,
+      "dates": 34,
+      "rows": 100
+     },
+     "NFP": {
+      "gain": -0.003927,
+      "se": 0.0032463,
+      "z": -1.2096699,
+      "dates": 34,
+      "rows": 100
+     },
+     "OTHER": {
+      "gain": 0.0008131,
+      "se": 0.0004697,
+      "z": 1.7310536,
+      "dates": 645,
+      "rows": 1931
+     }
+    },
+    "2019 to 2026": {
+     "FOMC": {
+      "gain": 0.0800732,
+      "se": 0.0303907,
+      "z": 2.6347947,
+      "dates": 62,
+      "rows": 176
+     },
+     "CPI": {
+      "gain": -0.0103913,
+      "se": 0.0045843,
+      "z": -2.2667059,
+      "dates": 91,
+      "rows": 265
+     },
+     "NFP": {
+      "gain": -0.0119519,
+      "se": 0.0042789,
+      "z": -2.793204,
+      "dates": 92,
+      "rows": 259
+     },
+     "OTHER": {
+      "gain": 0.0006144,
+      "se": 0.0002652,
+      "z": 2.3168892,
+      "dates": 1737,
+      "rows": 4937
+     }
+    }
+   },
+   "calibration": {
+    "2019 to 2023": {
+     "FOMC": {
+      "without": {
+       "rows": 107,
+       "dates": 39,
+       "predicted": 0.2649713,
+       "actual": 0.6542056,
+       "gap": 0.3892343,
+       "se": 0.0764683,
+       "within": false
+      },
+      "with": {
+       "rows": 107,
+       "dates": 39,
+       "predicted": 0.4826402,
+       "actual": 0.6542056,
+       "gap": 0.1715654,
+       "se": 0.0775788,
+       "within": false
+      }
+     },
+     "CPI": {
+      "without": {
+       "rows": 165,
+       "dates": 57,
+       "predicted": 0.43745,
+       "actual": 0.4242424,
+       "gap": -0.0132075,
+       "se": 0.0500258,
+       "within": true
+      },
+      "with": {
+       "rows": 165,
+       "dates": 57,
+       "predicted": 0.4383571,
+       "actual": 0.4242424,
+       "gap": -0.0141147,
+       "se": 0.0517703,
+       "within": true
+      }
+     },
+     "NFP": {
+      "without": {
+       "rows": 159,
+       "dates": 58,
+       "predicted": 0.3392404,
+       "actual": 0.2893082,
+       "gap": -0.0499322,
+       "se": 0.0422622,
+       "within": true
+      },
+      "with": {
+       "rows": 159,
+       "dates": 58,
+       "predicted": 0.3875639,
+       "actual": 0.2893082,
+       "gap": -0.0982557,
+       "se": 0.0441015,
+       "within": false
+      }
+     },
+     "OTHER": {
+      "without": {
+       "rows": 3006,
+       "dates": 1092,
+       "predicted": 0.3246778,
+       "actual": 0.2711244,
+       "gap": -0.0535533,
+       "se": 0.0105564,
+       "within": false
+      },
+      "with": {
+       "rows": 3006,
+       "dates": 1092,
+       "predicted": 0.3151258,
+       "actual": 0.2711244,
+       "gap": -0.0440014,
+       "se": 0.0105794,
+       "within": true
+      }
+     }
+    },
+    "2024 to 2026": {
+     "FOMC": {
+      "without": {
+       "rows": 69,
+       "dates": 23,
+       "predicted": 0.3000023,
+       "actual": 0.5217391,
+       "gap": 0.2217369,
+       "se": 0.0891667,
+       "within": false
+      },
+      "with": {
+       "rows": 69,
+       "dates": 23,
+       "predicted": 0.6084819,
+       "actual": 0.5217391,
+       "gap": -0.0867428,
+       "se": 0.0870135,
+       "within": false
+      }
+     },
+     "CPI": {
+      "without": {
+       "rows": 100,
+       "dates": 34,
+       "predicted": 0.4525429,
+       "actual": 0.36,
+       "gap": -0.0925429,
+       "se": 0.0687692,
+       "within": false
+      },
+      "with": {
+       "rows": 100,
+       "dates": 34,
+       "predicted": 0.4682394,
+       "actual": 0.36,
+       "gap": -0.1082394,
+       "se": 0.0700943,
+       "within": false
+      }
+     },
+     "NFP": {
+      "without": {
+       "rows": 100,
+       "dates": 34,
+       "predicted": 0.4060175,
+       "actual": 0.39,
+       "gap": -0.0160175,
+       "se": 0.077827,
+       "within": true
+      },
+      "with": {
+       "rows": 100,
+       "dates": 34,
+       "predicted": 0.422294,
+       "actual": 0.39,
+       "gap": -0.032294,
+       "se": 0.0783238,
+       "within": true
+      }
+     },
+     "OTHER": {
+      "without": {
+       "rows": 1931,
+       "dates": 645,
+       "predicted": 0.3219178,
+       "actual": 0.2801657,
+       "gap": -0.0417521,
+       "se": 0.0141837,
+       "within": true
+      },
+      "with": {
+       "rows": 1931,
+       "dates": 645,
+       "predicted": 0.3090353,
+       "actual": 0.2801657,
+       "gap": -0.0288696,
+       "se": 0.0141825,
+       "within": true
+      }
+     }
+    },
+    "2019 to 2026": {
+     "FOMC": {
+      "without": {
+       "rows": 176,
+       "dates": 62,
+       "predicted": 0.278705,
+       "actual": 0.6022727,
+       "gap": 0.3235677,
+       "se": 0.0584767,
+       "within": false
+      },
+      "with": {
+       "rows": 176,
+       "dates": 62,
+       "predicted": 0.5319759,
+       "actual": 0.6022727,
+       "gap": 0.0702969,
+       "se": 0.0596402,
+       "within": false
+      }
+     },
+     "CPI": {
+      "without": {
+       "rows": 265,
+       "dates": 91,
+       "predicted": 0.4431454,
+       "actual": 0.4,
+       "gap": -0.0431454,
+       "se": 0.0404679,
+       "within": true
+      },
+      "with": {
+       "rows": 265,
+       "dates": 91,
+       "predicted": 0.4496335,
+       "actual": 0.4,
+       "gap": -0.0496335,
+       "se": 0.0416796,
+       "within": true
+      }
+     },
+     "NFP": {
+      "without": {
+       "rows": 259,
+       "dates": 92,
+       "predicted": 0.365023,
+       "actual": 0.3281853,
+       "gap": -0.0368377,
+       "se": 0.0389994,
+       "within": true
+      },
+      "with": {
+       "rows": 259,
+       "dates": 92,
+       "predicted": 0.4009732,
+       "actual": 0.3281853,
+       "gap": -0.0727878,
+       "se": 0.0400399,
+       "within": false
+      }
+     },
+     "OTHER": {
+      "without": {
+       "rows": 4937,
+       "dates": 1737,
+       "predicted": 0.3235983,
+       "actual": 0.2746607,
+       "gap": -0.0489375,
+       "se": 0.0084724,
+       "within": true
+      },
+      "with": {
+       "rows": 4937,
+       "dates": 1737,
+       "predicted": 0.3127437,
+       "actual": 0.2746607,
+       "gap": -0.0380829,
+       "se": 0.0084844,
+       "within": true
+      }
+     }
+    }
+   },
+   "brier": {
+    "2019 to 2023": {
+     "baseline": 0.187107,
+     "with flags": 0.1841204
+    },
+    "2024 to 2026": {
+     "baseline": 0.199141,
+     "with flags": 0.1971824
+    },
+    "2019 to 2026": {
+     "baseline": 0.1917945,
+     "with flags": 0.1892083
+    }
+   },
+   "auc": {
+    "baseline": 0.67268,
+    "with flags": 0.6899319
+   },
+   "bands": {
+    "baseline": "| Predicted band | Ticker-days | Mean predicted | Actual | Actual less predicted (points) |\n|---|---|---|---|---|\n| 0.08 to 0.19 | 440 | 15.2% | 12.5% | -2.7 |\n| 0.19 to 0.25 | 440 | 21.7% | 21.6% | -0.1 |\n| 0.25 to 0.32 | 440 | 28.1% | 31.4% | +3.2 |\n| 0.32 to 0.44 | 440 | 37.4% | 37.3% | -0.2 |\n| 0.44 to 1.00 | 440 | 62.6% | 45.9% | -16.7 |\n",
+    "with flags": "| Predicted band | Ticker-days | Mean predicted | Actual | Actual less predicted (points) |\n|---|---|---|---|---|\n| 0.08 to 0.18 | 440 | 14.3% | 11.1% | -3.2 |\n| 0.18 to 0.24 | 440 | 20.9% | 20.9% | +0.1 |\n| 0.24 to 0.31 | 440 | 27.5% | 31.1% | +3.6 |\n| 0.31 to 0.46 | 440 | 38.0% | 38.0% | -0.0 |\n| 0.46 to 1.00 | 440 | 64.3% | 47.5% | -16.8 |\n"
+   },
+   "weights": {
+    "gap_atr": -0.2052982,
+    "abs_gap_atr": 0.2311072,
+    "pre_range_atr": 0.2946188,
+    "open_pos": -0.0171357,
+    "prior_range_atr": 0.4606591,
+    "vix_prev": 0.0856631,
+    "dow_mon": -0.1149165,
+    "dow_fri": -0.0840668,
+    "is_iwm": 0.020812,
+    "is_qqq": 0.0277597,
+    "ev_fomc": 0.2586607,
+    "ev_cpi": 0.036557,
+    "ev_nfp": 0.0382583,
+    "pre_range_atr_missing": 0.0547205,
+    "open_pos_missing": 0.0547205,
+    "prior_range_atr_missing": 0.0335586
+   }
+  },
+  "official": {
+   "baseline_line": "| Range of 1 ATR or more | 09:30 | 29.9% | 0.675 | 0.2100 | 0.1926 | +0.0176 (z +5.6) | +0.0115 |",
+   "rows": 5809,
+   "test_dates": 1991,
+   "line_0935": "| Range of 1 ATR or more | 09:35 | 29.9% | 0.700 | 0.2100 | 0.1857 | +0.0245 (z +7.6) | +0.0201 |",
+   "line_0935_reproduced": true,
+   "flag_rows_test_years": {
+    "FOMC": 184,
+    "CPI": 274,
+    "NFP": 264
+   },
+   "flag_dates_by_period": {
+    "2019 to 2023": {
+     "FOMC": 39,
+     "CPI": 59,
+     "NFP": 58,
+     "OTHER": 1095
+    },
+    "2024 to 2026": {
+     "FOMC": 23,
+     "CPI": 34,
+     "NFP": 34,
+     "OTHER": 645
+    },
+    "2019 to 2026": {
+     "FOMC": 62,
+     "CPI": 93,
+     "NFP": 92,
+     "OTHER": 1740
+    }
+   },
+   "gain": {
+    "2019 to 2023": {
+     "gain": 0.0017084,
+     "se": 0.0011454,
+     "z": 1.491528,
+     "dates": 1255,
+     "rows": 3605
+    },
+    "2024 to 2026": {
+     "gain": 0.0021169,
+     "se": 0.0016571,
+     "z": 1.2774941,
+     "dates": 736,
+     "rows": 2204
+    },
+    "2019 to 2026": {
+     "gain": 0.0018594,
+     "se": 0.0009466,
+     "z": 1.9643124,
+     "dates": 1991,
+     "rows": 5809
+    }
+   },
+   "gain_fomc_only": {
+    "2019 to 2023": {
+     "gain": 0.0029207,
+     "se": 0.0010667,
+     "z": 2.7379421,
+     "dates": 1255,
+     "rows": 3605
+    },
+    "2024 to 2026": {
+     "gain": 0.0019932,
+     "se": 0.0016448,
+     "z": 1.2118256,
+     "dates": 736,
+     "rows": 2204
+    },
+    "2019 to 2026": {
+     "gain": 0.0025778,
+     "se": 0.0009063,
+     "z": 2.8441873,
+     "dates": 1991,
+     "rows": 5809
+    }
+   },
+   "gain_0935": {
+    "2019 to 2023": {
+     "gain": 0.0017413,
+     "se": 0.0011722,
+     "z": 1.4855489,
+     "dates": 1255,
+     "rows": 3605
+    },
+    "2024 to 2026": {
+     "gain": 0.0025144,
+     "se": 0.0016218,
+     "z": 1.5503974,
+     "dates": 736,
+     "rows": 2204
+    },
+    "2019 to 2026": {
+     "gain": 0.0020271,
+     "se": 0.0009513,
+     "z": 2.1309147,
+     "dates": 1991,
+     "rows": 5809
+    }
+   },
+   "gain_by_group": {
+    "2019 to 2023": {
+     "FOMC": {
+      "gain": 0.0742493,
+      "se": 0.0317591,
+      "z": 2.3378866,
+      "dates": 39,
+      "rows": 115
+     },
+     "CPI": {
+      "gain": -0.0088598,
+      "se": 0.0052333,
+      "z": -1.692977,
+      "dates": 59,
+      "rows": 173
+     },
+     "NFP": {
+      "gain": -0.0210332,
+      "se": 0.0075171,
+      "z": -2.7980336,
+      "dates": 58,
+      "rows": 163
+     },
+     "OTHER": {
+      "gain": 0.0005028,
+      "se": 0.0003278,
+      "z": 1.5338575,
+      "dates": 1095,
+      "rows": 3143
+     }
+    },
+    "2024 to 2026": {
+     "FOMC": {
+      "gain": 0.0500332,
+      "se": 0.051043,
+      "z": 0.9802165,
+      "dates": 23,
+      "rows": 69
+     },
+     "CPI": {
+      "gain": -0.0110084,
+      "se": 0.0079908,
+      "z": -1.3776324,
+      "dates": 34,
+      "rows": 101
+     },
+     "NFP": {
+      "gain": -0.0034152,
+      "se": 0.0039872,
+      "z": -0.856528,
+      "dates": 34,
+      "rows": 101
+     },
+     "OTHER": {
+      "gain": 0.0010021,
+      "se": 0.0004589,
+      "z": 2.183608,
+      "dates": 645,
+      "rows": 1933
+     }
+    },
+    "2019 to 2026": {
+     "FOMC": {
+      "gain": 0.0652659,
+      "se": 0.0273142,
+      "z": 2.3894491,
+      "dates": 62,
+      "rows": 184
+     },
+     "CPI": {
+      "gain": -0.0096453,
+      "se": 0.0043976,
+      "z": -2.1933269,
+      "dates": 93,
+      "rows": 274
+     },
+     "NFP": {
+      "gain": -0.0145222,
+      "se": 0.0050239,
+      "z": -2.890632,
+      "dates": 92,
+      "rows": 264
+     },
+     "OTHER": {
+      "gain": 0.0006879,
+      "se": 0.0002674,
+      "z": 2.5728415,
+      "dates": 1740,
+      "rows": 5076
+     }
+    }
+   },
+   "calibration": {
+    "2019 to 2023": {
+     "FOMC": {
+      "without": {
+       "rows": 115,
+       "dates": 39,
+       "predicted": 0.2744801,
+       "actual": 0.6086957,
+       "gap": 0.3342155,
+       "se": 0.0761572,
+       "within": false
+      },
+      "with": {
+       "rows": 115,
+       "dates": 39,
+       "predicted": 0.4664179,
+       "actual": 0.6086957,
+       "gap": 0.1422778,
+       "se": 0.0784172,
+       "within": false
+      }
+     },
+     "CPI": {
+      "without": {
+       "rows": 173,
+       "dates": 59,
+       "predicted": 0.439112,
+       "actual": 0.4277457,
+       "gap": -0.0113663,
+       "se": 0.0508554,
+       "within": true
+      },
+      "with": {
+       "rows": 173,
+       "dates": 59,
+       "predicted": 0.4531112,
+       "actual": 0.4277457,
+       "gap": -0.0253655,
+       "se": 0.0522497,
+       "within": true
+      }
+     },
+     "NFP": {
+      "without": {
+       "rows": 163,
+       "dates": 58,
+       "predicted": 0.3559313,
+       "actual": 0.3006135,
+       "gap": -0.0553178,
+       "se": 0.0430723,
+       "within": false
+      },
+      "with": {
+       "rows": 163,
+       "dates": 58,
+       "predicted": 0.4132257,
+       "actual": 0.3006135,
+       "gap": -0.1126122,
+       "se": 0.045282,
+       "within": false
+      }
+     },
+     "OTHER": {
+      "without": {
+       "rows": 3143,
+       "dates": 1095,
+       "predicted": 0.3352571,
+       "actual": 0.2806236,
+       "gap": -0.0546335,
+       "se": 0.0106374,
+       "within": false
+      },
+      "with": {
+       "rows": 3143,
+       "dates": 1095,
+       "predicted": 0.3253618,
+       "actual": 0.2806236,
+       "gap": -0.0447382,
+       "se": 0.0106625,
+       "within": true
+      }
+     }
+    },
+    "2024 to 2026": {
+     "FOMC": {
+      "without": {
+       "rows": 69,
+       "dates": 23,
+       "predicted": 0.2997939,
+       "actual": 0.5217391,
+       "gap": 0.2219452,
+       "se": 0.0887169,
+       "within": false
+      },
+      "with": {
+       "rows": 69,
+       "dates": 23,
+       "predicted": 0.5781565,
+       "actual": 0.5217391,
+       "gap": -0.0564173,
+       "se": 0.0873643,
+       "within": false
+      }
+     },
+     "CPI": {
+      "without": {
+       "rows": 101,
+       "dates": 34,
+       "predicted": 0.4579005,
+       "actual": 0.3663366,
+       "gap": -0.0915639,
+       "se": 0.0691374,
+       "within": false
+      },
+      "with": {
+       "rows": 101,
+       "dates": 34,
+       "predicted": 0.4783079,
+       "actual": 0.3663366,
+       "gap": -0.1119713,
+       "se": 0.0702098,
+       "within": false
+      }
+     },
+     "NFP": {
+      "without": {
+       "rows": 101,
+       "dates": 34,
+       "predicted": 0.4074039,
+       "actual": 0.3960396,
+       "gap": -0.0113643,
+       "se": 0.0784453,
+       "within": true
+      },
+      "with": {
+       "rows": 101,
+       "dates": 34,
+       "predicted": 0.4300906,
+       "actual": 0.3960396,
+       "gap": -0.034051,
+       "se": 0.0788059,
+       "within": true
+      }
+     },
+     "OTHER": {
+      "without": {
+       "rows": 1933,
+       "dates": 645,
+       "predicted": 0.3215047,
+       "actual": 0.2778065,
+       "gap": -0.0436982,
+       "se": 0.0141492,
+       "within": true
+      },
+      "with": {
+       "rows": 1933,
+       "dates": 645,
+       "predicted": 0.3086309,
+       "actual": 0.2778065,
+       "gap": -0.0308244,
+       "se": 0.0141434,
+       "within": true
+      }
+     }
+    },
+    "2019 to 2026": {
+     "FOMC": {
+      "without": {
+       "rows": 184,
+       "dates": 62,
+       "predicted": 0.2839728,
+       "actual": 0.576087,
+       "gap": 0.2921142,
+       "se": 0.0580393,
+       "within": false
+      },
+      "with": {
+       "rows": 184,
+       "dates": 62,
+       "predicted": 0.5083198,
+       "actual": 0.576087,
+       "gap": 0.0677671,
+       "se": 0.0597717,
+       "within": false
+      }
+     },
+     "CPI": {
+      "without": {
+       "rows": 274,
+       "dates": 93,
+       "predicted": 0.4460377,
+       "actual": 0.4051095,
+       "gap": -0.0409282,
+       "se": 0.0409329,
+       "within": true
+      },
+      "with": {
+       "rows": 274,
+       "dates": 93,
+       "predicted": 0.462399,
+       "actual": 0.4051095,
+       "gap": -0.0572896,
+       "se": 0.041891,
+       "within": false
+      }
+     },
+     "NFP": {
+      "without": {
+       "rows": 264,
+       "dates": 92,
+       "predicted": 0.3756235,
+       "actual": 0.3371212,
+       "gap": -0.0385023,
+       "se": 0.0395202,
+       "within": true
+      },
+      "with": {
+       "rows": 264,
+       "dates": 92,
+       "predicted": 0.4196778,
+       "actual": 0.3371212,
+       "gap": -0.0825566,
+       "se": 0.040708,
+       "within": false
+      }
+     },
+     "OTHER": {
+      "without": {
+       "rows": 5076,
+       "dates": 1740,
+       "predicted": 0.3300201,
+       "actual": 0.2795508,
+       "gap": -0.0504692,
+       "se": 0.0085036,
+       "within": false
+      },
+      "with": {
+       "rows": 5076,
+       "dates": 1740,
+       "predicted": 0.3189905,
+       "actual": 0.2795508,
+       "gap": -0.0394396,
+       "se": 0.0085155,
+       "within": true
+      }
+     }
+    }
+   },
+   "brier": {
+    "2019 to 2023": {
+     "baseline": 0.1895563,
+     "with flags": 0.1878696
+    },
+    "2024 to 2026": {
+     "baseline": 0.1975493,
+     "with flags": 0.1954266
+    },
+    "2019 to 2026": {
+     "baseline": 0.1925889,
+     "with flags": 0.1907368
+    }
+   },
+   "auc": {
+    "baseline": 0.6747936,
+    "with flags": 0.6889907
+   },
+   "bands": {
+    "baseline": "| Predicted band | Ticker-days | Mean predicted | Actual | Actual less predicted (points) |\n|---|---|---|---|---|\n| 0.08 to 0.19 | 441 | 15.6% | 12.7% | -2.9 |\n| 0.19 to 0.25 | 441 | 21.9% | 22.0% | +0.1 |\n| 0.25 to 0.32 | 440 | 28.2% | 29.8% | +1.6 |\n| 0.32 to 0.44 | 441 | 37.4% | 37.6% | +0.3 |\n| 0.44 to 1.00 | 441 | 62.2% | 45.8% | -16.4 |\n",
+    "with flags": "| Predicted band | Ticker-days | Mean predicted | Actual | Actual less predicted (points) |\n|---|---|---|---|---|\n| 0.08 to 0.18 | 441 | 14.7% | 10.4% | -4.3 |\n| 0.18 to 0.24 | 441 | 21.1% | 22.2% | +1.2 |\n| 0.24 to 0.32 | 440 | 27.6% | 28.6% | +1.0 |\n| 0.32 to 0.45 | 441 | 37.9% | 38.5% | +0.6 |\n| 0.45 to 1.00 | 441 | 63.4% | 48.1% | -15.4 |\n"
+   },
+   "weights": {
+    "gap_atr": -0.1944721,
+    "abs_gap_atr": 0.250533,
+    "pre_range_atr": 0.27183,
+    "open_pos": -0.0237119,
+    "prior_range_atr": 0.4736467,
+    "vix_prev": 0.0913269,
+    "dow_mon": -0.1091113,
+    "dow_fri": -0.0931421,
+    "is_iwm": -0.0140521,
+    "is_qqq": 0.0056343,
+    "ev_fomc": 0.2396373,
+    "ev_cpi": 0.0414064,
+    "ev_nfp": 0.0465284,
+    "pre_range_atr_missing": 0.0637222,
+    "open_pos_missing": 0.0637222,
+    "prior_range_atr_missing": 0.0301351
+   }
+  }
+ }
+}

@@ -204,7 +204,63 @@ support is a plain statement about the day: on an FOMC decision day the session'
 full ATR more than half the time, against a little over a quarter on an ordinary day. Every trade on
 those days is filled hours before the statement; when in the day the extra range comes was not
 measured. Whether an FOMC flag adds anything to the program's big-range model (round three, D1),
-which already reads the premarket range, was not tested.
+which already reads the premarket range, was tested afterwards: see the follow-on section below.
+
+## Follow-on: does an event flag add to the program's own big-range model?
+
+Asked after the results above were read. Rules: the addendum of `prereg.md`, committed before any
+model was fit (commit `119a994`). The baseline is round three's model with its ten inputs at the
+open (the experiment program's headline test 19), called through `round3.py`. Its printed line and
+its five calibration bands were reproduced character for character on both builds before anything
+else was scored. The test adds three flags to it (scheduled FOMC decision day, CPI day, NFP day),
+walking forward by year, test years 2019 to 2026.
+
+**By the frozen rule the flags do not add.** The gain is above zero in both periods on both builds,
+and reaches 1.96 standard errors on one build only.
+
+| Build | Period | Brier, baseline | Brier, with flags | Gain per date | Standard error | z |
+|---|---|---|---|---|---|---|
+| Study cards | 2019 to 2023 | 0.1871 | 0.1841 | +0.00260 | 0.00127 | +2.05 |
+| Study cards | 2024 to 2026 | 0.1991 | 0.1972 | +0.00196 | 0.00181 | +1.08 |
+| Official-daily cards | 2019 to 2023 | 0.1896 | 0.1879 | +0.00171 | 0.00115 | +1.49 |
+| Official-daily cards | 2024 to 2026 | 0.1975 | 0.1954 | +0.00212 | 0.00166 | +1.28 |
+
+**The premarket range already carries CPI and payroll days. It does not carry FOMC days.** What each
+model predicted on 2024 to 2026 against what happened, per ticker session; the gap is actual less
+predicted, in points, and the bar is the program's 5 points:
+
+| Build | Days | Ticker sessions (dates) | Actual | Predicted without flags | Gap | Within 5 | Predicted with flags | Gap | Within 5 |
+|---|---|---|---|---|---|---|---|---|---|
+| Study cards | FOMC | 69 (23) | 52.2% | 30.0% | +22.2 | no | 60.8% | -8.7 | no |
+| Study cards | CPI | 100 (34) | 36.0% | 45.3% | -9.3 | no | 46.8% | -10.8 | no |
+| Study cards | NFP | 100 (34) | 39.0% | 40.6% | -1.6 | yes | 42.2% | -3.2 | yes |
+| Study cards | Other | 1931 (645) | 28.0% | 32.2% | -4.2 | yes | 30.9% | -2.9 | yes |
+| Official-daily cards | FOMC | 69 (23) | 52.2% | 30.0% | +22.2 | no | 57.8% | -5.6 | no |
+| Official-daily cards | CPI | 101 (34) | 36.6% | 45.8% | -9.2 | no | 47.8% | -11.2 | no |
+| Official-daily cards | NFP | 101 (34) | 39.6% | 40.7% | -1.1 | yes | 43.0% | -3.4 | yes |
+| Official-daily cards | Other | 1933 (645) | 27.8% | 32.2% | -4.4 | yes | 30.9% | -3.1 | yes |
+
+- Without the flags the model gives an FOMC day the odds of an ordinary day (30%, against 32% on
+  other days), and the day was a big-range day 52% of the time: 22 points short. On 2019 to 2023 it
+  was 39 and 33 points short (26% and 27% predicted against 65% and 61%). With the flags the gap on FOMC
+  days is -9 and -6 points on 2024 to 2026 and +17 and +14 on 2019 to 2023. That is much closer and
+  still outside the bar; with 23 dates the standard error of the 2024 to 2026 gap is about 9 points.
+- On CPI days the model without flags already predicts 45%, and on payroll days 41%: the release
+  is in the premarket range it reads. It was 9 points too high on CPI days on 2024 to 2026 and
+  within 2 points on 2019 to 2023. The CPI and NFP flags do not help.
+- Most of the gain is on FOMC days: +0.097 and +0.074 Brier on those days on 2019 to 2023 (z 2.8
+  and 2.3), +0.051 and +0.050 on 2024 to 2026 (z 0.9 and 1.0). Other days gain a little (+0.0005 to
+  +0.0010 per date). On CPI and payroll days the flagged model is worse (z -1.7 to -2.8 on 2019 to
+  2023, below zero again on 2024 to 2026).
+- **The FOMC flag alone**, a variant named in the addendum as a description: +0.00371 (z 3.05) and
+  +0.00292 (z 2.74) on 2019 to 2023, +0.00188 and +0.00199 on 2024 to 2026 (z 1.0 and 1.2). It would
+  meet the same rule on both builds. It was frozen as a description, so it is a lead and not a
+  verdict.
+- The flags do not mend the model's known fault, its top band (still 17 and 15 points too high on
+  2024 to 2026). AUC goes from 0.673 to 0.690 and from 0.675 to 0.689.
+
+So the calendar matters to this model for FOMC days only. The counted rate says the same thing with
+no model: a ticker's session was a big-range day on 52% to 58% of FOMC days.
 
 ## What was not checked
 
@@ -216,7 +272,8 @@ which already reads the premarket range, was not tested.
   are not in the calendar.
 - Price after 14:00 on FOMC days, minute by minute, and which trades were still open at the
   statement: the ledgers carry no exit minute, and this experiment walks no bars.
-- Whether the event-day flag improves the program's big-range model.
+- Whether round four's recalibration of the big-range model behaves differently with an event flag,
+  and the FOMC flag alone as a frozen test of its own (the follow-on below read it as a description).
 - Other releases (PCE, PPI, GDP, retail sales, jobless claims, minutes, speeches). Days with those
   are among the "other days". The day before and the day after an event were not looked at.
 - Releases that fell on a market holiday were not moved to the next session.
@@ -225,8 +282,10 @@ which already reads the premarket range, was not tested.
 
 ## Files
 
-`2026-12-24-event-days/`: `prereg.md` (the frozen rules), `events.csv` (the calendar), `score.py`,
-`results/results.md` (every table, including the checks and the ticker split) and
-`results/summary.json`. Rerun from the repo root:
+`2026-12-24-event-days/`: `prereg.md` (the frozen rules and the addendum), `events.csv` (the
+calendar), `score.py`, `results/results.md` (every table, including the checks and the ticker split)
+and `results/summary.json`; for the follow-on, `event_flag.py`, `results/event-flag.md` and
+`results/event-flag.json`. Rerun from the repo root:
 
     python3 docs/superpowers/spikes/2026-12-24-event-days/score.py
+    python3 docs/superpowers/spikes/2026-12-24-event-days/event_flag.py
