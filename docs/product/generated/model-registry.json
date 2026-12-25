@@ -540,7 +540,8 @@
   "E-32",
   "E-33",
   "E-34",
-  "E-35"
+  "E-35",
+  "E-36"
  ],
  "experiment_traceability": {
   "MODEL-AGREE-001": {
@@ -1382,7 +1383,7 @@
    "sev": "M"
   },
   {
-   "claim_actual": "Two contradictory book contracts, neither matching the file. `EXPERIMENT_REGISTRY` advertised Book I as `E-01…E-24` in three places, silently dropping `E-25` and `E-32` — the latter the follow-up to the ledger's only claimed real edge. Ten other documents advertised `E-01…E-34`, sweeping all of Book II into Book I; two of them are in this file. By heading position Book I is `E-01…E-25` + `E-32` and Book II is `E-26…E-31`, `E-33`…`E-35`. Nothing caught it because the one code consumer collects by position and is book-agnostic: the contract lived only in prose, which is why DOC-44's coverage claims survived a green suite too. Also: MODEL-EARN-001 claimed its quintile boundaries were measured, when the backtest froze two of the score's five inputs and bucketed by `pd.qcut` rank rather than the absolute cut-points production applies → #1158",
+   "claim_actual": "Two contradictory book contracts, neither matching the file. `EXPERIMENT_REGISTRY` advertised Book I as `E-01…E-24` in three places, silently dropping `E-25` and `E-32` — the latter the follow-up to the ledger's only claimed real edge. Ten other documents advertised `E-01…E-34`, sweeping all of Book II into Book I; two of them are in this file. By heading position Book I is `E-01…E-25` + `E-32` and Book II is `E-26…E-31`, `E-33`…`E-36`. Nothing caught it because the one code consumer collects by position and is book-agnostic: the contract lived only in prose, which is why DOC-44's coverage claims survived a green suite too. Also: MODEL-EARN-001 claimed its quintile boundaries were measured, when the backtest froze two of the score's five inputs and bucketed by `pd.qcut` rank rather than the absolute cut-points production applies → #1158",
    "doc": "EXPERIMENT_REGISTRY + 10 docs",
    "id": "DOC-55",
    "kind": "wrong-claim",
@@ -2627,8 +2628,8 @@
   }
  ],
  "sources": {
-  "docs/EXPERIMENT_REGISTRY.md": "105991ce782b1ce0d006befb3aee257247e65aa7",
-  "docs/product/07-MODEL-REGISTRY.md": "5dd55590064770d9c1ee8d2a3a60fafe75a13da3",
+  "docs/EXPERIMENT_REGISTRY.md": "8892af2807bb25ba0a05a6307f780182661a87e6",
+  "docs/product/07-MODEL-REGISTRY.md": "c2e6c59d8a26e64daf61324ea4697c07f9266f76",
   "scripts/gate/export_model_registry.py": "74e5fdc5bb2e7bf11894b3de2601c4dc8428122d"
  },
  "tables": [
@@ -2709,7 +2710,7 @@
     "Where it lives",
     "Verdict"
    ],
-   "rows": 6,
+   "rows": 7,
    "section": "Model and Algorithm Registry / Experiment traceability / Experiments with no `MODEL-` owner"
   },
   {
