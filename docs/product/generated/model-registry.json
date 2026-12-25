@@ -2628,7 +2628,7 @@
   }
  ],
  "sources": {
-  "docs/EXPERIMENT_REGISTRY.md": "464029323638b39ac90bc32d61cc796180556276",
+  "docs/EXPERIMENT_REGISTRY.md": "8892af2807bb25ba0a05a6307f780182661a87e6",
   "docs/product/07-MODEL-REGISTRY.md": "c2e6c59d8a26e64daf61324ea4697c07f9266f76",
   "scripts/gate/export_model_registry.py": "74e5fdc5bb2e7bf11894b3de2601c4dc8428122d"
  },

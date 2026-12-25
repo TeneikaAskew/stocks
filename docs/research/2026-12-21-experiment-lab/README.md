@@ -6,14 +6,17 @@ this record is in production code, and no specification follows from it by itsel
 
 The owner asked for walk-forward experiments before any specification: do better stops, stop-out advisories from
 indicators, better hit rates or better predictability exist in the data, and if the current entries do not work, what
-would? Eighteen tracks ran in three rounds, each followed by a separate adversarial verifier (look-ahead, walk-forward
-honesty, headline numbers recomputed from trade-level files, trades re-derived by hand from raw bars). About 13,060
-rule variants were tried in all.
+would? Twenty-four tracks ran in four rounds, each followed by a separate adversarial verifier (look-ahead, walk-forward
+honesty, headline numbers recomputed from trade-level files, trades re-derived by hand from raw bars). About 16,330
+rule variants were tried in all. Rounds one to three ran on 2026-12-21; round four on 2026-12-24 and 2026-12-25.
 
 - **Rounds one and two (11 tracks):** fixes to the current systems: stops, exits, targets, stop-out warnings, hit-rate
   prediction, reversal linkage, breadth, regime, runner days. Walk-forward by year on 2017 to 2026.
 - **Round three (7 tracks):** new entry logic. Development on 2017 to 2024 only; each track froze one rule; a
   verifier ran the frozen rule once on a sealed holdout, 2025-01-01 to 2026-12-07.
+- **Round four (6 tracks, plus a data track):** different information: single stocks with a catalyst, and holds
+  longer than a session. Development on data to 2024-12-31; one frozen rule per track; one run on a sealed holdout
+  from 2025-01-01.
 
 Evidence standing (REQ-REPLAY-001): research evidence. The brief tracks ran the production rules
 (`lib/playbook_rules`, the level-study `trades` and `clusters` commands) over the study's ten-year maps; the monitor
@@ -33,6 +36,11 @@ trip per share.
   alone: `lab-evidence-2026-12-21.tar.gz` in the same folder (sha256
   `6fd1ac8cea5ccc427b6f353cebe5c1a77ab267fec158cafcac77af382ecb5cd2`). Scripts are not committed here because the
   repository's gate treats code under `docs/` as code.
+- Round four: scripts, logs and trade files in `lab-evidence-round-4-2026-12-25.tar.gz` (7,944,234 bytes, sha256
+  `8eb6db8be4ff43ab8317dbb5c3d990e71779687555c3820fcfb2ed2207e0f25f`); the development and holdout datasets it ran on
+  in `lab-data-round-4-2026-12-25.tar` (507,791,360 bytes, sha256
+  `a189c80836a48e33a69575811d5fc493bf31943d04db78a4763ded7cab2550fd`); both in the 2026-12-21 folder above.
+  `tracks/r4-data.md` describes the dataset.
 - `tracks/`: each track's own RESULT.md, and for round three its FROZEN.md, copied unedited. Where a track file and
   the verified headline below disagree, the verified headline is the record.
 
@@ -79,6 +87,46 @@ positive in both holdout years.
    vendor), intraday options positioning (the stored option snapshots are end of day), single stocks with a catalyst
    (the published opening-range results are for stocks in play, not index ETFs), and holding periods longer than a
    session.
+
+## Round four: single stocks with a catalyst, and multi-day holds
+
+Data, exported read-only from the production database by the data track: daily bars for 2,717 tickers (usable from
+2016-05-02), `earnings_history`, `earnings_reactions`, `news_sentiment`, and 1-minute regular-session bars for
+single stocks on earnings reaction sessions and sessions with an opening gap of at least 3% (from 2024-01-02 only).
+Returns are per trade, net of 5 basis points round trip for names with at least $100M daily dollar volume and 15
+for the rest unless a track states otherwise. Bar for "works": net mean positive with date-clustered z of at least 2
+on the holdout and positive in both holdout years.
+
+| Idea | Frozen rule in one line | Development (net) | Sealed holdout 2025-2026 (net) | Survives |
+|---|---|---|---|---|
+| Earnings follow-through (`s-pead`) | Gap of at least 4 normal daily moves on the first session after earnings; trade its direction from the next open, hold 10 sessions, hedged with SPY | walk-forward 2019-2024: 3,912 trades, +0.51%, z 2.8, 6 of 6 years | 1,390 trades, -0.31%, z -1.1; 2025 +0.22%, 2026 -0.96% | no |
+| Earnings-morning breakout (`s-gap-intraday`) | First 5-minute range on the earnings reaction session, entry on the gap side, hold to the close | 2024 only, by quarter: 826 trades, +0.52%, z 3.4 | 1,777 trades, +0.04%, z 0.4; 2025 negative | no |
+| Weak-close rebound on SPY/QQQ/IWM (`s-index-swing`) | After a wide day closing in the bottom 10% of its range, buy the next open, hold three sessions | bar not reached | 59 trades on 34 dates, +0.69%, z 1.7, both years positive; 7.4% a year against 14.0% for holding | weakly |
+| Weekly Strat setups (`s-swing-strat`) | Double inside week breakout with the month in its favour, 2R target | bar not reached; 2,303 cells, none passes a family-wise bar | 911 trades, -0.57%, z -1.3 | no |
+| Momentum and reversal (`s-momentum`) | Long last week's worst decile, short the best, for two sessions | +0.38% a week, z 1.6 | 103 weeks, about +0.05% a week, z 0.2; 2025 negative | no |
+| News sentiment (`s-news`) | Follow stored sentiment for five sessions, hedged with SPY | 270 trades, +0.69%, z 1.7 | 8,721 trades, -0.14%, z -0.8 | no |
+
+### What round four establishes
+
+1. **No rule survives.** Two rules cleared the development bar (earnings follow-through, z 2.8 walk-forward;
+   earnings-morning breakout, z 3.4 on one year) and failed on the holdout. With round three's noise band (z 4.2 in
+   development, z 0.6 on the holdout) that is three rules a walk-forward alone would have passed.
+2. **The one weak pass is not a trade.** The index rebound stayed positive but earned less than holding, on 34
+   dates, with most of the profit from three of them.
+3. **"Not confirmed" is the finding, not "refuted".** The holdout is one two-year window, and 2026 was the losing
+   year for earnings follow-through, the Strat setups and news.
+4. **Defects in the data, found while building the set** (each affects any later single-stock work):
+   - `market_data_daily` open, high, low and close are not split-adjusted, and `adjusted_close` is NULL on 99.4% of
+     rows. The data track's split detector is a heuristic: in a six-ticker check, two of six low-confidence events
+     were not splits.
+   - `news_sentiment` holds 3,737 rows dated before 2025 and 290,642 after. The development lean came from stories
+     added later, not from the live feed.
+   - Earnings timing is reliable where `timing_source` is Yahoo (about 80% of rows); on the rest the reaction
+     session is close to a coin flip.
+   - EPS estimates and surprises were loaded in 2026 and are not point-in-time.
+   - The daily table holds only tickers alive today (no ticker ends before 2025).
+   - Single-stock minute bars start 2024-01-02 and are patchy from June 2026; they are on a vendor-adjusted price
+     basis while daily bars are raw.
 
 ## Rounds one and two: do fixes to the current systems help?
 
@@ -956,4 +1004,295 @@ Claims the verifier weakened or refuted:
 - *weakened*: H5: once T1 is touched, holding beats taking profit by +0.054 ATR per touched trade (z 2.7), 896 trades on 633 sessions Evidence: The number reproduces: +0.0540, SE 0.0203, z 2.66 (+0.088% of price, z 2.5; +0.126 R, z 2.7). But it is trade-weighted. The average touched session is +0.012 (z 0.7). Split by how many trades touched T1 that session (known only afterwards): one touch, 416 sessions, holding was worse than T1 by 0.043 (z -2.0); two touches +0.061 (z 2.0); three touches, 46 sessions, +0.329 (z 4.3). Without the top 5 sessions +0.029 (z 1.7), top 10 +0.015 (z 0.9). So 'holding beats T1 after the touch' is true in total and is earned on the few days when all three tickers run; on a typical single-ticker touch it was not better. That split is look-ahead and gives no rule. verify/v3_models_breadth.log, v1_headline.log.
 - *weakened*: H5 descriptive gradient: holding past T1 is worth about +0.10 ATR when both other tickers are already in, +0.02 when none (and relative volume at the touch +0.014 to +0.093), never negative, in both periods Evidence: Group means reproduce (none +0.023, one +0.047, both +0.099, z 2.1, 256 trades on 139 sessions). The gap between groups is not distinguishable: both minus none +0.076 (SE 0.052, z 1.5) out of sample and z 1.5 in training; relative volume high minus low z 1.6. 'Both in' is negative in three of seven test years (2021 -0.18, 2023 -0.01, 2024 -0.03) and falls to +0.025 (z 0.75) without its five best sessions. It was picked after the fact from about six bucket tables, none counted in the 76 variants. It should not go on a card with a number attached.
 - *weakened*: H4: training chose 'hold' in every time bucket; the gain from holding past T1 is earned on entries before 10:00 Evidence: The switch result is confirmed: all 21 training picks are 'hold', so the rule equals hold-all; with ratchet allowed -0.0009 (z -0.9). Bucket figures reproduce (before 10:00 +0.0227, z 2.65, 2,013 trades; 10:00-10:30 +0.005; after 10:30 -0.002). The side reading is overstated: before-10:00 minus later is +0.0195 (SE 0.0118, z 1.66), not a proven difference, and the later buckets are 498 and 161 trades.
+
+## Appendix C: round four, every track as verified
+
+### s-pead
+
+- Variants tried: 428; reached the bar on development data: True; about 450 trades a year.
+- Verifier: **partly_sound**; look-ahead or leak found: False. None material. The development work is clean and reproduces, but the edge is not there out of sample.
+
+- Signal timing: the gap uses the reaction session's open and volatility up to the day before; entry is the next session's open, exit a close. Both fills are achievable with auction orders.
+- Earnings timing: only Yahoo-confirmed rows are used. A wrong label makes the signal noisier but cannot show the future.
+- One forward-looking filter, disclosed by the track: trades whose holding window contains a suspect overnight gap or a low-confidence split are dropped. It removed 1 trade in 2023 to 2024 (SYM long, -33.8%; putting it back moves the mean from 60.8 to 58.3 bp) and 0 trades in the holdout.
+- Holdout contact: none found. Every script path points at r4/dev, the cached event file ends 2024-12-31 and all trade files end by 2024-12-30. File access times cannot prove it either way, because the filesystem does not update them on repeat reads.
+- Selection: the frozen rule is the best net z of a 420-variant grid on all development years, so its +73.5 bp (z 5.68) is in-sample. The honest development figure is the walk-forward +51.0 bp.
+- **Sealed holdout (2025-01-01 onward): survives = no**; trades 1390, dates 327, net percent per trade -0.306, z -1.12.
+- **Verified headline:** Earnings-gap follow-through looked real on 2019 to 2024 (walk-forward +51 bp per trade after costs, z 2.8, no look-ahead found), but on the sealed 2025 to 2026 data the frozen rule lost 31 bp per trade over 1,390 trades (z about -1.1), with 2026 at -96 bp and stocks that gapped up lagging SPY by 82 bp, so it is not an edge and nothing should ship.
+
+**Frozen rule.** Earnings follow-through, 10 sessions. When a liquid stock opens its first session after an earnings report with a gap of at least 4 of its own normal daily moves, trade in the direction of the gap from the next session's open and hold to the close of the tenth session, hedged with SPY.
+
+Every parameter:
+- Event: an earnings_history row with Yahoo-confirmed timing. Reaction session R is the report day for pre-market reports and the next session for post-market reports.
+- Universe, all known before R's open: previous raw close at least $5; median dollar volume of the 20 sessions before R at least $20M; the ticker traded the previous market session; R is not a low-confidence split date.
+- Signal, known at R's open: z_gap = (split-adjusted open of R / close of R-1 - 1) divided by the standard deviation of the 20 daily close-to-close returns ending R-1.
+- Side: z_gap >= +4 long, z_gap <= -4 short.
+- Entry: open of R+1, with an equal-dollar opposite SPY leg.
+- Exit: close of R+10 (10 sessions held counting the entry session). No stop, no target.
+- Dropped: windows with a missing session, a suspect overnight gap or a low-confidence split.
+- Cost charged: 5 bp round trip at $100M or more daily dollar volume, 15 bp below, plus 1 bp for the SPY leg.
+
+It is the variant the walk-forward procedure itself picks for the next year (best net z of the 420-variant grid on all development years), not a hand choice.
+
+**Universe and costs.** Universe: 24,436 Yahoo-timed earnings reactions on 1,242 tickers, 2016-06 to 2024-12, passing a screen known the day before (prior close at least $5, trailing 20-session median dollar volume at least $20M). 18,681 of them fall in the test years 2019 to 2024. Daily bars only; minute bars, news and the earnings calendar were not used.
+
+Returns: split-adjusted open of R+1 to close of R+h, minus SPY over the same window, so every trade is a market-hedged pair.
+
+Costs: 5 bp round trip for names with at least $100M daily dollar volume, 15 bp for the rest, plus 1 bp for the SPY leg (6 or 16 bp per trade). Short borrow fees and locates are not charged.
+
+**Development walk-forward.** Honest walk-forward (variant re-chosen each test year on earlier years only, 420-variant grid): 3,912 trades over 72 months, net +51.0 bp per trade, month-clustered SE 18.0, z 2.84; gross +62.3 bp, z 3.46.
+
+Against the bar on those walk-forward trades:
+- Liquidity halves: liquid +46.3 bp (z 2.20), illiquid +55.7 bp (z 2.25).
+- Without the 5 best tickers: +40.7 bp (z 2.34).
+- Without the 10 best entry dates: +31.2 bp (z 1.97), borderline.
+- Long leg versus SPY: +6.1 bp (z 0.17). Short leg versus SPY: +95.5 bp (z 2.80).
+
+The frozen rule alone on 2019 to 2024 (partly in-sample; it was the out-of-sample pick only in 2022 and 2024): 2,701 trades, 826 entry dates, 774 tickers, net +73.5 bp, SE 12.9, z 5.68 month-clustered (5.08 by week, 5.28 by quarter); gross +84.4 bp. Follow-through versus SPY happened in 54.7% of trades, gross mean +0.84%, median +0.65%.
+
+Proof run of run_frozen.py on 2023-01-01 to 2024-12-31 from dev: 1,397 trades, net +60.8 bp, z 4.10.
+
+**Hazards handled.** - Survivorship: total; every ticker is alive in 2025. Results are long-short and SPY-relative, and long-only figures are not claimed. Missing bankrupt names would have helped the shorts, missing acquired names would have hurt them; not measurable here.
+- Splits: returns use the split-adjusted columns. Reaction sessions on a low-confidence split date are excluded, and windows containing a suspect gap or low-confidence split are dropped.
+- That window filter looks into the holding period. In 2019 to 2024 it removed one trade, a real crash (SYM long, entry 2024-11-20, about -34%), worth about 1.3 bp on the mean. run_frozen.py lists every dropped signal in a .dropped.csv side file.
+- Dividends: unadjusted on both the stock and the SPY leg; roughly offsetting in a hedged 10-session pair.
+- Look-ahead: only Yahoo-confirmed timing; features stop at the close of the reaction session; entry at the next open. A wrong timing label adds noise but cannot leak the future. EPS surprise is not in the rule.
+- Costs: 6 or 16 bp per trade as stated; gross and net both reported. Borrow fees are not modelled.
+- Clustering: standard errors clustered by entry month for 10 and 20 session holds, by week for shorter ones; week and quarter clustering also reported for the frozen rule.
+- Timestamp convention: not applicable, no minute bars used.
+
+**Holdout result.** Ran once, unchanged. No path or code fix was needed; the warm-up file was picked up automatically.
+
+Window 2025-01-01 to the end of the data (2026-12-24): 1,390 trades, 327 entry dates, 96 weeks, 698 tickers; first entry 2025-01-13, last exit 2026-12-24. One signal was dropped because its window ran past the end of the data. No stop, so no R.
+
+Hedged pair (stock versus SPY), as frozen:
+- Net -30.6 bp per trade, gross -20.3 bp, hit rate 48.1%, median -33.2 bp.
+- Net z: -1.19 clustered by entry date (SE 25.7), -1.12 by week (SE 27.4), -1.00 by month (SE 30.8).
+
+Legs versus SPY:
+- Long leg: 709 trades, -81.9 bp, z about -2.0. Stocks that gapped up on earnings went on to lag SPY.
+- Short leg: 681 trades, +22.7 bp, z 0.5 to 0.7. It was +108.5 bp in 2025 and -84.2 bp in 2026.
+
+Unhedged stock leg: -22.4 bp long and short together (z -0.8); long only -87.6 bp; short only +45.5 bp (z 0.75 to 1.15).
+
+Other cuts:
+- Pre-market reports -25.9 bp, post-market reports -34.6 bp. The post-market advantage seen in development is gone.
+- Liquid half -59.7 bp, illiquid half -1.5 bp.
+
+Cross-check: my independent implementation gives the same trades except one (the PGY holiday-row case, where the track is right) and the same returns. No entry in early January 2025 was missed for lack of December 2024 reports.
+
+Against development: the holdout mean is 104 bp below the frozen rule's 2019 to 2024 figure (about 3 standard errors) and 82 bp below the walk-forward figure (about 2.3).
+
+**Holdout by year.** - 2025: 770 trades, net +22.0 bp (gross +32.3), hit rate 49.9%, z 0.57 to 0.68 depending on clustering. Long leg -61.3 bp, short leg +108.5 bp.
+- 2026: 620 trades, net -96.0 bp (gross -85.6), hit rate 45.8%, z -2.1 to -2.4. Long leg -107.3 bp, short leg -84.2 bp.
+
+One year weakly positive and not significant, one year clearly negative.
+
+**Holdout concentration.** - Ten best entry dates: they sum to +562 percentage points against a total of -426, so there is no profit to take a share of. They are 29% of the winnings on positive dates. Without them the mean is -77.2 bp (z -2.6 by month, -3.5 by date).
+- Positive entry dates: 147 of 327.
+- Without the single best ticker (ARRY, +62 points): -35.1 bp, z -1.1 to -1.4.
+- Without the five best tickers (ARRY, MXL, STUB, INTC, BRBR): -51.1 bp, z -1.8 to -2.2.
+- Returns clipped at plus or minus 30%: -32.1 bp, so the loss is not one outlier. The worst trade is a QURE short at -74.9%.
+
+**Hazard check by the examiner.** - Survivorship: total, as the track says. The claim is long-short and SPY-relative, not long-only. The holdout is also survivors only.
+- Splits: the 12 largest winners and losers in 2019 to 2024 and in the holdout all have raw prices equal to adjusted prices, so they are real moves, not split artefacts (CAR and DKS in March 2020, FLG's 43% gap down, APP falling from 474 to 326 in February 2025).
+- Phantom bar: one zero-volume holiday row (PGY, 2026-02-16) is in the holdout file. The track's calendar filter removes it correctly.
+- Minute-bar timestamps: not applicable, daily bars only.
+- Costs: 6 or 16 bp per trade is light for the session after a 4-sigma earnings gap, and borrow fees are not charged. In development the result needed them to stay low: charging shorts 100 bp extra takes the 2023 to 2024 mean to +13.6 bp (z 0.7 to 0.9). It no longer matters, because the holdout is negative before costs.
+- Clustering: the track clusters by entry month, which is the most conservative of date, week and month in the holdout and close to it in development. I report all three.
+- Dividends: unadjusted on both legs; small and roughly offsetting in a hedged 10-session pair.
+
+### s-gap-intraday
+
+- Variants tried: 103; reached the bar on development data: False; about 993 trades a year.
+- Verifier: **partly_sound**; look-ahead or leak found: False. No look-ahead or holdout leak found. Checked: (1) all 993 development trades match a Yahoo-timed earnings row, and no after-close report is traded on its report date (0 of 6,544 Yahoo rows in 2024). (2) The gap used for the side is the daily open over the prior close, recomputed from the daily file with zero difference and no sign mismatch. (3) Entries are resting stop orders at levels fixed by 09:35, filled at the level or at the bar's open if it opens beyond; the exit is the last bar's close. (4) My own re-implementation from raw bars, with no wick cleaning and no ATR hygiene, gives +0.45% net (z 3.8) on 2024 against the track's +0.51% (z 3.9), so the cleaner that looks one bar ahead is not the source. (5) The one optimistic convention, skipping a session when both ends of the range are hit in one bar, affects 2 sessions in 2024 and 8 in the holdout; counting all of them as full stops moves the mean by under 0.01 points. (6) Holdout contact: no script reads anything but r4/dev, no 2025 or 2026 date appears in any script or cached file, and the cached trades span 2024-01-02 to 2024-12-31. File access times cannot prove or disprove a read. Smaller points: the frozen rule drops AlphaVantage-only timing after the walk-forward was run on the cell that included it (69 trades, no effect), and session selection uses an end-of-day completeness flag (at least 195 bars), which is not a decision input.
+- **Sealed holdout (2025-01-01 onward): survives = no**; trades 1777, dates 216, net percent per trade 0.0426, z 0.39.
+- **Verified headline:** The earnings-morning breakout on the gap side was real in the 2024 data and cleanly built, but it did not hold up on the sealed 2025-2026 data: +0.04% net per trade on 1,777 trades (z 0.4), negative in 2025, with a gross edge of 14 basis points that realistic costs erase, so it should not ship and the monitor has no reason to move to earnings gappers.
+
+**Frozen rule.** EARN_GAPSIDE_ORB5. On the first session a stock can be traded after an earnings report (Yahoo-confirmed timing only), wait five minutes. Put a stop order at each end of the 09:30 to 09:34 ET range. If the end on the side of the overnight gap is touched first, take that trade (long above the range after a gap up, short below it after a gap down). If the other end is touched first, or both in one bar, no trade that day. Stop at the other end of the range, no target, exit at the session close. One trade per ticker per session, no new entry after the 15:29 bar, no minimum gap size. Universe: prior close at least 5 dollars and trailing 20-day median dollar volume at least 20 million dollars.
+
+**Universe and costs.** Single-stock catalyst sessions with 1-minute bars, 2024 only in development: 7,589 sessions after hygiene, 715 tickers, 252 dates; 2,167 Yahoo-timed earnings reaction sessions. Screen known the day before: prior raw close at least 5, trailing 20-day median dollar volume at least $20M. Costs charged round trip: 5 basis points when median dollar volume is at least $100M, 15 below. The frozen rule's break-even cost is 61 basis points; it stays positive at twice the cost (+0.41%, z 3.1) and three times (+0.31%, z 2.3). R is return over the entry-to-stop distance (median 3.0% of price).
+
+**Development walk-forward.** Only one year of single-stock minute bars exists, so walk-forward is by quarter inside 2024 (pick the best of 96 cells on earlier quarters, score the next). It picked the frozen cell in all three test quarters. Out of sample Q2 to Q4: 826 trades, 114 dates, net +0.52% per trade (z 3.4), +0.14 R (z 3.0); Q2 +0.36% (z 1.9), Q3 +0.45% (z 1.5), Q4 +0.74% (z 2.7). Frozen rule over all of 2024: 993 trades, 149 dates, gross +0.61%, net +0.51% (z 3.9), +0.215 R gross, +0.176 R net (z 4.3), +0.163 daily ATR net; win rate 50%, stopped 29%. The published rule with no filter on all in-play sessions: 6,039 trades, gross +0.18%, net +0.08% (z 0.8), +0.008 R, +0.015 ATR (z 0.9), which matches the index-ETF breakout from round three (+0.012 ATR, z 0.95).
+
+**Hazards handled.** Survivorship: total and stated; long and short reported separately and net of SPY; the short side is the stronger one. Splits and dividends: split days, suspect-gap sessions and any session with a suspect gap or low-confidence split in the prior 20 daily bars are dropped; minute bars are vendor-adjusted and daily raw, so only within-session returns and percent-of-ATR are used. Timestamps: only sessions the data track marked `ok` (all 2024 sessions are true UTC). Earnings timing: Yahoo-confirmed reaction sessions only; adding the 69 trades on AlphaVantage-only timing changes nothing (+0.52%, z 4.1). Costs: 5 or 15 basis points by liquidity, with two and three times as sensitivity. Clustering: every z is clustered by session date. Look-ahead: entries are resting stop orders at levels fixed at 09:35; gap, liquidity and ATR are known before the open; end-of-session columns are never read. The wick cleaner looks one bar ahead, so the rule was re-run with no cleaning: +0.47% (z 3.9).
+
+**Holdout result.** Run once, rule unchanged, no path fixes needed (the runner picked up the 2024 warm-up file by itself). EARN_GAPSIDE_ORB5, 2025-01-02 to 2026-12-23: 1,777 trades on 216 dates, 724 tickers. Hit rate 44.5%, stopped 32%. Gross +0.139% per trade (z 1.3), net +0.043% (date-clustered error 0.109, z 0.39). In R: gross +0.039, net +0.009 (z 0.32). Median trade -0.52%. Break-even cost is 14 basis points against 61 in 2024; at twice the cost it is -0.05%, at three times -0.15%. Long +0.04% (z 0.2), short +0.04% (z 0.3). Net of SPY's same-day move +0.07% (z 0.6); long +0.11%, short +0.02%. Liquidity top half -0.00%, bottom half +0.09%. Entries by 09:59 +0.06% (z 0.5). My independent re-implementation without wick cleaning gives +0.01% (z 0.1) on 1,785 trades. The track predicted +0.2% to +0.5% with z of 2 or more and wrote that a result between zero and +0.1% with z under 1.5 means 2024 flattered it and the rule should not ship; that is what happened. Runner-ups: first-candle rule on earnings sessions net +0.10% (z 1.2, 2,988 trades; 2025 +0.09%, 2026 +0.12%); the unfiltered in-play rule net +0.06% (z 0.65, 17,667 trades) and -0.13% net of SPY (z -1.9). Coverage caveat: 1,522 of 5,459 Yahoo-timed earnings sessions in the holdout have no usable minute bars, nearly all from June 2026 on, so 2026 is in effect the February and May earnings seasons only (13 trades after May).
+
+**Holdout by year.** 2025: 1,137 trades, 140 dates, net -0.06% (z -0.5), R net -0.018. 2026: 640 trades, 76 dates, net +0.22% (z 1.1), R net +0.057; 2026 has almost no trades after May. By quarter, net: 2025 Q1 +0.42% (z 1.6), Q2 -0.17%, Q3 +0.03%, Q4 -0.49% (z -2.2); 2026 Q1 +0.49% (z 1.6), Q2 -0.10%; the last two quarters of 2026 hold 11 trades. Three of the six full quarters are negative. Long 2025 -0.15%, short 2025 +0.03%; long 2026 +0.37%, short 2026 +0.08%.
+
+**Holdout concentration.** The total is small, so a few dates are all of it: the ten best dates sum to 5.2 times the whole net profit (the five best 3.1 times), and only 44% of dates are positive. Without the ten best dates the rule loses 0.20% per trade (z -2.3); without the ten best and ten worst it is -0.03%. The best ticker (XMTR, 4 trades) is 49% of the total; without it +0.02% (z 0.2); without the ten best tickers -0.10% (z -1.0).
+
+**Hazard check by the examiner.** Survivorship: total, but the rule is long and short in equal measure (886 long, 891 short on the holdout), so it is not a long-only claim on survivors. Splits and adjustments: on traded sessions the minute open-to-close matches the raw daily open-to-close (median difference 0.03 points; 0% of 2024 trades and 0.2% of holdout trades differ by more than 1 point); the largest winners are real earnings days (AAOI 2024-11-08 up 42% open to close on the daily bar, WGS, ANF, UPST); no trade has a gap above 35%. Timestamps: every 2024 and 2025 session is true UTC; 7 holdout trades come from 2026 sessions stored in Eastern time, too few to matter. Costs: 5 or 15 basis points round trip is the minimum the rules allow and is probably light for stop orders in the first minutes after earnings (the first-five-minute range is a median 3.8% of price on the holdout); this no longer matters because the holdout gross is only 14 basis points. Clustering: I recomputed the date-clustered error with my own code and got the same figure (0.1297 on 2024); clustering by week on the holdout gives z 0.35. Variants: 96 grid cells plus 7, about 450 descriptive slices and 18 neighbourhood checks, all inside one year; the walk-forward is by quarter within 2024, not by year, because single-stock minute bars start in 2024. The track said this itself.
+
+### s-index-swing
+
+- Variants tried: 192; reached the bar on development data: False; about 38.7 trades a year.
+- Verifier: **partly_sound**; look-ahead or leak found: False. No look-ahead or holdout leak found.
+
+- Timing: the signal uses only day t's high, low and close plus the true ranges of the 20 sessions before t (`rolling(20).mean().shift(1)`). Entry is the open of t+1 and exit is an open, so no fill is at the close that produced the signal. Market-on-open fills in SPY, QQQ and IWM are achievable.
+- Independent check: I rewrote the rule as an explicit loop on the raw open/high/low/close columns (`verify/hand.py`, `verify/holdout_checks.py`). It reproduces the runner's trades exactly: 232 of 232 in development 2019-24, 91 of 91 in 2023-24, and 59 of 59 in the holdout, with identical entry and exit dates and returns.
+- Holdout contact: grep of the track's scripts and logs for 2025, 2026 and the holdout path finds only the usage docstring and the freeze date. Every cached parquet and csv ends on or before 2024-12-31. `sim_layout/` is built from development rows (2023 as warm-up, 2024 as the body). `warm.py` reads round-three development minute bars only (2015-01 to 2016-06).
+- Limit of that check: file access times cannot confirm it. The disk is mounted relatime and the holdout file's access time did not change even after my own read. The evidence is the scripts and caches, not the filesystem.
+- Selection, not leakage: the frozen parameters (close location 0.10, range multiple 1.0, hold 3) sat in the first-pass grid of 112, not the later 80-cell grid. But the family was picked after seeing five families on the test years. Walk-forward over all 112 variants chose this rule in only 2 of 6 years and scored z 0.10.
+- **Sealed holdout (2025-01-01 onward): survives = weakly**; trades 59, dates 34, net percent per trade 0.6888, z 1.73.
+- **Verified headline:** Buying SPY, QQQ or IWM at the open after a wide day that closed on its low and holding three sessions stayed positive on the sealed 2025-26 holdout (59 trades on 34 dates, +0.69% net per trade, positive in both years and on all three tickers) but is not proven (date-clustered z 1.73, week-clustered 1.52; only about +0.5% above ordinary drift with z near 1.2; three dates supply most of the profit) and it earned less than simply holding (7.4% a year against 14.0%, Sharpe 0.64 against 0.70), so treat it as a "rebound window" context note with no stop-loss protection, not a tradeable signal.
+
+**Frozen rule.** Weak-close rebound, long only, on SPY, QQQ and IWM (each traded independently). At the close of day t, a signal fires when (1) the close sits in the bottom 10% of the day's high-low range and (2) the day's true range is at least 1.0 times the average true range of the 20 sessions before it. Buy at the open of t+1 and sell at the open three sessions later; a new signal while long restarts the three-session clock (average hold 3.5 sessions). No stop. Cost assumed: 5 basis points per round trip. Parameters: close location 0.10, range multiple 1.0, range window 20, hold 3. This is the opposite of the "trend day continues" idea in the brief: a wide day closing on its low was followed by a rebound, and a wide day closing on its high by below-average sessions.
+
+**Universe and costs.** SPY, QQQ and IWM daily bars from the round-four development set, 2016-05-02 to 2024-12-31, plus ^VIX and ^VIX3M for the volatility switches. Indicator warm-up for 2015 to 2016-04 was built from the round-three development minute bars, which match the raw daily basis within 0.1% in the overlap month. Signals use the close of day t; entries are at the next open; returns are open to open. Headline cost is 5 basis points per round trip (the round's floor for liquid large caps, conservative for index ETFs), with 2 basis points as a sensitivity. The frozen rule trades about 13 times per ticker per year, so cost barely matters for it; for the overnight rule cost decides everything.
+
+**Development walk-forward.** Nothing reaches the bar. Test years are 2019 to 2024; buy-and-hold over them, three tickers pooled, returned 17.0% a year with Sharpe 0.81 and a worst drawdown of -33%. "Timing alpha" below means rule return minus buy-and-hold scaled to the rule's time in market, with week-clustered z.
+
+Walk-forward selection (pick the best variant on prior years, apply to the next year):
+- All 112 first-pass variants: timing alpha +0.4% a year, z 0.10, positive in 3 of 6 years.
+- By family: trend z -0.91, volatility z -0.25, mean reversion z 0.81, combinations z -0.91.
+- Trend-day family: +6.2% a year, z 1.77, positive in 6 of 6 years. Training picked the frozen variant in 5 of the 6 years.
+- Over the 80-cell grid of the frozen family: z 1.72, positive in 5 of 6 years.
+- A variant's rank in 2016-18 did not predict its rank in 2019-24 (rank correlation 0.04).
+
+The frozen rule, fixed, 2019 to 2024, net of 5 basis points:
+- 232 trades on 136 entry dates in 117 weeks; mean +0.72% per trade (gross +0.77%), SE 0.30%, z 2.44, 65% winners.
+- That z includes ordinary market drift of about +0.2% per trade. Against exposure-matched buy-and-hold the edge is +6.3% a year with z 1.81; against random entry dates z 2.58 (p 0.004).
+- Pooled it is in the market 18% of the time, with Sharpe 0.89 against 0.81 and a worst drawdown of -20% against -33%.
+- Before the test years (2016-06 to 2018): 78 trades, +0.42%, z 1.46.
+- The required proof run on 2023-2024: 91 trades, +1.02% net, z 3.38.
+
+Why it fails the bar: z against holding is below 2, QQQ carries it, and the family was picked after seeing five families.
+
+**Hazards handled.** - Look-ahead: signals use the close of day t and enter at the open of t+1; VIX closes are known before the next open; no outcome column was used. The first overnight after a signal (worth +10 to +19 basis points) is deliberately not captured.
+- Holdout: the holdout folder was never opened. The runner's handling of the holdout layout (daily.parquet plus daily_warmup_2024.parquet) was tested on a copy built from development rows and gave identical trades.
+- Survivorship: not applicable to three index ETFs present throughout, with no ticker selection.
+- Splits: none on SPY, QQQ or IWM in development (0 split rows, 0 suspect gaps). The split-adjusted columns are used anyway, and the runner drops any trade whose window contains a low-confidence split or suspect gap.
+- Dividends: not adjusted in the data. Long returns and buy-and-hold are both understated by roughly the yield, so equal-exposure comparisons are unaffected to first order; the overnight leg is slightly understated.
+- Timestamps: daily bars only. Minute bars were used solely for 2015-16 warm-up (true UTC converted to Eastern, regular session).
+- Clustering: the three tickers are averaged per day and then clustered by week; trade-level z uses week clusters. A random-entry test with common dates across tickers was also run.
+- Costs: gross and net are both reported, at 5 basis points per round trip with a 2 basis point sensitivity.
+- Benchmark: every rule is compared with buy-and-hold on return, volatility, Sharpe, drawdown and time in market, and tested against buy-and-hold at the same exposure so exposure reduction is not counted as edge.
+
+**Holdout result.** Ran once, unchanged, on `r4/holdout` (`daily.parquet` plus the 2024 warm-up file) for 2025-01-01 to 2026-12-24. No mechanical fix was needed. The rule is positive but unproven: it lands in the track's own pre-registered "consistent but unproven" band, and it does not beat simply holding.
+
+**Primary rule (weak-close rebound, net of 5 basis points)**
+- 59 trades on 34 entry dates in 30 weeks, none left open; average hold 3.6 sessions.
+- Hit rate 69.5%; mean gross +0.74%, mean net +0.69% per trade (median +0.88%, worst -6.05%, best +6.51%).
+- Date-clustered SE 0.40%, z 1.73. Week-clustered SE 0.45%, z 1.52.
+- No stop, so there is no R figure.
+
+**Market-relative form**
+- The ordinary same-length drift in the holdout was +0.18% per hold. Excess over it is +0.51% per trade, z 1.27 date-clustered and 1.12 week-clustered (2025 +0.39%, 2026 +0.63%).
+- Timing alpha against exposure-matched buy-and-hold is +5.4% a year, week-clustered z 1.40 (plain daily z 0.76); 2025 +3.7%, 2026 +7.2%.
+- As a stand-alone position, three tickers pooled, it is in the market about 14% of the time and earned 7.4% a year at Sharpe 0.64 with a worst drawdown of -10.5%. Holding earned 14.0% a year at Sharpe 0.70 with a worst drawdown of -22.4%.
+
+**By ticker**
+- SPY: +0.81%, 21 trades, z 2.17.
+- QQQ: +0.94%, 16 trades, z 1.52.
+- IWM: +0.39%, 22 trades, z 0.65.
+- QQQ no longer carries it. Excluding the best ticker by total profit (SPY): 38 trades, +0.62% net, z 1.30 date-clustered and 1.17 week-clustered.
+
+**Runner-ups**
+- Two lower closes, hold five: 98 trades, +0.72% net, week-clustered z 1.55. Timing alpha is only +2.8% a year (z 0.65), and its excess over drift is negative in 2026 (-0.19%). Not confirmed.
+- IWM overnight: 496 nights, gross +3.7 basis points, net -1.3 basis points at 5 basis points cost, z -0.29. It fails.
+
+**Holdout by year.** Both holdout years are positive, neither is significant alone.
+
+| Year | Trades | Entry dates | Mean net | Week-clustered z | Winners | Excess over drift | Timing alpha / yr |
+|---|---|---|---|---|---|---|---|
+| 2025 | 29 | 15 | +0.56% | 0.76 | 66% | +0.39% | +3.7% |
+| 2026 | 30 | 19 | +0.81% | 1.60 | 73% | +0.63% | +7.2% |
+
+**Holdout concentration.** The holdout profit is concentrated in a few rebound dates.
+
+- The ten best of the 34 entry dates sum to 58.7 points against a total of 40.6 points for all trades. That is 145% of the net total and 81% of all winning-date profit.
+- Without those ten dates, the remaining 37 trades average -0.49% (week-clustered z -1.37).
+- Three dates alone hold 31.8 of the 40.6 points: 2025-11-21 (+14.1), 2026-07-30 (+10.4) and 2026-06-11 (+7.3).
+- The worst date was 2025-02-24 at -8.5 points, including a QQQ trade of -6.05% that the restart rule stretched to seven sessions.
+- For comparison, in development 2019-24 the ten best of 136 dates held 59% of the total, and the mean without them was still +0.33%.
+- By ticker it is broader than in development: all three are positive, SPY and QQQ lead, IWM is weak.
+
+**Hazard check by the examiner.** - Survivorship: not applicable. The universe is three index ETFs fixed before the round, with no ticker selection. The claim is long-only, so it has to be read against holding (see the holdout result).
+- Splits and adjustments: none on SPY, QQQ or IWM in development or holdout (split ratio 1 on every row, adjusted equals raw, no suspect-gap or low-confidence flags). No trade was dropped by the flag filter.
+- Fake gaps: the largest holdout gap (QQQ +7.8% and SPY +5.0% at the open of 2026-11-23, after a -5.7% and -3.6% day on 11-20 at double volume) was checked against the lab's minute bars and is real. No bar has high below low or a zero range.
+- Dividends: not adjusted, so long returns and buy-and-hold are both understated by about the yield. This is conservative for the per-trade mean and neutral for the comparison with holding.
+- Timestamps: daily bars only. Minute bars were used only for the 2015-16 warm-up, converted from true UTC.
+- Costs: 5 basis points per round trip is adequate for these ETFs at the open. With about 30 trades a year, cost is immaterial (gross +0.74%, net +0.69% in the holdout).
+- Clustering: the track clusters by week, which is right for holds of 3 to 7 sessions. I report date-clustered and week-clustered figures; week is the stricter one here.
+- Main weakness: the headline per-trade z includes market drift and comes after selecting the family on the test years. The track states both.
+- Variants tried: 192.
+
+### s-swing-strat
+
+- Variants tried: 2303; reached the bar on development data: False; about 358 trades a year.
+- Verifier: **sound**; look-ahead or leak found: True. One small look-ahead, no holdout contact. (1) The hygiene filter in swinglib.py (`idx = idx[(csbad[idx + mh - 1] - csbad[idx - PRE]) == 0]`) drops a trade when a suspect gap, low-confidence split or zero-volume row falls INSIDE the 20-session hold, which is not knowable at entry (DATA4.md recommends this, and the track disclosed it). I rebuilt with the filter looking backward only: development 3,046 trades instead of 3,030, net +0.556% (z 2.40) against +0.564% (z 2.42); the 16 removed trades averaged -1.07%. On the holdout it removed 3 long trades averaging -11.3% (CAPR -37.6%), so the frozen number is flattered by 0.035% a trade (-0.603% without the forward part). Immaterial, same direction in both windows. (2) run_frozen.py also drops entries in the last 20 sessions of the data and defines "stock" as a ticker present in that folder's earnings_history.parquet; both mechanical, disclosed. Everything else checked clean: signal weeks are complete before the trigger week; entry is a resting stop at the prior week's level or the open if gapped; continuity uses the fill against week/month opens already printed; price and liquidity screens use the prior session; stop is taken before target on any session where both trade; earnings are not used. Holdout contact: grep of every script for 2025, 2026, holdout and raw/ finds only `range(2019, 2025)` loop bounds; cached files end 2024-12-31 (trades_dev max entry 2024-12-17, max exit 2024-12-31; cellweeks max week 2024-12-16); the mount is relatime and holdout/daily.parquet's access time equals its write time (04:21 UTC, before the track started at 04:48 UTC), so it had not been read before my run.
+- **Sealed holdout (2025-01-01 onward): survives = no**; trades 911, dates 281, net percent per trade -0.568, z -1.34.
+- **Verified headline:** The swing Strat track's own verdict holds: the best weekly setup it could find (double inside week breakout with the month in its favour, 2R target) lost 0.57% a trade net on the sealed 2025-2026 holdout (911 trades, z -1.3, flat in 2025 and -1.35% in 2026, -0.73% against SPY), both long-only runner-ups were about zero net and negative against SPY, so no daily or weekly Strat pattern on single stocks has earned an alert as an edge.
+
+**Frozen rule.** Does not reach the bar; the best candidate is frozen anyway. PRIMARY (weekly 1-1-2 with continuity, both directions, 2R): a stock with prior close >= $5 and trailing 20-session median dollar volume >= $20M has just finished two consecutive inside weeks. The following week, the first session that trades above the inside week's high is a long and the first that trades below its low is a short. Entry is a resting stop order at that level, or the open if it gaps beyond. Take the long only if the fill is at or above the month's open, the short only if at or below (week and day are with the trade by construction). Stop is the other side of the inside week; target is 2R from the actual fill; otherwise exit at the close of the 20th session. Costs are 5 bp round trip at $100M+ median dollar volume, 15 bp otherwise. Conservative fill: when stop and target trade in the same session the stop is taken first. Trades are skipped if a low-confidence split, suspect gap or zero-volume row sits within 26 sessions before entry or the hold window. Earnings are not a filter. RUNNER-UPS (long-only): weekly 1-2-2 RevStrat long (inside week, then a 2D week, buy the break of its high) and weekly 3-2-2 long (outside week, then a 2D week), each with the same continuity filter, stop, 2R target and 20-session exit.
+
+**Universe and costs.** Universe: tickers with earnings history (so no ETFs), prior raw close >= $5, trailing 20-session median dollar volume through the prior session >= $20M; 2016-05 to 2024-12. Survivors only. 914,954 trades in the research table (762,943 daily-signal, 152,011 weekly-signal). Costs: 5 bp round trip when median dollar volume >= $100M, 15 bp otherwise; gross and net both reported; no borrow cost on shorts. Standard errors clustered by entry week. Market-relative return = trade return minus side x SPY from the open of the entry session to the close of the exit session.
+
+**Development walk-forward.** Family of 2,302 cells (1,723 with at least 200 trades and 50 weeks); Bonferroni threshold z 4.09. In every training window for test years 2019-2024, zero cells passed. Largest full-development z: 2.77 net, 1.30 market-relative (conservative fill); 2.98 and 1.81 under the optimistic fill bound. Walk-forward, top cell chosen on prior years and scored on the next year, pooled 2019-2024: chosen on net z, n=2,112, 209 weeks, net +0.285%, SE 0.423%, z 0.67, market-relative -0.122% (z -0.62); chosen on market-relative z, n=789, 163 weeks, net +0.817%, z 1.16, market-relative -0.087% (z -0.19). Top-10 cells by training z average -0.26% to -0.50% market-relative in the next year. The frozen primary was picked on all development years, so its own numbers are in-sample: 2016-05 to 2024, n=3,030, 403 weeks, gross +0.666%, net +0.564%, SE 0.233%, z 2.42, market-relative +0.284% (z 1.56); 2019-2024, n=2,218, net +0.848%, z 2.83, market-relative +0.536% (z 2.40). run_frozen.py on 2023-01-01..2024-12-31: 780 trades, 95 weeks, gross +0.343%, net +0.244%, z 0.76, market-relative +0.120% (z 0.42), matching the research table exactly.
+
+**Hazards handled.** Survivorship: universe is survivors only; liquidity and price screens use only trailing data; every result is also shown against SPY and against mirror trades, and the frozen rule is long-short; long-only runner-ups are biased upward. Splits and dividends: returns use the data track's split-adjusted adj_* columns; a trade is dropped if a low-confidence split, suspect gap or zero-volume row falls from 26 sessions before entry to the end of its hold window; dividends are not adjusted. Look-ahead: signal bars are complete before the trigger session; entry is a resting stop order (open if gapped); continuity uses the fill price against opens already printed. Earnings timing: reported date, reaction date and reaction-date-if-after-close are all flagged, so the flag is safe under either timing; the frozen rule does not use earnings. Costs: 5/15 bp round trip, gross and net reported. Clustering: by entry week. Timestamps: daily bars only, so the intraday convention problem does not arise; the 2024 minute bars were not used. Holdout folder and raw/ never opened.
+
+**Holdout result.** Ran once, unchanged: `python3 run_frozen.py /tmp/claude-0/s/510220333166/scratchpad/lab/r4/holdout 2025-01-01 2026-12-31 verify/holdout_all.csv all`. No path fixes were needed; the script picks up daily_warmup_2024.parquet by itself. Data through 2026-12-24; entries 2025-01-02 to 2026-11-27 (last 20 sessions dropped by the script). PRIMARY (weekly 1-1-2 with continuity, both sides, 2R): 911 trades, 281 entry dates, 94 weeks, 572 tickers. Hit rate 34.1% (2R target first 25.4%, stop first 60.9%, timed out 13.7%). Gross -0.474% a trade, net -0.568%, mean R -0.079. Week-clustered SE 0.424%, z -1.34 (date-clustered SE 0.472%, z -1.20; month-clustered z -1.03). Market-relative net -0.732%, z -1.88. Sides: long 483 trades, net +0.18% (z 0.32), market-relative -0.36% (z -0.76); short 428 trades, net -1.41% (z -1.46), market-relative -1.15% (z -1.60). Liquidity halves: liquid -1.02% (z -1.77), less liquid -0.12% (z -0.24). Runner-ups (long-only): weekly 1-2-2 RevStrat long, 1,842 trades, net -0.02% (z -0.04), market-relative -0.40% (z -1.31); weekly 3-2-2 long, 1,164 trades, net +0.20% (z 0.27), market-relative -0.63% (z -1.28). Files: /tmp/claude-0/s/510220333166/scratchpad/lab/s-swing-strat/verify/holdout_all.csv, /tmp/claude-0/s/510220333166/scratchpad/lab/s-swing-strat/verify/holdout_check.log, /tmp/claude-0/s/510220333166/scratchpad/lab/s-swing-strat/verify/sens.log.
+
+**Holdout by year.** Primary, net per trade: 2025 +0.05% (509 trades, 49 weeks, z 0.09; gross +0.14%; market-relative -0.11%, z -0.26; hit rate 36.0%); 2026 -1.35% (402 trades, 46 weeks, z -1.91; gross -1.25%; market-relative -1.52%, z -2.12; hit rate 31.8%). Long side: 2025 +0.95%, 2026 -0.74%. Short side: 2025 -0.92%, 2026 -2.07%. Runner-up 1 net: 2025 +0.09%, 2026 -0.12% (market-relative -0.16%, -0.63%). Runner-up 2 net: 2025 +0.50%, 2026 -0.08% (market-relative -0.99%, -0.29%).
+
+**Holdout concentration.** Total profit is negative (-517 percentage points summed over 911 trades), so a "share of profit" is not meaningful; the ten best entry dates sum to +550 points (33% of the profit of all winning dates) and the ten worst to -714. Excluding the ten best dates: net -1.26%, z -2.67. Excluding the ten worst dates: +0.25%, z 0.62. Excluding the single best ticker (HPE, +36 points): net -0.61%, z -1.44; excluding the worst (AXON, -43 points): -0.52%, z -1.27. Not a one-ticker or one-date result in either direction.
+
+**Hazard check by the examiner.** Survivorship: universe is today's survivors, but the frozen primary is long-short and is also reported against SPY; the two runner-ups are long-only and biased upward. Splits: returns use adj_* columns; I inspected the 12 most extreme development trades and the 20 most extreme holdout trades and re-derived 11 of them from raw rows: no split row, no suspect gap in any window, raw equals adjusted on all; the big moves are real events (CVNA 2023-01-30 +54%, SRPT 2024-06-21 +31% gap against a short, FIVE 2025-04-03 tariff gap, IONQ/AXON 2026-02 gaps). Dividends unadjusted (small drag on longs, gift to shorts). Timestamps: daily bars only, minute bars unused, so the convention problem does not arise. Costs: 5 bp at $100M+ median dollar volume, 15 bp otherwise, which is the floor the rules allow and thin for stop-order entries on breakouts in $20M to $100M names; no borrow cost on shorts; holdout mix was 513 trades at 5 bp and 398 at 15 bp; an extra 0.10% or 0.25% a round trip moves holdout net to -0.67% or -0.82%. Clustering: by entry week, but holds run up to 20 sessions so adjacent weeks overlap and week clustering understates the error: the development z of 2.42 becomes 1.83 clustered by month and 2.01 with a 4-lag Newey-West on weekly sums (2019-2024: 2.83 becomes 2.13 and 2.36). Market-relative return subtracts SPY from the session open while the fill is intraday at the trigger; that leans slightly against the rule, not for it. Walk-forward: the frozen rule was NOT chosen by walk-forward. It was picked on all development years as a join of the top long cell by net z and the top short cell by market-relative z, out of 2,303 distinct rules (2,302 cells; 6,705 cell evaluations counting both fill bounds and an earlier continuity definition; two selection criteria). The track said this plainly and predicted about zero on holdout. The walk-forward selection file shows the same cell (W|1|I|1|with, long side only) was the net-z pick for test years 2023 and 2024.
+
+### s-momentum
+
+- Variants tried: 71; reached the bar on development data: False; about 8085 trades a year.
+- Verifier: **partly_sound**; look-ahead or leak found: True. One small, disclosed look-ahead in the track's headline; no price or holdout leak. The headline drops trades whose exit day has a suspect overnight gap (flagged_window), which is only known after entry. In development that removes 27 trades averaging -19.8% net (e.g. JMIA long 2024-08-02, a real -45.7% earnings crash) and lifts 2019-2024 from +35.3 bp per week (z 2.53) to +37.9 (z 2.69). I score with those trades included. Everything else checked clean: ranking inputs end at the signal close, entry is the next open, exit is a close; the split-adjusted columns handled a 3-for-1 split inside a ranking window correctly; no selected name was dropped for a missing bar (0 in 2017-2024). Holdout contact: none found. The scripts and logs contain no holdout path or 2025/2026 data dates, and every cached file ends 2024-12-31. File access times could not confirm this either way.
+- **Sealed holdout (2025-01-01 onward): survives = no**; trades 21459, dates 103, net percent per trade 0.0254, z 0.2.
+- **Verified headline:** Buying last week's worst 10% of liquid stocks and shorting the best 10% for Monday and Tuesday did not hold up on 2025-2026: about +5 bp per week after costs (z 0.2), a losing 2025, fewer than half the weeks positive, and a loss once the ten best weeks are removed, so it is not an edge and should not ship.
+
+**Frozen rule.** weekend_reversal (long-short basket, no stop). After the close of the last session of each calendar week: take liquid stocks (has earnings history so ETFs drop out, raw close at least $5, median 20-session dollar volume at least $20M, no suspect gap or low-confidence split in the last 10 sessions), remove any name that reported earnings in the last 6 sessions, and rank by 5-session close-to-close return. At the next session's open (normally Monday) buy the worst 10% and short the best 10%, equal weight; skip the week if fewer than 100 names are eligible. Close everything at the close of the following session (normally Tuesday). Costs charged: 5 bp round trip per name at $100M+ dollar volume, 15 bp otherwise. Finished 00:02 ET, 14 minutes after starting (deadline was 00:38).
+
+**Universe and costs.** Development daily bars 2016-05-02 to 2024-12-31, split-adjusted columns (dividends not adjusted). Universe set each signal day from data known that day: stocks only, raw close at least $5, median 20-session dollar volume at least $20M; about 700 to 800 eligible names a week, about 80 per side, 1,389 tickers traded 2017 to 2024. Entry at the open after the signal close. Costs: 5 bp round trip per name at $100M+ dollar volume, 15 bp otherwise (mean charged 10.6 bp, 44% of trades at 5 bp), full round trip on every name every week on both legs. Short borrow not charged. No quote data exists to verify the 5 and 15. One long-short observation per week (holds do not overlap), so the weekly SE is the week-clustered SE; event rules clustered by entry week.
+
+**Development walk-forward.** Honest walk-forward (each test year 2019 to 2024 uses the variant with the best net z on earlier years, pool of 34 long-short variants): net +38.2 bp per week, SE 24.1, z 1.58, 312 weeks, positive in 4 of 6 years; every yearly pick was a short-term reversal variant. The frozen rule as a fixed rule over 2019 to 2024: 48,511 trades, 313 weeks, gross +59.2 bp per week (z 4.20), net +37.9 bp, SE 14.1, z 2.69; with flagged windows included +35.3 bp, z 2.53. That fixed-rule figure is in-sample for the two-session exit, which I chose after seeing the full-sample decay curve; the walk-forward first selects this rule for 2024 only, where it made +34.2 bp, z 1.48. Proof run 2023-01-01 to 2024-12-31: 17,574 trades on 105 entry dates, net +23.9 bp per week, z 1.60.
+
+**Hazards handled.** Survivorship: the table holds only tickers alive in 2025, so I lean on long-short and universe-relative numbers. Long-only raw is inflated: the loser basket earns +37.7 bp per two sessions raw (2019 to 2024) while the universe itself earns +18.4 bp; versus the universe the long leg is +19.3 bp (z 2.14), versus SPY +18.4 bp (z 1.45), and even that is an upper bound because losers that later delisted are missing. The short leg (+18.7 bp versus the universe, z 2.39) gets no such help. Breakouts show the bias most clearly: +70 bp raw over 20 sessions becomes -29 bp against the same survivors-only universe.
+Splits and dividends: split-adjusted columns used; dividends unadjusted. Names with a suspect gap or low-confidence split in the look-back are not ranked. Trades with a flag on the exit day are kept in the file and marked (27 of 61,006); results are given both ways. The flagged ones are mostly real news gaps against a short, so the with-flags number is the stricter one.
+Earnings timing: only reported_date is used, as an exclusion known before the entry open; no EPS field.
+Look-ahead: ranking inputs end at the signal close, cut-offs come from names eligible that day, entry is the next open, nothing is fitted inside the run window.
+Costs: gross and net reported; at double costs the frozen rule falls to +16.7 bp, z 1.18.
+Clustering: one observation per week; n, weeks, mean, SE, z reported.
+Market exposure: the basket has beta of about 0.4 to SPY (0.7 after a down week); market-neutral alpha is +25.9 to +30.3 bp per week, z 2.1 to 2.3.
+Extremes: the 28 trades beyond 50% were inspected and are real events (VKTX, CLOV, GME, WAL, QUBT).
+Minute bars, news and the earnings calendar were not used. The holdout folder was never opened; run_frozen.py was checked on a holdout-style folder built from development rows (9,258 of 9,261 trades identical).
+
+**Holdout result.** Ran once, run_frozen.py unchanged (md5 4984c651...), on r4/holdout with its 2024 warm-up file, 2025-01-01 to 2026-12-31 (data ends 2026-12-24); nothing needed fixing. 21,459 trades on 103 entry dates (2025-01-06 to 2026-12-21), 1,426 tickers, about 107 names a side. All trades, flagged ones included: hit rate 49.5%; gross +0.124% per trade (date-clustered z 0.96), net +0.025% per trade, SE 0.130, z 0.20. No stop, so R is not defined. As a long-short basket: gross +25.2 bp per week (z 0.99), net +5.5 bp, SE 25.5, z 0.21; 45.6% of weeks positive, median week -22 bp; at double costs -14.3 bp (z -0.56). With the 16 flagged trades excluded (the track's headline form): +4.5 bp, z 0.18. Market-relative: long leg versus the universe -3.1 bp (z -0.16), short leg +8.5 bp (z 0.60); basket beta to SPY 0.63, alpha -3.4 bp per week (t -0.14). High-liquidity half +36.5 bp (z 1.18), low-liquidity half -18.9 bp (z -0.83). The earnings file's 2025-01-01 start had no effect: no first-week trade was in a name that reported in late December 2024.
+
+**Holdout by year.** Long-short net per week, flagged trades included: 2025 -19.4 bp (SE 23.8, z -0.81, 52 weeks; per trade -0.072%, hit rate 49.1%); 2026 +30.8 bp (SE 45.5, z 0.68, 51 weeks; per trade +0.116%, hit rate 49.9%). By half-year: -6.6, -32.1, +43.8, +17.2 bp, none with z above 1.
+
+**Holdout concentration.** The ten best weeks sum to +5,221 bp against a total of +561 bp for all 103 weeks, so they are about nine times the whole profit (56% of the sum of all winning weeks). Without the best 5 weeks the mean is -26.4 bp (z -1.18); without the best 10 it is -50.1 bp (z -2.41). Best weeks: 2026-11-30 (+736), 2026-03-09 (+708), 2026-07-20 (+609); worst: 2026-11-23 (-1,064), 2025-11-10 (-615). Excluding the single best ticker (AAOI): +4.5 bp per week, z 0.18; trade returns clipped at plus or minus 20%: +6.4 bp, z 0.26. Not a ticker story, but entirely a handful-of-weeks story. Read from the same trade file (not a second run), the volatility split points the same way as in development but is not significant: VIX at or above its one-year median +29.4 bp (z 0.73, 57 weeks), below -24.2 bp (z -0.87).
+
+**Hazard check by the examiner.** Survivorship: the rule is long-short, so the claim does not rest on a long-only survivor basket, but the long leg is still flattered because losers that later delisted are missing. Splits: the largest winners and losers in development and holdout are real news gaps on 5x to 30x normal volume (CRNX, SOC, ALMS, ERAS, NBIS, WAL, VKTX), not split artefacts. Minute bars: not used. Costs: 5 and 15 bp (mean 9.9 bp in holdout) are assumptions for names that just moved sharply and are filled at the Monday opening print; short borrow is not charged. At double costs development falls to z 1.18 and the holdout is -14 bp per week. Clustering: one long-short observation per week, holds do not overlap, lag-1 autocorrelation of the weekly series is -0.01, so the weekly SE is adequate. Selection: the frozen rule was not chosen by walk-forward. The honest walk-forward over 34 long-short variants gives z 1.58 and picks this rule for 2024 only; its two-session exit was chosen on the full sample. 71 variants were tried (17 + 9 + 8 + 36 + 1, confirmed from the cached grids).
+
+### s-news
+
+- Variants tried: 172; reached the bar on development data: False; about 45 trades a year.
+- Verifier: **partly_sound**; look-ahead or leak found: False. No look-ahead or holdout leak found that changes a number. Checked: (1) story timing: I recomputed Eastern time from published_ts myself (identical to the file's column on all 3,666 dev and 284,822 holdout rows); every story maps to the first session whose 09:25 ET is at or after its publish time; entry is that session's open. (2) Liquidity screen and prior close use rows through D-1 only. (3) Exit is the ticker's own 5th later bar; it equals SPY's 5th later session on every trade (0 mismatches in dev 2023-24 and in the holdout). (4) Holdout contact: no script references the holdout path; no cached file holds a row dated after 2024-12-31 (panel.parquet, stories_mapped.parquet, wf_selected_trades.parquet all end 2024-12-31 or earlier); the only 2025/2026 strings are inserted_at stamps in explore1.out and a comment. File access times on the holdout folder cannot prove or disprove a read (relatime), so this rests on the scripts and caches. Three soft issues, none material: (a) the trade filter that drops a window containing a suspect gap or low-confidence split looks forward by up to 5 sessions; it removed 1 dev trade in 2023-24 and 30 holdout trades (those averaged +2.1% net; including them the holdout mean is -0.13% instead of -0.14%). (b) 57 of 3,737 dev stories are stamped exactly 00:00:00 UTC, which looks like a date-only publish time, so the true publish moment could be during the entry session; 19 of the 270 dev trades (18 of 128 in 2023-24) depend on such a story (e.g. TRMB 2024-02-12, the second-best trade, +21.5%). Without them dev 2019-24 is +0.65% (z 1.52) instead of +0.69% (z 1.67). Only 3 of 8,721 holdout trades are affected. (c) The sentiment scores and the choice of which stories exist were set in 2026 for every dev row; this cannot be checked from the data and turned out to matter (see holdout result).
+- **Sealed holdout (2025-01-01 onward): survives = no**; trades 8721, dates 387, net percent per trade -0.138, z -0.82.
+- **Verified headline:** Following stored news sentiment for five sessions (buy bullish, short bearish, hedged with SPY) does not work: on the sealed 2025-2026 data the frozen rule lost 0.14% per trade after costs across 8,721 trades (z -0.8; +0.23% in 2025, -0.15% in 2026), and the small positive lean seen in development appears only in stories that were back-filled into the table later, not in the live feed the product actually receives, so the catalyst feed should stay descriptive.
+
+**Frozen rule.** Does NOT reach the bar on development data; frozen anyway as NEWS-SENT-5D so the holdout can judge it. Before the open, take each liquid stock (20-session median dollar volume at least $20M through the prior day, prior close at least $5, ETFs excluded) that has at least one stored story published after yesterday's 16:00 ET close and by 09:25 ET today. Average the per-ticker sentiment score over the stories that map to today's open (stories no more than 5 days old). If the average is 0.35 or higher (the vendor's Bullish cut) buy at the open; if it is -0.15 or lower (Somewhat-Bearish or worse) short at the open. Hedge with an equal-dollar opposite SPY position. Exit both legs at the close of the fifth session after the entry session. No stop, no target. Overlapping positions in one ticker are allowed.
+
+**Universe and costs.** Universe: single stocks in the daily file that have a stored news story, screened with data known the day before (trailing 20-session median dollar volume >= $20M, prior raw close >= $5), ETFs and index tickers excluded by list. In development that is 2,412 ticker-days on 362 tickers (2016-05 to 2024-12), 45% of them in ten names (MCK, TSM, NVDA, MRVL, INTC, QCOM, AAPL, AMD, MSFT, AMAT); the frozen rule traded 60 tickers. Returns are stock minus SPY from split-adjusted open to close. Costs: 5 bp round trip when dollar volume is >= $200M (249 of 270 frozen trades), 15 bp otherwise, plus 2 bp for the SPY leg. Net figures are after these.
+
+**Development walk-forward.** Frozen rule (no fitted thresholds), 2019-2024: 270 trades in 130 weeks, gross +77 bp, net +69 bp per trade, week-clustered SE 41 bp, z 1.67, win rate 55%. Long leg +93 bp (z 1.74, n 176), short leg +48 bp (z 0.74, n 94). On 2023-2024 (the required test run): 128 trades, net +76 bp, z 1.11. Walk-forward grid of 128 fixed variants (thresholds from earlier years): 59% have positive net mean, 4 reach z >= 2, all one family (ticker sentiment, decile tails, 5-session hold, fresh overnight story), the best two at z 2.62 and 2.59 (+110 bp net, 235 trades, 5 of 6 years). Walk-forward that also chooses the variant each year from prior data: 475 trades, net +13 bp, z 0.47. Same-session (open to close) variants: all between -17 and +9 bp net. In-play flag (story plus opening gap of 3% or more versus SPY, follow the gap 3 sessions): 107 trades in 46 weeks, net +85 bp, z 1.20.
+
+**Hazards handled.** Survivorship: total (no ticker ends before 2025); everything is market-relative and long-short, and the long leg, which carries most of the result, is biased upward; every story-day already beats SPY by 24 bp over five sessions. Splits and dividends: returns use the detector's split-adjusted prices; any trade whose window holds a suspect gap or low-confidence split is dropped (6 of 2,412 story-days); dividends are not adjusted. Look-ahead: publish time strictly, 09:25 ET cutoff, entry at the open, later stories go to the next session; the scoring script asserts no trade has a story after its cutoff. A first build mapped pre-2016 stories onto the first available session; caught and fixed with a 5-day stale limit before any reported number. Timing trust: publish time looks genuine (hours peak 07:00-11:00 ET, weekends 5%, sentiment correlates 0.065 with the prior day's return and 0.057 with the overnight gap against 0.02-0.04 with later returns); every development row was inserted in 2026, 497 to 5,956 days after publication, so which stories exist and when they were scored is not point-in-time. Timestamps: daily bars only, so the intraday convention problem does not arise. Costs: stated above, net throughout. Clustering: by week for multi-day holds, by date for same-session; 43 of 270 trades overlap an open trade in the same ticker, up to 11 open at once. Beta: both legs average a trailing beta near 1.45; with a beta-adjusted SPY hedge the frozen rule is +74 bp, z 2.08, and with a QQQ hedge +67 bp, z 1.74.
+
+**Holdout result.** Ran once, rule unchanged, no path fixes needed (run_frozen.py read holdout/daily.parquet, daily_warmup_2024.parquet and news_sentiment.parquet as written; end date given as 2026-12-31, data ends 2026-12-24, last possible entry 2026-12-17). Result, stock-versus-SPY form (the frozen form): 8,721 trades on 387 entry dates (102 weeks), 1,447 tickers; hit rate 49.8%; mean gross -0.026%, mean net -0.138% per trade; date-clustered SE 0.122 (z -1.13), week-clustered SE 0.169 (z -0.82, the figure in the z field because holds overlap across days), month-clustered z -0.57. No stop, so no R. Long leg net -0.191% (5,807 trades, week z -0.75); short leg net -0.031% (2,914 trades, z -0.12). Unhedged form (side times stock return, gross): +0.040%, z 0.19. Equal weight per date instead of per trade: -0.03% (t -0.19). An independent re-implementation gives the same 8,721 trades and the same mean. Liquidity halves: liquid half (dv20 >= $261M) +0.10% (z 0.43), less liquid half -0.38% (z -2.04): the opposite ordering to development. Diagnostics outside the frozen rule, read as description only: (1) with the track's --asof-inserted switch (a live story counts from when it reached the table) 9,510 trades, net -0.213%, week z -1.31. For 6,062 of the 8,721 frozen trades the latest story reached the table after the 09:25 cutoff, so the product could not have acted on them as it ingests news today. (2) Split by how the story arrived: trades on back-filled stories (inserted more than 7 days after publication, as every development row was) earn +0.85% net (1,522 trades, week z 2.34; 2026 alone +1.04%, z 2.28) but five weeks supply 90% of that and without them it is +0.11% (z 0.48); trades on live-feed stories earn -0.35% (7,199 trades, 35 weeks, z -2.01). The development lean therefore exists only in back-filled rows and is absent, with the opposite sign, in the feed the product actually receives. (3) Holdout trades in the 60 development tickers: +0.31% (718 trades, z 1.07); all other tickers -0.18% (z -1.02).
+
+**Holdout by year.** 2025: 361 trades, 145 dates, 52 weeks, net +0.231% per trade, z 0.73 by date and 0.69 by week, hit rate 52.9%; long leg +0.695% (228 trades, z 1.57), short leg -0.564% (133 trades, z -1.27). 2026: 8,360 trades, 242 dates, 51 weeks, net -0.154%, z -1.22 by date and -0.87 by week, hit rate 49.7%; long leg -0.228% (z -0.86), short leg -0.005% (z -0.02). By half-year: 2025 H1 -0.11% (102 trades), 2025 H2 +0.37% (259), 2026 H1 +0.17% (2,941), 2026 H2 -0.33% (5,419, date z -2.12). One year positive without significance, one negative; 2026 holds 96% of the trades because the news table grew from 12,344 stories in 2025 to 278,298 in 2026.
+
+**Holdout concentration.** Total net profit is negative (sum of trade returns -1,201 percentage points), so a share of profit from the ten best dates is not defined: the ten best dates alone sum to +1,345 points, and without them the mean falls to -0.309% per trade (z -2.72 by date, -1.97 by week). The five best weeks sum to +1,401 points; without them -0.327% (week z -2.10). Excluding the single best ticker by profit (SNDK, 32 trades, +151 points): -0.156% (week z -0.93). Excluding the best three tickers: -0.191%. Excluding the most-traded ticker (MRVL, 48 trades): -0.156%. 48.8% of entry dates are profitable. Median 11 trades per date, maximum 122.
+
+**Hazard check by the examiner.** Survivorship: total in dev (no ticker ends before 2025); the claim is long-short and SPY-relative, not long-only, but the long leg carried the dev result. In the holdout 3,674 qualifying story-days were for tickers with no price series at all and could not be traded. Splits: returns use the detector's adjusted prices. I inspected the largest winners and losers: dev 2023-24 extremes (TRMB, ARM, PLTR, DDOG, MRVL; ARM -19%, DELL -11%) and holdout extremes (DOCN +63%, APP short -76%, WYFI, HIMX, ABCL) are real multi-day moves on heavy volume with split_ratio 1.0, not fake gaps. One dev trade (NVDA 2024-06-06) and three holdout trades span a high-confidence split and are adjusted correctly (hand-checked NVDA: raw -89.6%, adjusted +4.48%). Winsorising holdout returns at +-30% changes nothing (-0.135%). Minute-bar timestamp convention: not applicable, daily bars only. Costs: 5 bp (dv20 >= $200M) or 15 bp plus 2 bp for SPY; average 11.2 bp in the holdout, where 3,685 of 8,721 trades are in the 15 bp tier. Adequate for the dev universe (mostly mega-cap semiconductors), probably light for the small names the 2026 feed brings in, but gross is already below zero so costs do not decide the outcome. Clustering: the track clustered by week; I recomputed by date, week and month. Dev 2019-24 z is 1.79 by date, 1.67 by week, 1.53 by month; overlapping same-ticker trades (DOCN entered three times into one earnings jump) are absorbed by week clusters. Selection: the frozen rule was NOT chosen by walk-forward. The family (ticker sentiment, tails, 5-session hold, fresh overnight story) was picked as the best of a 128-variant grid scored over all of 2019-24, then its fitted cuts were replaced by the vendor's label cuts (8 label variants scored; the frozen one is not even the best of those by z). The track counts 172 variants and says so; the walk-forward that also picks the variant gives z 0.47, which is the honest dev figure. Achievability: a 09:25 cutoff for a 09:30 open leaves about three minutes before the exchange market-on-open deadlines; feasible but tight.
 
