@@ -158,6 +158,8 @@ internet, not a developer laptop — the exposure detailed in [09](09-SECURITY-A
 
 ## Cloud Run job inventory
 
+> This table preserves the September 2026 code inventory. The legacy evaluator row is not a current deploy function or schedule. The December 25 names-only us-east1 inventory ([run 51789288963](https://github.com/TeneikaAskew/stocks/actions/runs/51789288963)) did not list `evaluate-ew-strikes` or `evaluate-ew-strikes-daily`. This does not verify image contents, API output, a complete database-backed inventory or removal of the shared calendar compatibility helper.
+
 `—` in a config column means the flag is absent from the `deploy_*` function, so Cloud Run's
 default applies (task-timeout **600s**, max-retries **3**).
 
