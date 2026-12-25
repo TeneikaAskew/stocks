@@ -2,7 +2,7 @@
 feat_id: FEAT-CICD-001
 spec: docs/superpowers/specs/2026-12-24-feat-cicd-001-stale-instruction-refs-r2.md
 branch: fix/feat-cicd-001-stale-instruction-refs
-pr: null
+pr: 2261
 status: ready
 ---
 
