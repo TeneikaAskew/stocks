@@ -78,7 +78,7 @@ curl -sS -H "Authorization: Bearer $GH_TOKEN" \
   | python3 -c "import sys,json; t='<job-name>'; n=sum(1 for i in json.load(sys.stdin) if t in i['title']); print(f'{t}: {n} failure issues')"
 ```
 
-- **≥3 failure issues for the same surface** → this is a recurring failure. A one-off fix is not enough. **Flag `[RECURRING]`** and require: either a regression test (`tests/test_*.py`) or a monitoring alert that catches the failure mode earlier. Cite the repo's near-duplicate history (e.g. `fetch-earnings-options` failed in #34/#36/#38/#40 — four near-identical fixes because no test was added).
+- **≥3 failure issues for the same surface** → this is a recurring failure. A one-off fix is not enough. **Flag `[RECURRING]`** and require: either a regression test (`tests/gcp/test_*.py`) or a monitoring alert that catches the failure mode earlier. Cite the repo's near-duplicate history (e.g. `fetch-earnings-options` failed in #34/#36/#38/#40 — four near-identical fixes because no test was added).
 - **Consecutive open failures** (e.g. `fetch-market-data` open ×8) → escalate: the job is currently broken, the scheduler is firing into a wall, every run costs money and files an issue. Recommend pausing the scheduler until fixed.
 
 ### Step 5 — Propose the fix
@@ -122,7 +122,7 @@ GCP_JOB_DOCTOR_EXIT=<0|1|2>
 - NEVER re-run a job more than once to test a transient hypothesis — re-runs cost money and double-file issues.
 - NEVER propose a fix larger than ~5 lines without flagging it as a structural change that needs its own PR.
 - Hand CONFIG failures to `gcp-config-reviewer` and CAPACITY failures to `gcp-capacity-cost-reviewer` rather than guessing — say so explicitly in the report.
-- Sandbox note: all `gcloud logging` / `gcloud run` calls are 443 control-plane and work from the web sandbox. Direct DB access does not — use `db-query.yml` (see CLAUDE.md).
+- Sandbox note: all `gcloud logging` / `gcloud run` calls are 443 control-plane and work from the web sandbox. Direct DB access does not: use `./scripts/db_query_cr.sh` (see CLAUDE.md).
 
 ## Reference
 

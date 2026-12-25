@@ -457,7 +457,7 @@ EW fetcher reader implementation follows the admitted #1685 contract on a fresh 
 
 ### FEAT-CICD-001 — CI / testing (12 open)
 
-**PR lineage:** Conditional atomic EW registry policy [#2120](https://github.com/TeneikaAskew/stocks/pull/2120): approved contract [#2119](https://github.com/TeneikaAskew/stocks/pull/2119); implementation plan `docs/superpowers/plans/2026-11-22-feat-cicd-001-ew-atomic-policy.md`. Exact two-file append and unchanged registry verified locally; implementation PR bound; external review pending. Verifier capability and calendar retirement remain separate.
+**PR lineage:** Instruction files describe the repository as it is [#2261](https://github.com/TeneikaAskew/stocks/pull/2261): approved spec [#2259](https://github.com/TeneikaAskew/stocks/pull/2259), the re-cut of [#2258](https://github.com/TeneikaAskew/stocks/pull/2258); plan `docs/superpowers/plans/2026-12-24-feat-cicd-001-stale-instruction-refs.md`. Conditional atomic EW registry policy [#2120](https://github.com/TeneikaAskew/stocks/pull/2120): approved contract [#2119](https://github.com/TeneikaAskew/stocks/pull/2119); implementation plan `docs/superpowers/plans/2026-11-22-feat-cicd-001-ew-atomic-policy.md`. Exact two-file append and unchanged registry verified locally; implementation PR bound; external review pending. Verifier capability and calendar retirement remain separate.
 
 | Issue | Sev | Title |
 |---|---|---|

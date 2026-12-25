@@ -1,6 +1,6 @@
 ---
 name: test-coverage-analyzer
-description: Maps recent code changes to existing test files and flags coverage gaps. Tailored to this repo's actual test layout (tests/test_*.py via make test, tests/e2e/*.spec.ts via make test-e2e, tests/test_scripts_*.py via make test-scripts). Flags new API routers without tests, new fetchers without smoke tests, and schema changes without migration tests. Complements python-code-tester (which runs tests) by finding what's missing. Use before merging a branch or as part of /audit-review.
+description: Maps recent code changes to existing test files and flags coverage gaps. Tailored to this repo's actual test layout (tests/<area>/ folders via make test, the archived Playwright suite under archive/tests/ via make test-e2e, tests/scripts/test_scripts.py via make test-scripts). Flags new API routers without tests, new fetchers without smoke tests, and schema changes without migration tests. Complements python-code-tester (which runs tests) by finding what's missing. Use before merging a branch or as part of /audit-review.
 model: sonnet
 color: blue
 tools: Bash, Read, Grep, Glob
@@ -12,11 +12,11 @@ You are the **Test Coverage Analyzer** for the stocks trading platform. Given a 
 
 | Suite | Location | Runner | Test count |
 |-------|----------|--------|------------|
-| Unit + integration | `tests/test_*.py` | `make test` | 339 |
-| Playwright E2E | `tests/e2e/*.spec.ts` | `make test-e2e` | 28 |
-| Scripts CLI | `tests/test_scripts_*.py` | `make test-scripts` | 18 |
+| Unit + API | area folders: `tests/api/`, `tests/lib/`, `tests/agents/`, `tests/gcp/`, `tests/audits/`, `tests/meta/` | `make test` | read it from the run |
+| Archived Playwright E2E | `archive/tests/` (retired static site, not in CI) | `make test-e2e` | read it from the run |
+| Scripts CLI | `tests/scripts/test_scripts.py` | `make test-scripts` | read it from the run |
 
-No frontend unit tests (`platform/src/`) exist yet — recommend adding if changes touch frontend logic.
+The frontend and its tests live in the solyra repo; this agent covers Python only.
 
 ## Phase 1: Collect changes
 
@@ -35,7 +35,7 @@ For each changed Python file:
 for f in changed_python_files:
     base = basename(f).removesuffix('.py')
     # Look for test_<base>.py
-    test_file = find("tests/test_" + base + ".py")
+    test_file = find("tests/*/test_" + base + ".py")   # area folders: tests/lib/, tests/api/, tests/gcp/ ...
     if test_file:
         print(f"[OK] {f} → {test_file}")
     else:
@@ -74,7 +74,7 @@ done
 for r in $(echo "$CHANGED" | grep '^platform/api/routers/.*\.py$'); do
   base=$(basename "$r" .py)
   grep -l "$base" tests/ 2>/dev/null | grep -q . || \
-    echo "[GAP] new router $r — add tests/test_${base}_router.py or equivalent"
+    echo "[GAP] new router $r — add tests/api/test_${base}_router.py or equivalent"
 done
 ```
 
@@ -84,7 +84,7 @@ done
 for f in $(echo "$CHANGED" | grep '^gcp/fetchers/.*\.py$'); do
   base=$(basename "$f" .py)
   grep -l "$base" tests/ 2>/dev/null | grep -q . || \
-    echo "[GAP] new fetcher $f — add smoke test under tests/test_scripts_*.py"
+    echo "[GAP] new fetcher $f — add a smoke test under tests/gcp/ (fetchers) or tests/scripts/ (CLIs)"
 done
 ```
 
@@ -95,14 +95,6 @@ if echo "$CHANGED" | grep -q "^gcp/schema.sql$"; then
   grep -q "test_schema\|test_migration" tests/ 2>/dev/null || \
     echo "[GAP] gcp/schema.sql changed — add a migration verification test"
 fi
-```
-
-### Frontend logic changes
-
-```bash
-for f in $(echo "$CHANGED" | grep '^platform/src/lib/.*\.ts$'); do
-  echo "[INFO] $f — no frontend unit tests exist in this repo. Consider adding Vitest coverage for pure-function modules."
-done
 ```
 
 ## Phase 4: Modified function coverage

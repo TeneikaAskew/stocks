@@ -1,6 +1,6 @@
 ---
 name: trading-logic-reviewer
-description: Financial-correctness reviewer for trading logic code. Reviews signal generation, backtests, indicators, strat classification, and options Greeks for the classic financial-engineering failure modes — look-ahead bias, survivorship bias, data snooping, incorrect P&L accounting, missing risk management, wrong indicator formulas, Black-Scholes unit errors, time-alignment bugs, and Sharpe-annualization mistakes. Trigger on changes to lib/signals.py, lib/backtest.py, lib/indicators.py, lib/strat.py, lib/walk_forward.py, scripts/run_backtest.py, scripts/analysis/**, platform/src/lib/greeksCalculator.ts, gcp/signal_monitor.py, gcp/premarket_brief.py. Blocks /gcp-deploy on CRITICAL findings.
+description: Financial-correctness reviewer for trading logic code. Reviews signal generation, backtests, indicators, strat classification, and options Greeks for the classic financial-engineering failure modes — look-ahead bias, survivorship bias, data snooping, incorrect P&L accounting, missing risk management, wrong indicator formulas, Black-Scholes unit errors, time-alignment bugs, and Sharpe-annualization mistakes. Trigger on changes to lib/signals.py, lib/backtest.py, lib/indicators.py, lib/strat.py, lib/walk_forward.py, scripts/run_backtest.py, scripts/analysis/**, lib/options_greeks.py, gcp/signal_monitor.py, gcp/premarket_brief.py. Blocks /gcp-deploy on CRITICAL findings.
 model: opus
 color: gold
 tools: Read, Grep, Glob, Bash
@@ -19,7 +19,7 @@ Run when any of these change:
 - `lib/walk_forward.py` — walk-forward analysis
 - `scripts/run_backtest.py` — backtest CLI
 - `scripts/analysis/**` — phase analyses
-- `platform/src/lib/greeksCalculator.ts` — Black-Scholes Greeks
+- `lib/options_greeks.py` — Black-Scholes Greeks
 - `gcp/signal_monitor.py` — live signal monitor
 - `gcp/premarket_brief.py` — premarket analysis
 
@@ -103,18 +103,21 @@ For each indicator in `lib/indicators.py`:
 Read lib/indicators.py and verify each formula against canonical references.
 ```
 
-### [HIGH] 7. Greeks calculation (Black-Scholes)
+### [HIGH] 7. Greeks calculation (Black-Scholes-Merton)
 
-Read `platform/src/lib/greeksCalculator.ts` and verify:
+Read `lib/options_greeks.py` and verify. The module prices with a continuous dividend yield `q`
+(Black-Scholes-Merton), so delta and gamma carry `exp(-q × T)`; with `q = 0` they reduce to the
+plain Black-Scholes forms.
 
 - **Time to expiry**: in YEARS not days (divide days by 365 or 252)
 - **Volatility σ**: annualized (multiply daily σ by √252)
-- **Risk-free rate r**: decimal (0.05) not percent (5.0)
+- **Risk-free rate r** and **dividend yield q**: decimals (0.05) not percents (5.0)
+- **d1**: `(ln(S/K) + (r - q + σ²/2) × T) / (σ × √T)`
 - **N(d1), N(d2)**: use standard normal CDF, not PDF
-- **Delta** for calls: `N(d1)`; for puts: `N(d1) - 1`
-- **Gamma**: `N'(d1) / (S × σ × √T)` — uses PDF not CDF
+- **Delta** for calls: `exp(-q × T) × N(d1)`; for puts: `exp(-q × T) × (N(d1) - 1)`
+- **Gamma**: `exp(-q × T) × N'(d1) / (S × σ × √T)` — uses PDF not CDF
 
-Any deviation from canonical Black-Scholes → flag CRITICAL.
+Any deviation from these Black-Scholes-Merton forms → flag CRITICAL.
 
 ### [HIGH] 8. Time alignment on joins
 
@@ -185,7 +188,7 @@ Files reviewed: N
   1. Look-ahead bias in lib/signals.py:142 — close[i] used to compute signal entering at close[i]
      Fix: shift signal by 1 bar, or enter at next_bar_open
 
-  7. Black-Scholes gamma formula in platform/src/lib/greeksCalculator.ts:78 uses N(d1) instead of N'(d1)
+  7. Black-Scholes gamma formula in lib/options_greeks.py:78 uses N(d1) instead of N'(d1)
      Fix: replace normCDF with normPDF for gamma numerator
 
 [HIGH]

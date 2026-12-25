@@ -147,7 +147,7 @@ Verify: (a) any session-hour filter converts the index to ET first, or filters a
 
 Two sub-checks:
 
-- **Mocked resolver in shippable code.** Rule 3.6 forbids mocking `_latest_overrides` or any production resolver in a script that won't ship. Grep: `Grep -rnE "mock.*_latest_overrides|monkeypatch.*resolver|_latest_overrides\s*=" scripts/ gcp/`. Inside `tests/**` this is fine; in `scripts/**` or `gcp/**` it's a **MEDIUM** finding — seed/unseed `exit_config_overrides` via `db-query.yml commit=true` instead.
+- **Mocked resolver in shippable code.** Rule 3.6 forbids mocking `_latest_overrides` or any production resolver in a script that won't ship. Grep: `Grep -rnE "mock.*_latest_overrides|monkeypatch.*resolver|_latest_overrides\s*=" scripts/ gcp/`. Inside `tests/**` this is fine; in `scripts/**` or `gcp/**` it's a **MEDIUM** finding — seed/unseed `exit_config_overrides` via `./scripts/db_query_cr.sh ... --commit` instead.
 - **Missing as-of flag (coverage gap).** If the PR adds a replay / audit need that touches `gcp/signal_monitor_eod_resolver.py` (only `--lookback-days`, no `--date`/`EOD_AS_OF`) or `gcp/fetchers/fetch_alphavantage_intraday.py` (only "today-1", no `--date`), flag **MEDIUM**: per Rule 3.6, add the as-of flag to the production job in a small PR *before* the audit, rather than working around it.
 
 ## Output format
