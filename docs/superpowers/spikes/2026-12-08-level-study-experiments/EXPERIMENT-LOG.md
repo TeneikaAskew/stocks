@@ -31,8 +31,9 @@ walk-forward and a holdout. Never wait for future sessions to decide.
 | 16 | 2026-12-21 | Experiment program: rates, predictability, stop-outs, stops, distances | `2026-12-21-experiment-program.md` |
 | 17 | 2026-12-21 | IWM's far targets and up side; side, index-agreement, gap, VIX and opening rules on all three | `2026-12-21-iwm-far-targets.md` |
 | 18 | 2026-12-22 | Indicators minute by minute and by timeframe (RSI, EMAs, VWAP, MACD, volume; 1, 5, 15, 30 minute) | `2026-12-22-indicator-study.md` |
+| 19 | 2026-12-25 | Event days: FOMC, CPI and payroll days against all other days | `2026-12-24-event-days.md` |
 
-Entries 1 to 5 are summarised in their own notes. Entries 6 to 18 follow.
+Entries 1 to 5 are summarised in their own notes. Entries 6 to 19 follow.
 
 ## 6. The next intraday round (2026-12-13)
 
@@ -190,3 +191,20 @@ against 34%) and add nothing beside where price stands. RSI at 80 or more is a b
 rates. The monitor's relative volume is inflated in the first ten minutes by premarket bars.
 **Files:** `2026-12-22-indicator-study/` (`prereg.md`, `build.py`, `score.py`, `ledgers/`,
 `results/` with `paths.png`).
+
+## 19. Event days: FOMC, CPI and payroll days (2026-12-25)
+
+**Asked:** do scheduled macro days change how the levels behave: T1 reached, stopped out, R, the
+first quarter mark, and whether the day is a big-range day, on FOMC decision days, CPI days and
+payroll days against all other days. Entry 17 could not run it on the stored events table.
+**Result:** a clean calendar was built first from the Federal Reserve's meeting pages and the BLS
+release archive, checked against ALFRED: 78 scheduled FOMC days, 118 CPI days and 119 payroll days
+(2025 has 11 and 11: the shutdown). 20 tests, fit 2017 to 2023, holdout 2024 to 2026, both builds,
+per session date. Three hold and all three are about the day, not the levels: a ticker's session is
+a big-range day on 58% of FOMC days against 28% of other days (holdout 52% against 28%; passes Holm),
+on 41% of CPI days (holds, does not pass Holm) and on 42% of all event days (passes Holm). None of
+the 16 tests on trades holds. FOMC-day trades stopped out more in the fit period (56% against 40%,
+z 2.3 and 2.8) and less in the holdout. CPI days reached T1 more often in all ten years (40% against
+34%) with z 1.9 and 1.8, short of the bar. R shows nothing. No trade fills after the 14:00
+statement: production takes no entry after 11:30.
+**Files:** `2026-12-24-event-days/` (`prereg.md`, `events.csv`, `score.py`, `results/`).
