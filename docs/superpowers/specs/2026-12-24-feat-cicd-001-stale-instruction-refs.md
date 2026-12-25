@@ -4,7 +4,9 @@ req_ids: [REQ-GOV-001]
 issues: []
 canvases: []
 done_when:
-  - "git grep -n -E 'platform/src|platform/dist|platform/tests|npm run build|db-query\\.yml|tests/e2e|trading-pipeline' -- .claude/agents .claude/commands prints nothing on the PR head"
+  - "git grep -n -E 'platform/src|platform/dist|platform/tests|npm run build|db-query\\.yml|tests/e2e' -- .claude/agents .claude/commands prints nothing on the PR head"
+  - "git grep -n -E 'cd platform &&|npx (tsc|vitest)' -- .claude/agents .claude/commands prints nothing on the PR head"
+  - "git grep -n 'trading-pipeline' -- .claude/agents prints nothing on the PR head; under .claude/commands the name appears only in gcp-deploy.md, and every line of gcp-deploy.md that names it is byte-identical to origin/main"
   - "git grep -n -E 'tests/test_(\\*|<module>|scripts_)|\"tests/test_\" \\+|tests/test_\\$\\{base\\}' -- .claude/agents .claude/commands prints nothing on the PR head"
   - "CLAUDE.md section 3.10 names tests/api/test_api_handler_dispatch.py as the guard that exists, and the sentence 'It does not exist in this tree' is gone"
   - "CLAUDE.md 'Project Overview', 'Technology Stack' and 'Key Components' name lib/, platform/api/ and gcp/, and the only mention of Google Apps Script there is that it is archived under archive/google-apps-script/"
@@ -33,6 +35,9 @@ to the solyra repository and the data workflows moved to Cloud Run. Each item be
    real path).
    `pre-deploy-check.md` opens with a CRITICAL check of `platform/dist/` against `platform/src/`, and
    `js-code-tester.md` describes a Vite and React application under `platform/src/` and nothing else.
+   A further grep for `cd platform &&` and `npx (tsc|vitest)` finds 18 lines that run frontend
+   commands; `platform/` holds `api/`, `Dockerfile`, `cloudbuild.yaml`, `deploy.sh` and two documents,
+   with no `package.json` and no `tsconfig.json`, so none of those commands can run.
 2. `CLAUDE.md` section 3.10 says the handler guard `tests/api/test_api_handler_dispatch.py` "does not
    exist in this tree" and tells the reader to enforce the rule by reading the diff. The file exists
    and imports `ast` (line 19).
@@ -53,7 +58,10 @@ to the solyra repository and the data workflows moved to Cloud Run. Each item be
    `tests/scripts/`), `tests/e2e` does not exist, and the archived suite is under `archive/tests/`.
 8. Three files name a Cloud Run service `trading-pipeline`. `gcloud run services list` for `us-east1`
    on 2026-12-24 returned `discord-interactions`, `failure-notifier` and `solyra-api-staging`, and
-   `gcp/deploy.sh` never mentions `trading-pipeline`.
+   `gcp/deploy.sh` never mentions `trading-pipeline`. Two of the three (`debug-local.md`,
+   `infra-drift-detector.md`) read the live service's logs and configuration. The third,
+   `/gcp-deploy`, verifies a deploy: it runs `./gcp/deploy.sh build`, and the script's `build` case
+   (line 5421) calls `build_image` only, which builds and pushes the image and rolls out no service.
 
 ## Non-goals
 
@@ -62,6 +70,11 @@ to the solyra repository and the data workflows moved to Cloud Run. Each item be
   rule 3 "Planning & Approval Process" against "Definition of done and autonomy", and the two
   accounts of whether `gh` works from the sandbox.
 - The sentence that forbids deleting the `raw/` prefix until three conditions hold is not touched.
+- `/gcp-deploy` keeps its post-deploy verification and rollback lines as they are, `trading-pipeline`
+  included. Renaming the service there would point the readiness and health checks at a service the
+  command's build step never deploys, so an already healthy revision would pass them without having
+  received the change. Left alone, the step fails at its first `gcloud run services describe`, which
+  is the honest result until the owner decides what the command should deploy and verify.
 - `lib/agents/anthropic_adapter.py` is not touched; its request shape is a separate change.
 - `.claude/commands/resolve-issue.md` and the vendored skills are not touched.
 - The solyra repository has its own spec for its three subagent files.
@@ -99,18 +112,29 @@ One PR on `fix/feat-cicd-001-stale-instruction-refs`.
 - Point frontend references at the solyra repository (`src/`, and `../solyra/src/` where a command
   can only run against a sibling checkout), including the Greeks calculator that
   `trading-logic-reviewer.md` and `pre-deploy-check.md` name.
-- Replace `db-query.yml` with `./scripts/db_query_cr.sh`, the flat test paths with the area folders,
-  and `trading-pipeline` with `solyra-api-staging`.
+- Remove or redirect every command that runs in the missing frontend package
+  (`cd platform && npx tsc`, `cd platform && npx vitest run`, `cd platform && npm install`) in
+  `python-code-tester.md`, `pre-deploy-check.md`, `audit-review.md`, `impact-analyzer.md` and
+  `debug-local.md`; Python changes under `platform/api/` are tested with `make test`.
+- Replace `db-query.yml` with `./scripts/db_query_cr.sh` and the flat test paths with the area
+  folders.
+- Replace `trading-pipeline` with `solyra-api-staging` in `debug-local.md` and
+  `infra-drift-detector.md` only. In `gcp-deploy.md` the frontend build step and the bundle check go
+  (they act on `platform/dist`); its service name, readiness, health and rollback lines stay.
 
 Capacity: n/a, no workload runs differently; these files are read by agents and reviewers only.
 
 ## Risks
 
-- A rewritten line could itself name something that does not exist. The first two `done_when` items
-  are greps that fail on any of the stale names, and every new path in the PR is checked with `ls`
-  before it is committed.
-- A policy line could change by accident. The seventh `done_when` item limits the PR to the named
+- A rewritten line could itself name something that does not exist. The first three `done_when`
+  items are greps that fail on any of the stale names or frontend commands, and every new path in the
+  PR is checked with `ls` before it is committed.
+- A renamed service could make a check pass vacuously. The fourth `done_when` item keeps the rename
+  out of `/gcp-deploy`.
+- A policy line could change by accident. The ninth `done_when` item limits the PR to the named
   lines and files, which a reviewer can read off the diff.
 
 Owner approval: given on 2026-12-24 as "implement all the changes", on the audit report and its
-proposed diff. This spec records those edits and no others.
+proposed diff. Review of this spec on 2026-12-25 changed two things, which need the owner's approval
+before this PR merges: the frontend commands in item 1 were added to the scope and the acceptance
+checks, and the service rename was withdrawn from `/gcp-deploy`.
