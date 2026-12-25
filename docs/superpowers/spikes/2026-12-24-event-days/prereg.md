@@ -192,3 +192,90 @@ A test passes Holm only if it passes on both builds.
     python3 docs/superpowers/spikes/2026-12-24-event-days/score.py
 
 from the repo root, pandas and numpy only, writing `results/results.md` and `results/summary.json`.
+
+---
+
+# Addendum: does an event flag add to the program's own big-range model? Frozen before any model was fit
+
+**Written:** 2026-12-25, after the results of the 20 tests above had been read, and before any model
+of this addendum was fit, the baseline included. Nothing above this line was changed. The commit
+that adds this section carries the time.
+**Asked for by:** the research program, after reading those results.
+
+## Why
+
+The one result that held is about the day: FOMC days, and more weakly CPI days, are big-range days
+more often. Round three of the experiment program (D1) already predicts a big-range day from what is
+known at the open, the premarket range included. A number released at 08:30 moves the premarket, so
+that model may already carry CPI and payroll days. The FOMC statement comes at 14:00 and moves no
+premarket. The question: does the calendar add anything to that model?
+
+## What was known before this was written
+
+- The 20 results above, on both builds.
+- Round three's and round four's printed results for the big-range model on both builds, read from
+  the committed results files (gain over the base rate +0.0170 and +0.0176; top calibration band off
+  by 16.7 and 16.4 points on 2024 to 2026).
+- No model had been fit in this experiment, by its author, on either build.
+
+## The baseline, unchanged
+
+Round three, D1, inputs at the open: headline test 19 of the experiment program, the model round
+four tried to recalibrate. One row per ticker and session (`daylevel.csv.gz`); outcome: the session's
+range is 1 ATR or more. A logistic regression on ten inputs known at 09:30 (`gap_atr`, `abs_gap_atr`,
+`pre_range_atr`, `open_pos`, `prior_range_atr`, `vix_prev`, `dow_mon`, `dow_fri`, `is_iwm`,
+`is_qqq`), standardised, missing values set to the training median with a flag. Walk-forward: each
+test year 2019 to 2026 is predicted by a model fitted only on the years before it. It is called
+through `round3.py`'s own `day_frame`, `walk` and `AT_OPEN`, not written again.
+
+**Reproduction gate.** Before any flag is scored, the script recomputes round three's printed line
+for test 19 (base rate, AUC, both Brier scores, the gain with its z, the gain on 2024 to 2026) and
+its five calibration bands on 2024 to 2026, on both builds, and compares them character for
+character with the committed results files. If anything differs the script stops and says so. No
+other model takes the baseline's place.
+
+## The model with flags
+
+The same ten inputs and three more, from `events.csv`: the session date is a scheduled FOMC decision
+day; a CPI day; an NFP day. Dates with a `scheduled=no` row carry no flag. Same fit, same
+walk-forward, and every row is scored, as in round three.
+
+## The measure, and what "adds" means
+
+Brier gain = the baseline's squared error less the flagged model's, averaged per session date (a
+date's tickers first), with the standard error over dates: the method of `brier_gain` in the
+program's `score.py`. Reported for **2019 to 2023** and for **2024 to 2026** separately, on both
+builds; 2019 to 2026 together is printed as a description.
+
+**The flags add** only if, on **both** builds, the gain is at least 1.96 standard errors above zero
+on 2019 to 2023 and is above zero on 2024 to 2026. This is one test, number 21 of this experiment.
+
+## The calibration check
+
+On 2024 to 2026, for four groups of ticker sessions (FOMC days, CPI days, NFP days, and other days,
+grouped as in the tests above: scheduled days of the kind, and dates with no row in the calendar),
+with the flags and without: the mean predicted probability, the actual big-range rate, and the gap
+between them in points. A group is **within the bar** when the gap is 5 points or less either way,
+the program's bar for printing a number on the card. The raw predictions are used, with no
+recalibration. The standard error of each gap over dates is printed beside it: the FOMC group is 23
+dates and 69 ticker sessions, so its gap is a rough number.
+
+## Also read, as descriptions (no verdict)
+
+1. The program's five calibration bands on 2024 to 2026 for both models.
+2. Where any gain comes from: the gain on FOMC days, CPI days, NFP days and other days, each period.
+3. Two variants: the baseline with the FOMC flag alone; and the three flags added to round three's
+   inputs at 09:35 (headline test 20's model).
+4. The AUC of both models, and the flags' standardised weights in a fit on all years.
+
+## What this cannot say
+
+- Whether round four's recalibration would behave differently with the flags: it is not rerun.
+- Anything about direction, or about when in the session the range comes.
+
+## Run
+
+    python3 docs/superpowers/spikes/2026-12-24-event-days/event_flag.py
+
+from the repo root, with pandas, numpy and scikit-learn (what `round3.py` uses), writing
+`results/event-flag.md` and `results/event-flag.json`.
