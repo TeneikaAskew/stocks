@@ -1,6 +1,6 @@
 # Security, Authentication, Authorization, Tenancy
 
-**Last reviewed:** 2026-09-04 · **Last scanned:** 2026-11-24 · **Owner:** TBD · **Trust status:** Production but needs remediation
+**Last reviewed:** 2026-09-04 · **Last scanned:** 2026-12-22 · **Owner:** TBD · **Trust status:** Production but needs remediation
 
 > 2026-09-04 refresh: admin authorization is now role-based (the shared
 > `X-Admin-Token` gate is gone), the open-path list split into exact vs
@@ -381,7 +381,8 @@ Two **API** Cloud Run services, read live 2026-09-05:
 `allUsers` on staging is deliberate and matches what the service it replaced
 carried: IAP on Cloud Run is service-level and cannot be dropped per-revision,
 so staging is public at the edge and re-protected in the app. Only
-`/api/health`, `/api/me`, `/api/config/firebase` answer without a token.
+`/api/health` and its sub-paths, `/api/me`, `/api/config/firebase` and
+`/api/waitlist` answer without a token.
 
 **`api.stocks.insightscollective.org` maps to `solyra-api-staging`** (remapped
 2026-09-05 from the IAP-gated prod service). That is the product's public

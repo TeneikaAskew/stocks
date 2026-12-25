@@ -6,7 +6,7 @@
 >
 > Live state below was read on **2026-09-07** with `gcloud` as `claude-web@` (jobs, schedulers, services, Cloud SQL, IAM, Cloud Build, domain mappings) and `scripts/db_query_cr.sh` (table stats). Everything below is written against `main`. The pull requests that moved this fleet during the audit have all merged: [#990](https://github.com/TeneikaAskew/stocks/pull/990) (service rename to `solyra-api-prod` / `-staging`, Cloud Build deploy triggers), [#1004](https://github.com/TeneikaAskew/stocks/pull/1004) (scheduler consolidation, image pinning, Discord warm window), [#1005](https://github.com/TeneikaAskew/stocks/pull/1005) (`phase6-playbook` schedule, hourly quality report retired), [#1006](https://github.com/TeneikaAskew/stocks/pull/1006) (branded auth emails), [#1007](https://github.com/TeneikaAskew/stocks/pull/1007) (legacy image retirement) and [#1010](https://github.com/TeneikaAskew/stocks/pull/1010) / [#1013](https://github.com/TeneikaAskew/stocks/pull/1013) (the committed OpenAPI snapshot and its response models). Where the repo and the live fleet still disagree, §15 says so rather than this paragraph.
 
-**Last reviewed:** unknown · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 ## Table of contents
 
@@ -353,7 +353,7 @@ Declared in `gcp/schema.sql` but absent live: `bar_recompute_ledger`, `intraday_
 
 66 jobs exist live; 67 are declared by a `deploy_*` function in [`gcp/deploy.sh`](../../../gcp/deploy.sh). All 66 live names are declared, so no live job lacks a `deploy_*` function, and one declared job is not deployed (`compute-spx-greeks-backfill`; read live 2026-11-16). The 10 jobs that were created by hand with `gcloud run jobs create` in May 2026 and were not reproducible from the repo (`backtest-playability`, `compare-tier-fires`, `exec-backtest`, `p2-outcomes-grid`, `p45-deep-ds`, `p7-analyze-tf`, `p7-build-multi-tf-features`, `p7a-iwm-30m-pipeline`, `p7b-next-candle-classifier`, `strat-dir-features`; none of them scheduled) were deleted live on 2026-11-14. `p2-build-gamma-levels`, the one hand-made job with a scheduler (`gamma-levels-daily`), was codified as `deploy_p2_build_gamma_levels` in September 2026 (#829, #834). Retry policy is **`--max-retries 0` for 46 of the 67 declared jobs, `1` for 20 and `2` for one** (each row below says which); five fetchers omit `--task-timeout` and run at the Cloud Run default of 600 s.
 
-> The dated inventory below preserves historical evidence, not current operating instructions. The December 16 us-east1 inventory did not list the retired evaluator or its scheduler. Running images and the shared calendar compatibility helper are tracked separately.
+> The dated inventory below preserves historical evidence, not current operating instructions. The December 25 names-only us-east1 inventory ([run 51789288963](https://github.com/TeneikaAskew/stocks/actions/runs/51789288963)) did not list `evaluate-ew-strikes` or `evaluate-ew-strikes-daily`. Image contents, API output, a complete database-backed inventory and the shared calendar compatibility helper remain separate verification work.
 
 <!-- inventory:jobs:start -->
 | Job | Declared | Entrypoint | Memory / CPU / timeout / retries | Image | Last execution (live 2026-09-07) |
@@ -600,7 +600,7 @@ Deployed by [`gcp/deploy.sh:2922`](../../../gcp/deploy.sh#L2922); stdlib `http.s
 
 All entries run in `America/New_York`. `gcp/deploy.sh` declares 65 entries <!-- verify-docs-ok: repo-declared count; the live count is stated in the same paragraph --> and live has 65: #1004 consolidated the per-hour news and sec-filings entries into `news-sentiment-hourly`, `news-topics-hourly` and `sec-filings-intraday` (each created through `_schedule_verified`, which deletes the per-hour entries only after the replacement reads back ENABLED) and added the Discord warm window; #1005 added `phase6-playbook-daily` and retired `signal-quality-report-hourly`, whose live entry (PAUSED since 2026-05-05) was deleted on 2026-09-07. The table carries both views.
 
-> The dated inventory below preserves historical evidence, not current operating instructions. The December 16 us-east1 inventory did not list the retired evaluator or its scheduler. Running images and the shared calendar compatibility helper are tracked separately.
+> The dated inventory below preserves historical evidence, not current operating instructions. The December 25 names-only us-east1 inventory ([run 51789288963](https://github.com/TeneikaAskew/stocks/actions/runs/51789288963)) did not list `evaluate-ew-strikes` or `evaluate-ew-strikes-daily`. Image contents, API output, a complete database-backed inventory and the shared calendar compatibility helper remain separate verification work.
 
 <!-- inventory:schedulers:start -->
 | Scheduler | Cron (America/New_York) | Target | Args override | State (live) | Last attempt |

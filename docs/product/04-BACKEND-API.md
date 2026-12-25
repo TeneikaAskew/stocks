@@ -1,8 +1,8 @@
 # Backend and API Product Plan
 
-**Last reviewed:** 2026-08-31 · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** 2026-08-31 · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
-**VERIFIED — CODE.** Extracted from FastAPI decorators in `platform/api` using Python AST parsing of all `@router|@app.<method>(...)` calls, including decorators whose path is declared on a later line. The inventory also inspects the enclosing handler, docstring, and SQL identifiers. **101 platform API endpoints** resolved this way; the Discord service contributes 2 additional HTTP endpoints.
+**VERIFIED — CODE.** Extracted from FastAPI decorators in `platform/api` using Python AST parsing of all `@router|@app.<method>(...)` calls, including decorators whose path is declared on a later line. The inventory also inspects the enclosing handler, docstring, and SQL identifiers. **104 platform API endpoints** resolved this way; the Discord service contributes 2 additional HTTP endpoints.
 
 ## How to read the Auth column
 
@@ -30,7 +30,7 @@ Auth is **global ASGI middleware**, not a per-handler dependency — see
 
 | Capability | Entry points | Trigger | Data | Target gap |
 |---|---|---|---|---|
-| Platform API | `platform/api/main.py` + 20 routers | HTTPS | Cloud SQL via `lib/data_loader.py`, GCS | consistent contracts, ownership, telemetry |
+| Platform API | `platform/api/main.py` + 21 routers | HTTPS | Cloud SQL via `lib/data_loader.py`, GCS | consistent contracts, ownership, telemetry |
 | Ingestion / analysis jobs | 66 Cloud Run jobs live (67 declared in `gcp/**`) | Cloud Scheduler (67 live) / manual | vendors → SQL/artifacts | idempotency, freshness, provenance (the undeclared research jobs were deleted 2026-11-14) — see [05](05-INFRASTRUCTURE.md) |
 | Discord interactions | `gcp/discord_interactions/main.py` | Discord HTTPS | interaction validation | secrets via env not Secret Manager ([#830](https://github.com/TeneikaAskew/stocks/issues/830)) |
 
@@ -290,7 +290,6 @@ not just a cleanup question.
 | [#925](https://github.com/TeneikaAskew/stocks/issues/925) | Legacy database query failures become empty data (P0) |
 | [#926](https://github.com/TeneikaAskew/stocks/issues/926) | Second silent empty-data swallow in the data loader (P0) |
 | [#837](https://github.com/TeneikaAskew/stocks/issues/837) | Pervasive `SELECT *` — data minimization |
-| [solyra#28](https://github.com/TeneikaAskew/solyra/issues/28) | Frontend Vitest and Playwright suites do not run in CI (formerly #868; moved in the #957 split) |
 | [#921](https://github.com/TeneikaAskew/stocks/issues/921) | Dead API endpoints not yet identified or removed |
 | [#917](https://github.com/TeneikaAskew/stocks/issues/917) | Oversized compute/persistence/rendering control points |
 

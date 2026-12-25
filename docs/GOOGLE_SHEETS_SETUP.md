@@ -1,6 +1,6 @@
 # Google Sheets Download Setup
 
-**Last reviewed:** unknown · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 This guide explains how to set up automated downloads of your Google Sheets data to this repository.
 

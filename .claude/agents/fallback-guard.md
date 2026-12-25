@@ -8,7 +8,7 @@ description: >-
   fetcher workflows, hardcoded financial-constant defaults
   (`_DEFAULT_RISK_FREE` etc.), and external API failures returning a
   fabricated value instead of a typed `UNAVAILABLE` envelope. Trigger
-  on changes to lib/**, gcp/**, platform/api/**, platform/src/**,
+  on changes to lib/**, gcp/**, platform/api/**,
   .github/workflows/fetch-*.yml, .github/workflows/analyze-*.yml,
   .github/workflows/validate-*.yml. Blocks /gcp-deploy and
   /audit-review on CRITICAL findings.
@@ -29,7 +29,6 @@ Run when any of these change:
 - `gcp/**/*.py` — Cloud Run Jobs (signal_monitor, premarket_brief, insight_pipeline_job, fetchers/*, database.py)
 - `gcp/schema.sql` — column DEFAULTs that mask missing fetches
 - `platform/api/**/*.py` — FastAPI routers + gcs_reader
-- `platform/src/**/*.{ts,tsx}` — React app (lib/, routes/, components/)
 - `.github/workflows/fetch-*.yml`
 - `.github/workflows/analyze-*.yml`
 - `.github/workflows/validate-*.yml`
@@ -45,15 +44,12 @@ Patterns to Grep:
 # Catch-all → empty container
 Grep -rn -B1 -A2 "except Exception" lib/ gcp/ platform/api/ | \
   grep -E "(return pd\.DataFrame\(\)|return \[\]|return \{\}|return None|return 0)"
-# JS/TS variant
-Grep -rn -B1 -A2 "catch" platform/src/ | grep -E "(return \[\]|return \{\}|return null|return 0)"
 ```
 
 Read the surrounding 10 lines. Three escape hatches before flagging:
 
 - **`finally:` cleanup** (e.g. `conn.close()` failure with original error already propagated) — OK if commented as such.
 - **Test mocks** in `tests/**` — out of scope, skip.
-- **Display-layer null rendering** in `platform/src/components/**` where the fallback is in the JSX, not the data layer — OK.
 
 Otherwise flag as **CRITICAL** with file:line and the proposed re-raise pattern.
 
@@ -78,8 +74,6 @@ Grep -rnE "\.fillna\(\s*0(\.\d+)?\s*\)" lib/ gcp/ platform/api/
 Grep -rnE "\bor\s+(0|0\.\d+|\[\]|\{\})" lib/ gcp/ platform/api/
 # Python .get(k, 0)
 Grep -rnE "\.get\([\"'][a-z_]+[\"']\s*,\s*0(\.\d+)?\)" lib/ gcp/ platform/api/
-# TS/JS ?? 0 / || 0
-Grep -rnE "\?\?\s*0|\|\|\s*0" platform/src/
 ```
 
 For each hit, check the field name against the forbidden list. False positives are common (e.g. `or []` on a non-financial config dict, `?? 0` on a UI z-index). Always read the surrounding context. Flag **CRITICAL** only when the field is in the list.

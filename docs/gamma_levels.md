@@ -1,6 +1,6 @@
 # Gamma Levels — Taxonomy, Math, and Pipeline
 
-**Last reviewed:** unknown · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 This is the reference for how gamma exposure analytics work in this
 codebase. Read this when you want to understand: what King/Gate/Spot/Flip
@@ -165,11 +165,10 @@ Optional query params: `?window_pct=8` (default 8% around spot),
 ## Common questions
 
 ### "Why is my Flip null?"
-Cumulative net GEX never strictly crosses zero in the visible window.
-Either the chain is one-sided (heavy puts everywhere or heavy calls
-everywhere), or the window is too narrow. Try `?window_pct=15`. If it's
-still null, there's no clear regime divider — the analyst will report
-`regime: "unknown"` with reduced confidence.
+No Black-Scholes-recurved spot within ±50% makes net dealer gamma cross zero
+(the chain is one-sided), or the chain has no usable IV, or no daily rate is
+available. `?window_pct` only changes which strikes are classified, so it does
+not affect the Flip. The regime is still reported: it is `sign(total_gex)`.
 
 ### "Why does the King have a tiny GEX number?"
 GEX is in dollar-notional terms (gamma × OI × spot²). For a low-priced

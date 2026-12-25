@@ -1,6 +1,6 @@
 # Infrastructure Plan
 
-**Last reviewed:** 2026-08-30 · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** 2026-08-30 · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 **VERIFIED — CODE.** Parsed from `gcp/deploy.sh` at `d335f2f` by resolving each
 `deploy_*()` function body, so flags built into a `common_flags=( ... )` bash array are
@@ -70,21 +70,21 @@ the prose around them is edited by hand, never inside a block.
 | Cloud Scheduler (65 live) | invokes jobs | `gcp/deploy.sh` `_schedule*` helpers plus `deploy_notifier` | OIDC | cron (`America/New_York`) | the declared total is not tracked here: the entries are created across several helpers and a count derived by grep is not evidence |
 | Cloud SQL PostgreSQL | analytical + application store | `gcp/schema.sql`, `apply-schema-migrations` job | private connector, DB secret | — | convergence sprawl ([#918](https://github.com/TeneikaAskew/stocks/issues/918)); restore drills unproven |
 | GCS | model/report/query artifacts | job writers, `db_query_cr.sh` | SA IAM | — | retention/provenance |
-| Cloud Build + GitHub Actions | image build, test, deploy | `gcp/cloudbuild/`, `.github/workflows/` | build identities | commit / manual | frontend suites not in CI ([solyra#28](https://github.com/TeneikaAskew/solyra/issues/28), formerly #868) |
+| Cloud Build + GitHub Actions | image build, test, deploy | `gcp/cloudbuild/`, `.github/workflows/` | build identities | commit / manual | frontend suites run in solyra's CI ([solyra#28](https://github.com/TeneikaAskew/solyra/issues/28), completed 2026-12-12) |
 | Secret Manager | vendor, DB, auth, Discord credentials | `--set-secrets` bindings | least privilege | — | several secrets still via `--set-env-vars` ([#830](https://github.com/TeneikaAskew/stocks/issues/830), [#850](https://github.com/TeneikaAskew/stocks/issues/850)) |
 
 ## Deploy-time drift detected mechanically
 
-Diffing scheduler targets against created job names reproduces a known CRITICAL finding
+Diffing scheduler targets against created job names caught a CRITICAL finding, since fixed,
 without reading the audit — the plan should carry this check, not just cite it:
 
 | Scheduler | Cron (America/New_York) | Targets job | Exists in `deploy.sh`? | Issue |
 |---|---|---|---|---|
-| `gamma-levels-daily` | `30 22 * * 1-5` | `p2-build-gamma-levels` | **NO** | [#829](https://github.com/TeneikaAskew/stocks/issues/829) |
+| `gamma-levels-daily` | `30 22 * * 1-5` | `p2-build-gamma-levels` | Yes (`deploy_p2_build_gamma_levels`) | [#829](https://github.com/TeneikaAskew/stocks/issues/829), closed |
 
 Related infra-drift issues not detectable from source alone (they compare *live* state):
 [#833](https://github.com/TeneikaAskew/stocks/issues/833) `signal-quality-report-hourly` retired and deleted 2026-09-07 · 
-[#834](https://github.com/TeneikaAskew/stocks/issues/834) `p2-build-gamma-levels` has zero IaC · 
+[#834](https://github.com/TeneikaAskew/stocks/issues/834) `p2-build-gamma-levels` had zero IaC, closed: declared in `gcp/deploy.sh` · 
 [#835](https://github.com/TeneikaAskew/stocks/issues/835) five jobs on stale image tags · 
 [#859](https://github.com/TeneikaAskew/stocks/issues/859) five live-vs-repo config drifts.
 
@@ -158,7 +158,7 @@ internet, not a developer laptop — the exposure detailed in [09](09-SECURITY-A
 
 ## Cloud Run job inventory
 
-> This table preserves the September 2026 code inventory. The legacy evaluator row is not a current deploy function or schedule. The December 16 us-east1 inventory did not list the retired job or scheduler; that does not verify running image contents or removal of the shared calendar compatibility helper.
+> This table preserves the September 2026 code inventory. The legacy evaluator row is not a current deploy function or schedule. The December 25 names-only us-east1 inventory ([run 51789288963](https://github.com/TeneikaAskew/stocks/actions/runs/51789288963)) did not list `evaluate-ew-strikes` or `evaluate-ew-strikes-daily`. This does not verify image contents, API output, a complete database-backed inventory or removal of the shared calendar compatibility helper.
 
 `—` in a config column means the flag is absent from the `deploy_*` function, so Cloud Run's
 default applies (task-timeout **600s**, max-retries **3**).
@@ -249,7 +249,6 @@ flowchart TB
  IMG --> WEB[Cloud Run: solyra-api-staging]
  IMG --> JOB[Cloud Run: 67 jobs]
  SCH[Cloud Scheduler x58] -->|OIDC| JOB
- SCH -.->|BROKEN: gamma-levels-daily| MISSING[p2-build-gamma-levels — no IaC]
  SM[Secret Manager] --> WEB
  SM --> JOB
  WEB --> SQL[(Cloud SQL)]

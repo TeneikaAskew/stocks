@@ -1,6 +1,6 @@
 # Alpha Vantage Data Fetching Scripts
 
-**Last reviewed:** unknown · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 This document describes the Alpha Vantage data fetching scripts for historical intraday and options chain data.
 
@@ -38,11 +38,9 @@ Required packages:
 
 ## Rate Limits
 
-**Free Tier Limits:**
-- 5 API calls per minute
-- 500 API calls per day
-
-The scripts automatically handle rate limiting with 12-second delays between calls.
+Both scripts pace themselves from `AlphaVantageConfig` in `lib/config.py`: the account
+allowance is 600 calls per minute (premium), and each script limits itself to 150 per
+minute, a 0.4-second delay between calls. `--delay SECONDS` can only slow this down.
 
 ## Script 1: Intraday Data (`fetch_alphavantage_intraday.py`)
 
@@ -169,8 +167,8 @@ The `--show` flag displays:
 
 For IWM with 5 years of 1-minute data:
 - **Months to fetch**: ~60 months
-- **Time per call**: ~12 seconds (rate limiting)
-- **Total time**: ~12 minutes
+- **Pacing**: 0.4 seconds between calls
+- **Total time**: ~24 seconds of pacing plus the request time (not measured)
 - **API calls used**: 60 calls
 
 ## Script 2: Options Chain Data (`fetch_alphavantage_options.py`)
@@ -345,8 +343,8 @@ When using `--analyze`, you'll get:
 
 For 30 days of options data:
 - **Trading days**: ~22 days
-- **Time per call**: ~12 seconds (rate limiting)
-- **Total time**: ~4-5 minutes
+- **Pacing**: 0.4 seconds between calls
+- **Total time**: ~9 seconds of pacing plus the request time (not measured)
 - **API calls used**: 22 calls
 
 ## Working with the Data
@@ -456,7 +454,6 @@ python scripts/fetch_alphavantage_intraday.py --symbol IWM --month 2025-01
 
 ### 2. Monitor API Usage
 Track your daily API call count:
-- Free tier: 500 calls/day
 - 1 month of intraday = 1 call
 - 1 day of options = 1 call
 
@@ -482,7 +479,10 @@ Approximate file sizes:
 ## Troubleshooting
 
 ### "Rate limit reached"
-**Solution**: Script will automatically wait 60 seconds and retry. Be patient.
+The script waits 60 seconds but does **not** retry that month or day. It writes a
+`.nodata` marker beside the parquet files, and every later run skips a period that has one.
+
+**Solution**: Delete the `.nodata` file for the affected month or day, then re-run.
 
 ### "No data found for month/date"
 **Possible causes**:
@@ -508,7 +508,7 @@ Approximate file sizes:
 | Options data | Yes, with Greeks | Yes, but limited history |
 | Options history | Any historical date | Current chains only |
 | Greeks | Yes (IV, delta, gamma, theta, vega, rho) | Basic IV only |
-| Rate limits | 5/min, 500/day | Varies, generally more permissive |
+| Rate limits | 600/min on this account (premium) | Varies, generally more permissive |
 | Cost | Free tier available | Free |
 | Data quality | High, from vendor | Good, from Yahoo |
 
