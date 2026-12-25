@@ -289,6 +289,6 @@ gcloud run jobs execute backfill-ticker \
 ## Related docs
 
 - [`DATA_PIPELINE.md`](product/infrastructure/05-g-DATA_PIPELINE.md) — per-table freshness contract
-- [`05-a-ARCHITECTURE.md`](product/infrastructure/05-a-ARCHITECTURE.md) — infrastructure overview (`docs/GCP_ARCHITECTURE.md` is a redirect to it)
+- [`05-a-ARCHITECTURE.md`](product/infrastructure/05-a-ARCHITECTURE.md) — infrastructure overview
 - [`CLAUDE_CODE_ON_WEB.md`](CLAUDE_CODE_ON_WEB.md) — sandbox patterns for ad-hoc DB queries
 - [`gamma_levels.md`](gamma_levels.md) — gamma analytics (independent pipeline)

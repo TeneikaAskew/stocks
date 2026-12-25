@@ -1,6 +1,6 @@
 # Code Traceability
 
-**Last reviewed:** 2026-08-30 · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** 2026-08-30 · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 All **26** capability IDs from [02](02-FEATURE-CATALOG.md) appear here — the previous
 revision listed 16 of 22, so Settings, Help, Waitlist, Model, Alert and Ops resolved to no code
@@ -17,7 +17,7 @@ Status column comes from [02](02-FEATURE-CATALOG.md).
 
 | ID | Implementation | Tests | Status |
 |---|---|---|---|
-| [FEAT-AUTH-001](02-FEATURE-CATALOG.md#feat-auth-001) | `platform/api/auth.py`, `platform/api/main.py:51`, `platform/src/components/auth` | solyra `tests/auth-gate.spec.ts`, `admin-auth.spec.ts` | Production but needs remediation |
+| [FEAT-AUTH-001](02-FEATURE-CATALOG.md#feat-auth-001) | `platform/api/auth.py`, `platform/api/main.py:51`, `platform/src/components/auth` | [solyra `auth-gate.spec.ts`](https://github.com/TeneikaAskew/solyra/blob/main/tests/shared/auth-gate.spec.ts), `admin-auth.spec.ts` | Production but needs remediation |
 | [FEAT-WAITLIST-001](02-FEATURE-CATALOG.md#feat-waitlist-001) | `platform/src/routes/LandingPage.tsx`, `platform/api/routers/waitlist.py` | `landing.spec.ts`, `waitlist.test.ts` | Production |
 | [FEAT-MARKET-001](02-FEATURE-CATALOG.md#feat-market-001) | `platform/src/routes/DashboardPage.tsx`, `platform/api/routers/dashboard.py`, `lib/movement_statement.py` | `dashboard.spec.ts`, `movement-read.spec.ts`, `MovementRead.test.tsx` | Production but needs remediation |
 | [FEAT-LIVE-001](02-FEATURE-CATALOG.md#feat-live-001) | `platform/src/routes/LiveMarketPage.tsx`, `platform/api/routers/live.py`, `lib/indicators.py` | `live-market.spec.ts` | Production but needs remediation |
@@ -41,7 +41,7 @@ Status column comes from [02](02-FEATURE-CATALOG.md).
 | [FEAT-DEPLOY-001](02-FEATURE-CATALOG.md#feat-deploy-001) | `gcp/deploy.sh`, `platform/deploy.sh`, `gcp/cloudbuild/` | static checks only | Production but needs remediation |
 | [FEAT-OPS-001](02-FEATURE-CATALOG.md#feat-ops-001) | `scripts/audit_data_freshness.py`, `gcp/failure_notifier.py`, `platform/api/routers/health.py` | `data-pipeline-status.spec.ts` deleted in #957 — see [#971](https://github.com/TeneikaAskew/stocks/issues/971) and [solyra#29](https://github.com/TeneikaAskew/solyra/pull/29) | Incomplete |
 | [FEAT-CICD-001](02-FEATURE-CATALOG.md#feat-cicd-001) | `.github/workflows/`, `gcp/cloudbuild/` | 7352 pytest items at `a327cf17` (frontend suites moved to solyra in #957) | Production but needs remediation |
-| [FEAT-UI-001](02-FEATURE-CATALOG.md#feat-ui-001) | [solyra `src/App.tsx`](https://github.com/TeneikaAskew/solyra/blob/main/src/App.tsx), solyra `src/components/` | solyra `tests/navigation.spec.ts` | Production but needs remediation |
+| [FEAT-UI-001](02-FEATURE-CATALOG.md#feat-ui-001) | [solyra `src/App.tsx`](https://github.com/TeneikaAskew/solyra/blob/main/src/App.tsx), solyra `src/components/` | [solyra `navigation.spec.ts`](https://github.com/TeneikaAskew/solyra/blob/main/tests/shared/navigation.spec.ts) | Production but needs remediation |
 | [FEAT-DEBT-001](02-FEATURE-CATALOG.md#feat-debt-001) | `scripts/`, archived apps | — | Retire candidate |
 
 ## Repository layers
@@ -56,4 +56,4 @@ Status column comes from [02](02-FEATURE-CATALOG.md).
 | `scripts/analysis/` | analysis scripts — **but also feeds `playbook_cards`** | a production user-facing table is written from here; weakest coverage ([#849](https://github.com/TeneikaAskew/stocks/issues/849)) |
 | `gcp/schema.sql` | 64 relations | runtime SQL must be reconciled ([#860](https://github.com/TeneikaAskew/stocks/issues/860)) |
 | `.github/workflows`, `gcp/deploy.sh` | delivery intent | not necessarily live state ([#859](https://github.com/TeneikaAskew/stocks/issues/859)) |
-| `tests/` (e2e + vitest suites moved to solyra in #957) | 7352 pytest items at `a327cf17` | frontend suites do not run in CI ([solyra#28](https://github.com/TeneikaAskew/solyra/issues/28), formerly #868); live API connectivity smoke gap tracked in [#971](https://github.com/TeneikaAskew/stocks/issues/971) |
+| `tests/` (e2e + vitest suites moved to solyra in #957) | 7352 pytest items at `a327cf17` | frontend suites run in solyra's CI ([solyra#28](https://github.com/TeneikaAskew/solyra/issues/28), completed 2026-12-12); live API connectivity smoke gap tracked in [#971](https://github.com/TeneikaAskew/stocks/issues/971) |

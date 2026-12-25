@@ -1,6 +1,6 @@
 # Living Product Plan
 
-**Last reviewed:** unknown · **Last scanned:** 2026-11-24 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 **Repository:** `TeneikaAskew/stocks` · **Evidence snapshot / Last reviewed:** 2026-08-31 · **`main` baseline:** `b9621c4`
 
@@ -15,7 +15,7 @@ The maintained index from product intent through implementation, evidence, risk 
 | [02 Feature Catalog](02-FEATURE-CATALOG.md) | What capabilities exist and what is their trust state? |
 | [UI Screens](https://github.com/TeneikaAskew/solyra/blob/main/docs/UI-SCREENS.md) | What does each of the 15 screens do? |
 | [03 Site Traceability](03-SITE-TRACEABILITY.md) | Which elements of each screen are specified, traced, validated and tested, and what runs each one? |
-| [04 Backend Api](04-BACKEND-API.md) | Which of the 101 platform endpoints support it, and how is each authenticated? |
+| [04 Backend Api](04-BACKEND-API.md) | Which of the 104 platform endpoints support it, and how is each authenticated? |
 | [05 Infrastructure](05-INFRASTRUCTURE.md) | What runs and deploys it — 66 jobs, 67 schedulers? |
 | [05 Infrastructure references](05-INFRASTRUCTURE.md#reference-documents) | Where are the long-form architecture, ERD, API, cost and pipeline documents? (`docs/product/infrastructure/`) |
 | [06 Data Architecture](06-DATA-ARCHITECTURE.md) | What are the 64 relations and how does data flow? |
@@ -175,7 +175,7 @@ deliberately does not answer, and the three are reconciled in
 | Cloud Run jobs / schedulers | 67 / 58 |
 | Database relations | 64 (62 tables + 2 materialized views) |
 | Models + LLM nodes | 21 registry entries + 14 routed LLM nodes |
-| Open issues mapped | 117 of 117 as of 2026-09-03 (= 103 canonical in stocks + 1 tracked as [solyra#28](https://github.com/TeneikaAskew/solyra/issues/28) + 11 pre-audit + 3 post-audit) |
+| Open issues mapped | 117 of 117 as of 2026-09-03 (= 103 canonical in stocks + 1 tracked as [solyra#28](https://github.com/TeneikaAskew/solyra/issues/28), completed 2026-12-12, + 11 pre-audit + 3 post-audit) |
 | PRs mapped | 151 significant, #184–#932 |
 | Tests | 7352 pytest items in `make test`'s scope, collected 2026-10-12 at `a327cf17` (29 Playwright + 27 Vitest moved to solyra in #957) |
 | Capabilities at Production (unqualified) | **2 of 25** (Landing, Help) |
