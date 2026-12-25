@@ -103,18 +103,21 @@ For each indicator in `lib/indicators.py`:
 Read lib/indicators.py and verify each formula against canonical references.
 ```
 
-### [HIGH] 7. Greeks calculation (Black-Scholes)
+### [HIGH] 7. Greeks calculation (Black-Scholes-Merton)
 
-Read `lib/options_greeks.py` and verify:
+Read `lib/options_greeks.py` and verify. The module prices with a continuous dividend yield `q`
+(Black-Scholes-Merton), so delta and gamma carry `exp(-q × T)`; with `q = 0` they reduce to the
+plain Black-Scholes forms.
 
 - **Time to expiry**: in YEARS not days (divide days by 365 or 252)
 - **Volatility σ**: annualized (multiply daily σ by √252)
-- **Risk-free rate r**: decimal (0.05) not percent (5.0)
+- **Risk-free rate r** and **dividend yield q**: decimals (0.05) not percents (5.0)
+- **d1**: `(ln(S/K) + (r - q + σ²/2) × T) / (σ × √T)`
 - **N(d1), N(d2)**: use standard normal CDF, not PDF
-- **Delta** for calls: `N(d1)`; for puts: `N(d1) - 1`
-- **Gamma**: `N'(d1) / (S × σ × √T)` — uses PDF not CDF
+- **Delta** for calls: `exp(-q × T) × N(d1)`; for puts: `exp(-q × T) × (N(d1) - 1)`
+- **Gamma**: `exp(-q × T) × N'(d1) / (S × σ × √T)` — uses PDF not CDF
 
-Any deviation from canonical Black-Scholes → flag CRITICAL.
+Any deviation from these Black-Scholes-Merton forms → flag CRITICAL.
 
 ### [HIGH] 8. Time alignment on joins
 
