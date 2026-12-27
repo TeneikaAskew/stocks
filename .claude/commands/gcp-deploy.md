@@ -30,8 +30,6 @@ Parse the agent output for the final `PRE_DEPLOY_EXIT=<N>` line:
 - **Exit 1 (warnings)** — print the warnings, ask the user for explicit confirmation ("warnings found — continue? [y/N]"), proceed only on `y`.
 - **Exit 2 (blockers)** — STOP. Print the blocker list. Do NOT proceed unless the user explicitly passes `--force` to `/gcp-deploy` (in which case log `[pre-deploy-check overridden: <reason>]` into the commit body).
 
-The most common blocker this gate catches: **stale `platform/dist/`** (the exact regression from 2026-04-14). In that case, the gate tells the user to run `cd platform && npm run build` — do that, then re-run the gate.
-
 ### Step 1 — Run Tests
 
 Run the full test suite and capture the output:
@@ -99,12 +97,6 @@ Before submitting the build, run these checks:
    ```
    If critical data is missing or stale, warn before proceeding. Do NOT block the deploy for stale data caused by market closures.
 
-2. **Platform build** (if any `platform/` files changed):
-   ```bash
-   cd platform && npm run build 2>&1; echo "EXIT:$?"
-   ```
-   If the frontend build fails, STOP and report the error. Do NOT deploy a broken frontend.
-
 ### Step 6 — Submit Build to Cloud Build
 
 After a successful commit and pre-deploy validation, run the deploy build command:
@@ -139,13 +131,7 @@ After Cloud Build completes successfully and Cloud Run has rolled out the new re
    ```
    Expect HTTP 200. If non-200, do NOT mark the deploy successful.
 
-3. **Verify new bundle is serving** — hit `/` and confirm the HTML references the new revision's build hash:
-   ```bash
-   curl -sS "$SERVICE_URL/" | grep -oE '<script[^>]*src="/assets/index-[^"]+\.js"' | head -1
-   ```
-   Compare the bundle filename against the one in the newly committed `platform/dist/index.html`. A mismatch means Cloud Run is still serving the old revision — wait 30s and retry, then bail.
-
-4. **Check for runtime errors in the first 2 minutes**:
+3. **Check for runtime errors in the first 2 minutes**:
    ```bash
    gcloud logging read 'resource.type=cloud_run_revision AND resource.labels.service_name=trading-pipeline AND severity>=ERROR' \
      --limit=20 --freshness=2m \
@@ -154,7 +140,7 @@ After Cloud Build completes successfully and Cloud Run has rolled out the new re
    ```
    If any ERROR-severity logs appear, surface them loudly in the summary and consider rollback.
 
-5. **On any failure in steps 1-4**, print the rollback command below AND do NOT mark the deploy as successful. Leave it to the user to decide whether to roll back.
+4. **On any failure in steps 1-3**, print the rollback command below AND do NOT mark the deploy as successful. Leave it to the user to decide whether to roll back.
 
 ### Rollback Guidance
 

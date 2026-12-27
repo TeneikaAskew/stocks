@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import pytest
 
 from lib.strat_levels import LegStateTracker
 
@@ -159,6 +160,23 @@ _BRIEF = {
 }
 
 
+# The misprint-aware contract (spec 2026-11-30 r3, Design 2) judges a bar on
+# two COMPLETED followers, so the bar-feed tests below stamp their bars on a
+# session day with the live wall clock pinned past them, and a bar that is
+# meant to move a leg is followed by two quiet bars. A fire-path assertion is
+# unchanged; only the fixtures gained the followers and the clock.
+_SESSION_DAY = datetime(2026, 11, 4)
+_QUIET = [(99.9, 99.6), (99.8, 99.5)]    # two completed followers that touch nothing
+
+
+@pytest.fixture(autouse=True)
+def _pinned_live_clock():
+    from tests.lib.misprint_fixtures import fixed_clock
+    clock = fixed_clock(_SESSION_DAY.replace(hour=10, minute=30, tzinfo=_ET))
+    with patch('gcp.signal_monitor.datetime', clock):
+        yield
+
+
 def _make_monitor():
     from gcp.signal_monitor import SignalMonitor
     monitor = SignalMonitor()
@@ -167,9 +185,9 @@ def _make_monitor():
 
 
 def _rth_bars(highs_lows):
-    """Bars stamped today at 10:00+ ET (naive ET, live-mode convention)."""
-    base = datetime.now(_ET).replace(hour=10, minute=0, second=0,
-                                     microsecond=0, tzinfo=None)
+    """Bars stamped on the session day at 10:00+ ET (naive ET, live-mode
+    convention)."""
+    base = _SESSION_DAY.replace(hour=10, minute=0, second=0, microsecond=0, tzinfo=None)
     rows = []
     for i, (hi, lo) in enumerate(highs_lows):
         rows.append({'Time': base + timedelta(minutes=i),
@@ -198,7 +216,7 @@ def _sig(direction="CALL"):
 
 def test_trackers_advance_through_bar_feed():
     monitor = _make_monitor()
-    _feed(monitor, 'QQQ', [(99.8, 99.5), (100.6, 99.9)])
+    _feed(monitor, 'QQQ', [(99.8, 99.5), (100.6, 99.9), *_QUIET])
     own, opp = monitor._resolve_level_state('QQQ', 'CALL')
     assert own == 'post_t1'       # bar 2 swept trigger 100.0 + t1 100.5
     assert opp == 'fresh'         # puts trigger 98.5 never touched
@@ -207,7 +225,7 @@ def test_trackers_advance_through_bar_feed():
 def test_shadow_mode_fires_and_tags_states():
     monitor = _make_monitor()
     monitor.signal_cfg.level_gate_mode = 'shadow'
-    _feed(monitor, 'QQQ', [(99.8, 99.5), (100.6, 99.9)])
+    _feed(monitor, 'QQQ', [(99.8, 99.5), (100.6, 99.9), *_QUIET])
     with patch.object(monitor, '_persist_signal_alert') as mock_persist:
         monitor.fire_alert('QQQ', _sig(), 4.0, 'medium', 0.5, 0, _bar())
     assert mock_persist.called, "shadow mode must never suppress a fire"
@@ -220,7 +238,7 @@ def test_enforce_mode_suppresses_late_state_fire():
     monitor.signal_cfg.level_gate_mode = 'enforce'
     # leading bar first, so T1 is reached by intraday progression rather
     # than the opening print -> plain 'post_t1', which enforce targets.
-    _feed(monitor, 'QQQ', [(99.8, 99.5), (100.6, 99.9)])
+    _feed(monitor, 'QQQ', [(99.8, 99.5), (100.6, 99.9), *_QUIET])
     before = dict(monitor.daily_trades)
     with patch.object(monitor, '_persist_signal_alert') as mock_persist:
         monitor.fire_alert('QQQ', _sig(), 4.0, 'medium', 0.5, 0, _bar())
@@ -240,7 +258,7 @@ def test_enforce_mode_still_suppresses_gap_through_open():
     monitor.signal_cfg.level_gate_mode = 'enforce'
     # opens at 100.4 (mid of 100.6/100.2), above the 100.0 trigger, and
     # the same bar clears T1 100.5 -> a genuine gap-through.
-    _feed(monitor, 'QQQ', [(100.6, 100.2)])
+    _feed(monitor, 'QQQ', [(100.6, 100.2), *_QUIET])
     with patch.object(monitor, '_persist_signal_alert') as mock_persist:
         monitor.fire_alert('QQQ', _sig(), 4.0, 'medium', 0.5, 0, _bar())
     assert not mock_persist.called, \
@@ -263,7 +281,7 @@ def test_enforce_mode_suppresses_invalidated_put_fire():
     monitor = _make_monitor()
     monitor.signal_cfg.level_gate_mode = 'enforce'
     # puts leg: trigger 98.5 crossed, then rips up through put stop 100.2
-    _feed(monitor, 'QQQ', [(98.6, 98.4), (100.4, 98.9)])
+    _feed(monitor, 'QQQ', [(98.6, 98.4), (100.4, 98.9), *_QUIET])
     with patch.object(monitor, '_persist_signal_alert') as mock_persist:
         monitor.fire_alert('QQQ', _sig('PUT'), 4.0, 'medium', 0.5, 0, _bar())
     assert not mock_persist.called
@@ -289,7 +307,8 @@ def test_overlapping_poll_snapshot_does_not_replay_pre_trigger_bars():
     # the first pass computed it.
     monitor = _make_monitor()
     batch = [(99.4, 98.9),    # stop touch, leg still dormant
-             (100.1, 99.9)]   # trigger crosses
+             (100.1, 99.9),   # trigger crosses
+             *_QUIET]         # the two completed followers that judge it
     _feed(monitor, 'QQQ', batch)
     assert monitor._resolve_level_state('QQQ', 'CALL')[0] == 'triggered'
     _feed(monitor, 'QQQ', batch)          # overlapping re-delivery
@@ -308,7 +327,7 @@ def test_forming_bar_at_watermark_still_advances_state():
     monitor = _make_monitor()
     _feed(monitor, 'QQQ', [(99.8, 99.5)])          # forming: nothing crossed
     assert monitor._resolve_level_state('QQQ', 'CALL')[0] == 'fresh'
-    _feed(monitor, 'QQQ', [(100.6, 99.2)])         # same minute, final form
+    _feed(monitor, 'QQQ', [(100.6, 99.2), *_QUIET])   # same minute, final form, then its followers
     assert monitor._resolve_level_state('QQQ', 'CALL')[0] == 'post_t1'
 
 

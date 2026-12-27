@@ -597,6 +597,8 @@ def test_a_stored_brief_keeps_the_cutoff_it_recorded():
           "close": 251.80} for m in range(30)]
         + [{"time": t0 + pd.Timedelta(minutes=30), "open": 251.80, "high": 252.40, "low": 251.70,
             "close": 252.30}])
+    from tests.lib.misprint_fixtures import with_followers
+    bars = with_followers(bars)   # the followers rule touch-extremes-v1 needs (r3 Design 1)
     assert mod.resolve_plan("call", plan, bars).entry_status == "late_cross"
 
     fresh = SessionLevels.from_basis(d8_basis()).to_basis()

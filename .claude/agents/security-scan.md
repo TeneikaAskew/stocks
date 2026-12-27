@@ -18,7 +18,7 @@ Print `SECURITY_SCAN_EXIT=<0|1|2>` at end.
 
 ## Scan scope
 
-Directories to scan: `gcp/`, `lib/`, `platform/api/`, `platform/src/`, `scripts/`, `tradingview-pine-scripts/`, `.github/workflows/`
+Directories to scan: `gcp/`, `lib/`, `platform/api/`, `scripts/`, `tradingview-pine-scripts/`, `.github/workflows/`
 
 Exclude: `node_modules/`, `.venv/`, `data/`, `dist/`, `__pycache__/`, `.git/`
 

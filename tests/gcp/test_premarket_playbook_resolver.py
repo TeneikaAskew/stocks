@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from gcp.premarket_playbook_resolver import resolve_leg, LegOutcome
+from tests.lib.misprint_fixtures import with_followers as _completed
 
 
 def _bar(t: datetime, open_: float, high: float, low: float, close: float) -> dict:
@@ -22,6 +23,7 @@ def _bars(rows: list[dict]) -> pd.DataFrame:
     df = pd.DataFrame(rows)
     df['time'] = pd.to_datetime(df['time'], utc=True)
     return df
+
 
 
 # Convenience: a base RTH timestamp = 2026-05-06 13:30 UTC = 09:30 ET
@@ -85,6 +87,7 @@ def test_call_hits_all_targets_realized_at_t3():
         _bar(_ts(3), 103.0, 105.5, 102.8, 105.0),  # T3
         _bar(_ts(4), 105.0, 105.2, 104.5, 104.8),
     ])
+    bars = _completed(bars)
     out = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                      target_prices=[101.0, 103.0, 105.0], bars=bars,
                      notional=10000.0)
@@ -108,6 +111,7 @@ def test_call_reversal_to_stop_realized_at_stop():
         _bar(_ts(2), 99.8, 99.9, 98.8, 99.0),    # stop hit (low <= 99)
         _bar(_ts(3), 99.0, 99.2, 98.5, 98.7),
     ])
+    bars = _completed(bars)
     out = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                      target_prices=[101.0, 103.0, 105.0], bars=bars,
                      notional=10000.0)
@@ -148,6 +152,7 @@ def test_put_triggers_hits_t1_realized_pnl_positive_for_short():
         _bar(_ts(2), 100.0, 100.1, 98.9, 99.0),   # T1 (low <= 99)
         _bar(_ts(3), 99.0, 99.3, 98.7, 99.1),
     ])
+    bars = _completed(bars)
     out = resolve_leg('put', trigger_price=100.0, stop_price=101.0,
                      target_prices=[99.0, 97.0], bars=bars,
                      notional=10000.0)
@@ -165,6 +170,7 @@ def test_put_stop_hit_negative_pnl():
         _bar(_ts(1), 100.0, 101.2, 99.9, 101.0),  # stop via high >= 101
         _bar(_ts(2), 101.0, 101.5, 100.5, 101.2),
     ])
+    bars = _completed(bars)
     out = resolve_leg('put', trigger_price=100.0, stop_price=101.0,
                      target_prices=[99.0], bars=bars, notional=10000.0)
     assert out.stop_hit_ts == bars.iloc[1]['time']
@@ -201,6 +207,7 @@ def test_call_mfe_mae_accuracy():
         _bar(_ts(2), 101.5, 102.5, 99.0, 100.0),  # high 102.5, low 99.0 → MAE 1%
         _bar(_ts(3), 100.0, 100.2, 99.8, 100.0),
     ])
+    bars = _completed(bars)
     out = resolve_leg('call', trigger_price=100.0, stop_price=98.0,
                      target_prices=[110.0], bars=bars)  # T1 unreachable
     # MFE = (102.5 - 100) / 100 * 100 = 2.5
@@ -218,6 +225,7 @@ def test_call_stop_and_t1_same_bar_stop_takes_priority():
         _bar(_ts(0), 99.5, 100.2, 99.4, 100.0),    # trigger
         _bar(_ts(1), 100.0, 101.5, 98.5, 99.5),    # both T1 hi and stop lo
     ])
+    bars = _completed(bars)
     out = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                      target_prices=[101.0], bars=bars, notional=10000.0)
     assert out.t1_hit_ts == bars.iloc[1]['time']
@@ -237,6 +245,7 @@ def test_call_t2_then_stop_realizes_at_t2_not_stop():
         _bar(_ts(2), 101.2, 103.5, 101.0, 103.2),  # T2
         _bar(_ts(3), 103.2, 103.4, 98.5, 99.0),    # stop AFTER T2
     ])
+    bars = _completed(bars)
     out = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                      target_prices=[101.0, 103.0], bars=bars, notional=10000.0)
     assert out.t2_hit_ts == bars.iloc[2]['time']
@@ -256,6 +265,7 @@ def test_call_reversal_false_when_no_stop():
         _bar(_ts(0), 99.5, 100.2, 99.4, 100.0),
         _bar(_ts(1), 100.0, 101.5, 99.9, 101.2),
     ])
+    bars = _completed(bars)
     out = resolve_leg('call', trigger_price=100.0, stop_price=98.0,
                      target_prices=[101.0], bars=bars)
     assert out.reversal_after_trigger is False
@@ -267,6 +277,7 @@ def test_pnl_dollar_scales_with_notional():
         _bar(_ts(0), 99.5, 100.2, 99.4, 100.0),
         _bar(_ts(1), 100.0, 101.5, 99.9, 101.2),
     ])
+    bars = _completed(bars)
     out_10k = resolve_leg('call', 100.0, 99.0, [101.0], bars, notional=10_000.0)
     out_100k = resolve_leg('call', 100.0, 99.0, [101.0], bars, notional=100_000.0)
     assert out_100k.eod_pnl_dollar == pytest.approx(out_10k.eod_pnl_dollar * 10)
@@ -423,6 +434,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(0), 99.9, 100.1, 98.7, 98.8),
             _bar(_ts(1), 98.8, 99.0, 98.5, 98.6),
         ])
+        bars = _completed(bars)
         out = resolve_leg('put', trigger_price=100.0, stop_price=101.0,
                           target_prices=[99.0, 98.0], bars=bars)
         assert out.entry_status == 'gap_through'
@@ -436,6 +448,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(2), 100.6, 100.9, 100.5, 100.8),   # gaps over 100.00
             _bar(_ts(3), 100.8, 100.9, 100.4, 100.5),   # last close
         ])
+        bars = _completed(bars)
         out = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                           target_prices=[102.0], bars=bars, notional=10000.0)
         assert out.entry_status == 'filled'
@@ -453,6 +466,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(1), 99.4, 99.6, 99.2, 99.5),       # gaps under 100.00
             _bar(_ts(2), 99.5, 99.7, 99.3, 99.6),
         ])
+        bars = _completed(bars)
         out = resolve_leg('put', trigger_price=100.0, stop_price=101.0,
                           target_prices=[98.0], bars=bars)
         assert out.entry_status == 'filled'
@@ -483,6 +497,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(3), 102.2, 103.2, 102.0, 103.1),   # T3
             _bar(_ts(4), 103.1, 103.2, 98.0, 98.5),     # stop
         ])
+        bars = _completed(bars)
         out = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                           target_prices=[101.0, 102.0, 103.0], bars=bars)
         assert out.exit_reason == 't1'
@@ -495,6 +510,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(0), 99.5, 100.2, 99.4, 100.0),
             _bar(_ts(1), 100.0, 101.5, 98.5, 99.5),
         ])
+        bars = _completed(bars)
         out = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                           target_prices=[101.0], bars=bars)
         assert out.exit_reason == 'stop'
@@ -505,6 +521,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(0), 99.5, 100.3, 98.9, 99.2),
             _bar(_ts(1), 99.2, 101.5, 99.1, 101.4),
         ])
+        bars = _completed(bars)
         out = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                           target_prices=[101.0], bars=bars)
         assert out.exit_reason == 'stop'
@@ -518,6 +535,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(1), 100.0, 100.4, 99.6, 99.8),
             _bar(_ts(2), 97.0, 97.5, 96.8, 97.2),
         ])
+        bars = _completed(bars)
         out = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                           target_prices=[101.0], bars=bars, notional=10000.0)
         assert out.fill_price == pytest.approx(100.0)
@@ -532,6 +550,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(1), 100.0, 100.4, 99.7, 100.2),
             _bar(_ts(2), 103.0, 103.4, 102.8, 103.1),
         ])
+        bars = _completed(bars)
         out = resolve_leg('put', trigger_price=100.0, stop_price=101.0,
                           target_prices=[99.0], bars=bars)
         assert out.fill_price == pytest.approx(100.0)
@@ -543,6 +562,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(0), 99.5, 100.2, 99.4, 100.0),
             _bar(_ts(1), 101.5, 101.8, 101.4, 101.6),
         ])
+        bars = _completed(bars)
         out = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                           target_prices=[101.0], bars=bars)
         assert out.exit_reason == 't1'
@@ -553,6 +573,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(0), 100.5, 100.6, 99.9, 100.0),
             _bar(_ts(1), 98.5, 98.7, 98.2, 98.4),
         ])
+        bars = _completed(bars)
         out = resolve_leg('put', trigger_price=100.0, stop_price=101.0,
                           target_prices=[99.0], bars=bars)
         assert out.exit_reason == 't1'
@@ -567,6 +588,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(2), 101.8, 102.6, 101.6, 102.5),
             _bar(_ts(3), 102.5, 103.1, 102.4, 103.0),
         ])
+        bars = _completed(bars)
         out = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                           target_prices=[101.0, 101.5, 103.0], bars=bars)
         assert out.fill_price == pytest.approx(101.5)
@@ -580,6 +602,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(2), 98.6, 98.8, 98.1, 98.3),       # short of 97.00
             _bar(_ts(3), 98.3, 98.4, 96.9, 97.1),       # reaches 97.0
         ])
+        bars = _completed(bars)
         out = resolve_leg('put', trigger_price=100.0, stop_price=101.0,
                           target_prices=[99.0, 98.5, 97.0], bars=bars)
         assert out.fill_price == pytest.approx(98.5)
@@ -598,6 +621,7 @@ class TestCrossFillT1Rule:
             _bar(_ts(0), 99.5, 100.2, 99.4, 100.0),
             _bar(_ts(1), 100.0, 101.5, 99.9, 101.2),
         ])
+        bars = _completed(bars)
         for stop in (None, 100.5):
             out = resolve_leg('call', trigger_price=100.0, stop_price=stop,
                               target_prices=[101.0], bars=bars)
@@ -645,6 +669,7 @@ def test_resolve_one_sets_and_binds_the_new_outcome_columns(monkeypatch):
         {'time': _ts(1), 'open': 100.0, 'high': 101.3, 'low': 99.9, 'close': 101.2},
         {'time': _ts(2), 'open': 101.2, 'high': 101.4, 'low': 100.9, 'close': 101.0},
     ])
+    bars = _completed(bars)
     reads = iter([row, bars])
     monkeypatch.setattr(mod.pd, 'read_sql', lambda *a, **k: next(reads))
     engine = _RecordingEngine()
@@ -669,8 +694,8 @@ def test_resolve_one_sets_and_binds_the_new_outcome_columns(monkeypatch):
     assert bound['puts_eod_pnl_pct'] is None
     assert bound['puts_eod_pnl_dollar'] is None
     assert bound['puts_trigger_hit_ts'] == pd.Timestamp(_ts(0))
-    assert mod.RESOLVER_VERSION == '2026-11-15.v4'
-    assert bound['outcome_resolver_version'] == '2026-11-15.v4'
+    assert mod.RESOLVER_VERSION == '2026-11-30.v5'
+    assert bound['outcome_resolver_version'] == '2026-11-30.v5'
     assert bound['d'] == '2026-05-06' and bound['t'] == 'SPY'
 
 
@@ -763,11 +788,13 @@ class TestPlanOutcome:
         late = _bars(quiet + [_bar(_ts(29), 99.70, 99.90, 99.60, 99.80),
                               _bar(_ts(30), 99.80, 100.40, 99.70, 100.30),
                               _bar(_ts(389), 100.30, 100.50, 100.20, 100.40)])
+        late = _completed(late)
         out = resolve_plan('call', _plan(), late)
         assert out.entry_status == 'late_cross' and out.r is None
         assert out.r_status == 'not_entered' and out.fill_price is None
         in_time = _bars(quiet + [_bar(_ts(29), 99.70, 100.40, 99.60, 100.30),
                                  _bar(_ts(389), 100.30, 100.50, 100.20, 100.40)])
+        in_time = _completed(in_time)
         out = resolve_plan('call', _plan(), in_time)
         assert out.entry_status == 'entered'
         assert out.fill_price == pytest.approx(100.00)
@@ -799,6 +826,7 @@ class TestPlanOutcome:
             _bar(_ts(2), 100.10, 101.20, 98.90, 100.00),
             _bar(_ts(389), 100.00, 100.20, 99.80, 100.00),
         )
+        bars = _completed(bars)
         out = resolve_plan('call', _plan(), bars)
         assert out.exit == 'stop,stop,stop'
         assert out.r == pytest.approx(-1.0)
@@ -808,6 +836,7 @@ class TestPlanOutcome:
             _bar(_ts(2), 98.50, 98.70, 98.40, 98.60),
             _bar(_ts(389), 98.60, 98.80, 98.50, 98.70),
         )
+        bars = _completed(bars)
         out = resolve_plan('call', _plan(), bars)
         assert out.exit == 'stop,stop,stop'
         assert out.r == pytest.approx(-1.5)
@@ -817,6 +846,7 @@ class TestPlanOutcome:
             _bar(_ts(5), 100.40, 101.10, 100.30, 101.00),
             _bar(_ts(389), 102.30, 102.60, 102.20, 102.50),
         )
+        to_close = _completed(to_close)
         out = resolve_plan('call', _plan(targets=(101.0,)), to_close)
         assert out.exit == 't1,close,close'
         assert out.r == pytest.approx(2.0)          # (1 + 2.5 + 2.5) / 3
@@ -824,6 +854,7 @@ class TestPlanOutcome:
             _bar(_ts(5), 100.40, 101.10, 100.30, 101.00),
             _bar(_ts(9), 100.00, 100.10, 98.90, 99.00),
         )
+        to_stop = _completed(to_stop)
         out = resolve_plan('call', _plan(targets=(101.0,)), to_stop)
         assert out.exit == 't1,stop,stop'
         assert out.r == pytest.approx(-0.3333)
@@ -848,6 +879,7 @@ class TestPlanOutcome:
             _bar(_ts(9), 101.00, 102.20, 100.90, 102.10),
             _bar(_ts(389), 102.30, 102.60, 102.20, 102.50),
         )
+        bars = _completed(bars)
         out = resolve_plan('call', _plan(stop_price=None), bars)
         assert out.entry_status == 'entered'
         assert out.r is None and out.r_status == 'stop_unavailable'
@@ -865,6 +897,7 @@ class TestPlanOutcome:
         quiet = [_bar(_ts(m), 99.50, 99.80, 99.40, 99.70) for m in range(0, 29)]
         bars = _bars(quiet + [_bar(_ts(29), 99.70, 100.40, 99.60, 100.30),
                               _bar(_ts(389), 102.30, 102.60, 102.20, 102.50)])
+        bars = _completed(bars)
         out = resolve_plan('call', _plan(targets=(), target_status='params_unavailable'), bars)
         assert out.entry_status == 'entered' and out.fill_price == pytest.approx(100.0)
         assert out.fill_ts == bars.iloc[29]['time']
@@ -879,6 +912,7 @@ class TestPlanOutcome:
             _bar(_ts(5), 100.40, 101.00, 100.30, 100.90),
             _bar(_ts(389), 100.90, 100.95, 100.60, 100.80),
         )
+        bars = _completed(bars)
         out = resolve_plan('call', _plan(), bars)
         assert out.t1_hit_ts == bars.iloc[2]['time']
         assert out.t2_hit_ts is None and out.t3_hit_ts is None
@@ -894,12 +928,13 @@ class TestPlanOutcome:
             _bar(_ts(5), 100.40, 101.10, 100.30, 101.00),
             _bar(_ts(389), 102.30, 102.60, 102.20, 102.50),
         )
+        bars = _completed(bars)
         leg = resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                           target_prices=[101.0, 102.0, 103.0], bars=bars)
         assert leg.entry_status == 'filled' and leg.exit_reason == 't1'
         assert leg.eod_pnl_pct == pytest.approx(1.0)
         assert leg.trigger_hit_ts == bars.iloc[1]['time'] and leg.t1_hit_ts == bars.iloc[2]['time']
-        assert leg.t2_hit_ts == bars.iloc[3]['time'] and leg.stop_hit_ts is None
+        assert leg.t2_hit_ts == pd.Timestamp(_ts(389)) and leg.stop_hit_ts is None
 
     def test_resolver_version_moves_past_the_scorer_spec(self):
         import gcp.premarket_playbook_resolver as mod
@@ -1014,9 +1049,13 @@ def test_resolve_one_binds_the_plan_columns_from_a_v3_basis(monkeypatch):
     bars = pd.DataFrame([
         {'time': _ts(0), 'open': 251.00, 'high': 251.50, 'low': 250.80, 'close': 251.40},
         {'time': _ts(1), 'open': 251.90, 'high': 252.50, 'low': 251.80, 'close': 252.40},
-        {'time': _ts(2), 'open': 260.00, 'high': 276.00, 'low': 259.00, 'close': 270.00},
+        # Closes at 275.50, so its 276.00 high is 0.50 over its own close, a
+        # traded price; at a 270.00 close the high sat 6.00 over every open and
+        # close around it, a print touch-extremes-v1 flags once it is judged.
+        {'time': _ts(2), 'open': 260.00, 'high': 276.00, 'low': 259.00, 'close': 275.50},
         {'time': _ts(389), 'open': 270.00, 'high': 271.00, 'low': 269.00, 'close': 270.00},
     ])
+    bars = _completed(bars)
     reads = iter([row, bars])
     monkeypatch.setattr(mod.pd, 'read_sql', lambda *a, **k: next(reads))
     engine = _RecordingEngine()
@@ -1060,6 +1099,7 @@ def test_resolve_one_binds_a_targets_unavailable_leg_and_a_stop_unavailable_leg(
         {'time': _ts(1), 'open': 99.95, 'high': 101.20, 'low': 99.50, 'close': 101.00},
         {'time': _ts(389), 'open': 102.40, 'high': 102.60, 'low': 102.30, 'close': 102.50},
     ])
+    bars = _completed(bars)
     plans = {
         'calls': _plan(stop_price=None),
         'puts': _plan(trigger_price=99.6, stop_price=100.5, targets=(),
@@ -1125,10 +1165,11 @@ class TestSeededCutoff:
         assert plan.cutoff_minutes == CUTOFF_SEEDED and plan.plan_available
         quiet = [_bar(_ts(m), 99.50, 99.80, 99.40, 99.70) for m in range(0, cross_minute)]
         bars = _bars(quiet + [_bar(_ts(cross_minute), 99.70, 100.20, 99.60, 100.10)])
+        bars = _completed(bars)
         out = resolve_plan('call', plan, bars)
         assert out.entry_status == 'entered', cross_minute
         assert out.fill_price == pytest.approx(100.00)
-        assert out.fill_ts == bars.iloc[-1]['time']
+        assert out.fill_ts == pd.Timestamp(_ts(cross_minute))
 
 
 # 2026-11-27 is a half day: 09:30 ET is 14:30 UTC and the close is 13:00 ET
@@ -1173,14 +1214,18 @@ def test_a_cross_after_a_half_day_close_is_no_plan_entry(monkeypatch):
         {'time': _hd(209), 'open': 99.70, 'high': 99.80, 'low': 99.60, 'close': 99.75},  # 12:59
         {'time': _hd(240), 'open': 99.75, 'high': 100.40, 'low': 99.70, 'close': 100.30},  # 13:30
     ])
+    bars = _completed(bars)
     mod, bound = _resolve_half_day(monkeypatch, bars)
     assert bound['calls_plan_entry_status'] == 'no_cross'
     assert bound['calls_plan_r'] is None and bound['calls_plan_fill_price'] is None
-    # The existing columns read every bar to 15:59, as on origin/main.
+    # The existing columns end at the 13:00 close since 2026-11-30.v5, as the
+    # plan's walk does, so the 13:30 cross books nothing (under v4 they read
+    # every bar to 15:59 and booked it).
+    regular = bars[pd.to_datetime(bars['time'], utc=True) < pd.Timestamp(_hd(210))]
     want = mod.resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                            target_prices=[101.0, 102.0, 103.0],
-                           bars=bars.assign(time=pd.to_datetime(bars['time'], utc=True)))
-    assert bound['calls_trigger_hit_ts'] == want.trigger_hit_ts == pd.Timestamp(_hd(240))
+                           bars=regular.assign(time=pd.to_datetime(regular['time'], utc=True)))
+    assert bound['calls_trigger_hit_ts'] == want.trigger_hit_ts is None
     assert bound['calls_eod_pnl_pct'] == want.eod_pnl_pct
     assert bound['outcome_resolver_version'] == mod.RESOLVER_VERSION
 
@@ -1192,18 +1237,22 @@ def test_a_half_day_close_leg_books_the_last_bar_before_the_close(monkeypatch):
         {'time': _hd(209), 'open': 100.40, 'high': 100.60, 'low': 100.30, 'close': 100.50},  # 12:59
         {'time': _hd(240), 'open': 100.70, 'high': 100.90, 'low': 100.60, 'close': 100.80},  # 13:30
     ])
+    bars = _completed(bars)
     mod, bound = _resolve_half_day(monkeypatch, bars)
     assert bound['calls_plan_entry_status'] == 'entered'
     assert bound['calls_plan_fill_ts'] == pd.Timestamp(_hd(15))
     assert bound['calls_plan_exit'] == 'close,close,close'
     assert bound['calls_plan_r'] == pytest.approx(0.5)     # 100.50, not the 13:30 print's 0.8
+    # The existing columns end at the 13:00 close since 2026-11-30.v5, as the
+    # plan's walk does (under v4 they booked the 13:30 print's close, 0.8).
+    regular = bars[pd.to_datetime(bars['time'], utc=True) < pd.Timestamp(_hd(210))]
     want = mod.resolve_leg('call', trigger_price=100.0, stop_price=99.0,
                            target_prices=[101.0, 102.0, 103.0],
-                           bars=bars.assign(time=pd.to_datetime(bars['time'], utc=True)))
+                           bars=regular.assign(time=pd.to_datetime(regular['time'], utc=True)))
     for col in ('trigger_hit_ts', 't1_hit_ts', 't2_hit_ts', 't3_hit_ts', 'stop_hit_ts',
                 'eod_pnl_pct', 'exit_reason', 'fill_price'):
         assert bound[f'calls_{col}'] == getattr(want, col), col
-    assert bound['calls_eod_pnl_pct'] == pytest.approx(0.8)
+    assert bound['calls_eod_pnl_pct'] == pytest.approx(0.5)
 
 
 # ── FEAT-PLAYBOOK-001 B8b: a v3 plan resolves as before the bump ────────
@@ -1605,3 +1654,332 @@ class TestScheduledRecovery:
         for t in ('UA', 'UB', 'UC'):
             lines = [line for line in _error_lines(caplog) if line.startswith(f'{t} ')]
             assert len(lines) == 1 and 'rule_version_unreadable' in lines[0], (t, lines)
+
+# ─── FEAT-SIGNAL-001 misprint-aware consumers r3 (done_when item 7) ──────────
+# docs/superpowers/specs/2026-11-30-feat-signal-001-misprint-aware-consumers-r3.md
+# Design 3: resolve_leg, _traded_exit and resolve_plan walk the session's
+# touch_high and touch_low under lib.bar_prints.touch_extremes over the
+# regular-session bars and nothing after the close.
+
+from lib.bar_prints import TOUCH_RULE_VERSION, touch_extremes  # noqa: E402
+from gcp.premarket_playbook_resolver import _traded_exit  # noqa: E402
+from tests.lib.misprint_fixtures import (  # noqa: E402
+    FULL_DAY as _R3_FULL_DAY, HALF_DAY as _R3_HALF_DAY, load_misprint_session,
+    regular_session, set_bar, terminal_crossing_session,
+)
+
+
+def _resolver_frame(bars: pd.DataFrame) -> pd.DataFrame:
+    """A stored session in the resolver's bar shape (time, open, high, low, close)."""
+    return pd.DataFrame({'time': bars['ts'], 'open': bars['open'], 'high': bars['high'],
+                         'low': bars['low'], 'close': bars['close']}).reset_index(drop=True)
+
+
+def _stored_walk(bars: pd.DataFrame) -> pd.DataFrame:
+    """The same frame with the stored high and low as its touch values: the
+    walk main performed, kept beside the clean one so the difference the
+    print makes is visible in the test, never in production."""
+    return bars.assign(touch_high=bars['high'], touch_low=bars['low'])
+
+
+def _outcome(out: LegOutcome) -> dict:
+    def _hhmm(v):
+        return None if v is None else pd.Timestamp(v).tz_convert('America/New_York').strftime('%H:%M')
+    return {
+        'trigger_hit_ts': _hhmm(out.trigger_hit_ts), 't1_hit_ts': _hhmm(out.t1_hit_ts),
+        'stop_hit_ts': _hhmm(out.stop_hit_ts), 'entry_status': out.entry_status,
+        'fill_price': out.fill_price, 'exit_reason': out.exit_reason,
+        'eod_pnl_pct': out.eod_pnl_pct, 'mfe_pct': out.mfe_pct, 'mae_pct': out.mae_pct,
+        'reversal_after_trigger': out.reversal_after_trigger,
+    }
+
+
+# The four named sessions from the bucket copy. Each case: the leg, the
+# print that alone changes its outcome (the stored high of a bar whose open
+# and close sit far below it), and the stored and clean outcomes as main's
+# walk gives them over the stored bars and over the bars with the print
+# replaced by the bar's body high. Levels are chosen so the print is the only
+# bar that moves the walk; the spec's Problem names the day's stored levels
+# the print also crosses.
+MISPRINT_CASES = [
+    dict(ticker='SPY', day='2026-11-04', print_minute='10:00', print_high=775.64, body_high=768.03,
+         direction='call', trigger=767.50, stop=762.00, targets=[773.36, None, None],
+         # The print alone reaches the 773.36 target (the day's call T2 in the spec's Problem).
+         stored={'trigger_hit_ts': '09:44', 't1_hit_ts': '10:00', 'stop_hit_ts': None,
+                 'entry_status': 'filled', 'fill_price': 767.5, 'exit_reason': 't1',
+                 'eod_pnl_pct': 0.7635, 'mfe_pct': 1.0606, 'mae_pct': 0.5329,
+                 'reversal_after_trigger': False},
+         clean={'trigger_hit_ts': '09:44', 't1_hit_ts': None, 'stop_hit_ts': None,
+                'entry_status': 'filled', 'fill_price': 767.5, 'exit_reason': 'close',
+                'eod_pnl_pct': -0.1003, 'mfe_pct': 0.2254, 'mae_pct': 0.5329,
+                'reversal_after_trigger': False}),
+    dict(ticker='SPY', day='2026-10-16', print_minute='12:53', print_high=773.1201, body_high=765.91,
+         direction='put', trigger=767.00, stop=773.00, targets=[762.00, None, None],
+         # The print alone hits the put stop; the clean session reaches T1 at 14:20.
+         stored={'trigger_hit_ts': '12:01', 't1_hit_ts': '14:20', 'stop_hit_ts': '12:53',
+                 'entry_status': 'filled', 'fill_price': 767.0, 'exit_reason': 'stop',
+                 'eod_pnl_pct': -0.7823, 'mfe_pct': 0.8292, 'mae_pct': 0.7979,
+                 'reversal_after_trigger': True},
+         clean={'trigger_hit_ts': '12:01', 't1_hit_ts': '14:20', 'stop_hit_ts': None,
+                'entry_status': 'filled', 'fill_price': 767.0, 'exit_reason': 't1',
+                'eod_pnl_pct': 0.6519, 'mfe_pct': 0.8292, 'mae_pct': 0.1695,
+                'reversal_after_trigger': False}),
+    dict(ticker='SPY', day='2026-11-05', print_minute='13:10', print_high=744.50, body_high=737.32,
+         direction='put', trigger=737.00, stop=744.00, targets=[733.50, None, None],
+         stored={'trigger_hit_ts': '12:57', 't1_hit_ts': '15:31', 'stop_hit_ts': '13:10',
+                 'entry_status': 'filled', 'fill_price': 737.0, 'exit_reason': 'stop',
+                 'eod_pnl_pct': -0.9498, 'mfe_pct': 0.5821, 'mae_pct': 1.0176,
+                 'reversal_after_trigger': True},
+         clean={'trigger_hit_ts': '12:57', 't1_hit_ts': '15:31', 'stop_hit_ts': None,
+                'entry_status': 'filled', 'fill_price': 737.0, 'exit_reason': 't1',
+                'eod_pnl_pct': 0.4749, 'mfe_pct': 0.5821, 'mae_pct': 0.5224,
+                'reversal_after_trigger': False}),
+    dict(ticker='IWM', day='2026-10-16', print_minute='12:54', print_high=275.4711, body_high=271.295,
+         direction='put', trigger=271.50, stop=275.30, targets=[270.20, None, None],
+         stored={'trigger_hit_ts': '12:35', 't1_hit_ts': '14:00', 'stop_hit_ts': '12:54',
+                 'entry_status': 'filled', 'fill_price': 271.5, 'exit_reason': 'stop',
+                 'eod_pnl_pct': -1.3996, 'mfe_pct': 0.5985, 'mae_pct': 1.4627,
+                 'reversal_after_trigger': True},
+         clean={'trigger_hit_ts': '12:35', 't1_hit_ts': '14:00', 'stop_hit_ts': None,
+                'entry_status': 'filled', 'fill_price': 271.5, 'exit_reason': 't1',
+                'eod_pnl_pct': 0.4788, 'mfe_pct': 0.5985, 'mae_pct': 0.0681,
+                'reversal_after_trigger': False}),
+]
+
+
+class TestMisprints:
+    @pytest.mark.parametrize('case', MISPRINT_CASES,
+                             ids=[f"{c['ticker']}-{c['day']}" for c in MISPRINT_CASES])
+    def test_the_four_named_sessions_resolve_to_the_clean_outcome(self, case):
+        bars = _resolver_frame(load_misprint_session(case['ticker'], case['day']))
+        at = bars.index[bars['time'] == pd.Timestamp(f"{case['day']} {case['print_minute']}",
+                                                     tz='America/New_York').tz_convert('UTC')][0]
+        assert bars.loc[at, 'high'] == case['print_high']
+        assert max(bars.loc[at, 'open'], bars.loc[at, 'close']) == case['body_high']
+        judged = touch_extremes(bars.rename(columns={'time': 'ts'}))
+        assert judged['judged'].all()
+        assert list(judged.index[judged['high_flagged']]) == [at]
+        assert not judged['low_flagged'].any()
+        assert judged.loc[at, 'touch_high'] == case['body_high']
+
+        resolved = resolve_leg(case['direction'], case['trigger'], case['stop'], case['targets'], bars)
+        assert _outcome(resolved) == case['clean']
+        # Beside it, main's walk on the stored high: the outcome the print booked.
+        stored = resolve_leg(case['direction'], case['trigger'], case['stop'], case['targets'],
+                             _stored_walk(bars))
+        assert _outcome(stored) == case['stored']
+        assert case['stored'] != case['clean']
+        # And the plan scorer agrees with the leg: no stop from the print.
+        plan = resolve_plan(case['direction'],
+                            _plan(trigger_price=case['trigger'], stop_price=case['stop'],
+                                  targets=tuple(t for t in case['targets'] if t), legs=1,
+                                  cutoff_minutes=CUTOFF_SEEDED),
+                            bars)
+        assert plan.entry_status == 'entered'
+        assert plan.exit == ('t1' if case['clean']['exit_reason'] == 't1' else 'close')
+        stored_plan = resolve_plan(case['direction'],
+                                   _plan(trigger_price=case['trigger'], stop_price=case['stop'],
+                                         targets=tuple(t for t in case['targets'] if t), legs=1,
+                                         cutoff_minutes=CUTOFF_SEEDED),
+                                   _stored_walk(bars))
+        assert stored_plan.exit == ('t1' if case['stored']['exit_reason'] == 't1' else
+                                    case['stored']['exit_reason'])
+
+    @pytest.mark.parametrize('day, hhmm', [
+        (_R3_FULL_DAY, '15:58'), (_R3_FULL_DAY, '15:59'),
+        (_R3_HALF_DAY, '12:58'), (_R3_HALF_DAY, '12:59'),
+    ])
+    def test_a_clean_terminal_minute_crossing_resolves(self, day, hhmm):
+        bars = _resolver_frame(terminal_crossing_session(day, hhmm, high=100.45))
+        out = resolve_leg('call', 100.40, 99.00, [101.00, None, None], bars)
+        crossing = pd.Timestamp(f'{day} {hhmm}', tz='America/New_York')
+        assert pd.Timestamp(out.trigger_hit_ts) == crossing
+        assert out.entry_status == 'filled' and out.fill_price == 100.40
+        assert out.exit_reason == 'close' and out.eod_pnl_pct == round(-0.40 / 100.40 * 100, 4)
+        assert _outcome(out) == _outcome(resolve_leg('call', 100.40, 99.00, [101.00, None, None],
+                                                     _stored_walk(bars)))
+        plan = resolve_plan('call', _plan(trigger_price=100.40, stop_price=99.00, targets=(101.0,),
+                                          legs=1, cutoff_minutes=CUTOFF_SEEDED), bars)
+        assert plan.entry_status == 'entered' and pd.Timestamp(plan.fill_ts) == crossing
+
+    def test_a_flagged_wick_that_alone_crosses_the_trigger_never_fills(self):
+        # SPY 2026-11-04: the session's real high is 769.23 (13:07), so a call
+        # trigger at 770.00 is crossed only by the 10:00 print (775.64 on a
+        # 767.26 / 768.03 body). Main's walk fills it; the clean walk never does.
+        bars = _resolver_frame(load_misprint_session('SPY', '2026-11-04'))
+        assert (bars['high'] >= 770.00).sum() == 1
+        clean = resolve_leg('call', 770.00, 765.00, [773.36, None, None], bars)
+        assert clean.entry_status == 'not_triggered' and clean.trigger_hit_ts is None
+        assert clean.fill_price is None and clean.exit_reason is None and clean.eod_pnl_pct is None
+        stored = resolve_leg('call', 770.00, 765.00, [773.36, None, None], _stored_walk(bars))
+        assert stored.entry_status == 'filled' and stored.fill_price == 770.00
+        assert pd.Timestamp(stored.trigger_hit_ts) == pd.Timestamp('2026-11-04 10:00', tz='America/New_York')
+        plan = _plan(trigger_price=770.00, stop_price=765.00, targets=(773.36,), legs=1,
+                     cutoff_minutes=CUTOFF_SEEDED)
+        assert resolve_plan('call', plan, bars).entry_status == 'no_cross'
+        assert resolve_plan('call', plan, _stored_walk(bars)).entry_status == 'entered'
+        trigger_hit = _traded_exit(True, 770.00, 765.00, [773.36], bars)
+        assert trigger_hit == ('not_triggered', None, None, None)
+
+    def test_the_walk_reads_nothing_after_the_close(self, monkeypatch):
+        import gcp.premarket_playbook_resolver as mod
+
+        # A half day (close 13:00 ET) whose call trigger 100.40 is crossed at
+        # 10:00, with a 13:30 extended-hours bar that would reach T1 101.00
+        # and close at 101.50. Under v4 the existing columns read it (T1 at
+        # 13:30); the walk now ends at 12:59.
+        day = _R3_HALF_DAY
+        regular = set_bar(regular_session(day), day, '10:00', high=100.45)
+        late = pd.DataFrame({'ts': [pd.Timestamp(f'{day} 13:30', tz='America/New_York').tz_convert('UTC')],
+                             'open': [101.40], 'high': [101.60], 'low': [101.30], 'close': [101.50]})
+        stored = _resolver_frame(pd.concat([regular, late], ignore_index=True))
+        # A direct caller that hands a walk a bar from after the close is
+        # refused, never walked on its stored prices.
+        for walk in (lambda b: resolve_leg('call', 100.40, 99.00, [101.00, None, None], b),
+                     lambda b: resolve_plan('call', _plan(trigger_price=100.40, stop_price=99.00,
+                                                          targets=(101.0,), legs=1,
+                                                          cutoff_minutes=CUTOFF_SEEDED), b),
+                     lambda b: _traded_exit(True, 100.40, 99.00, [101.00], b)):
+            with pytest.raises(ValueError, match='at or after the session'):
+                walk(stored)
+        row = pd.DataFrame([{
+            'calls_trigger_price': 100.40, 'calls_stop_price': 99.00,
+            'calls_t1_price': 101.00, 'calls_t2_price': None, 'calls_t3_price': None,
+            'puts_trigger_price': None, 'puts_stop_price': None,
+            'puts_t1_price': None, 'puts_t2_price': None, 'puts_t3_price': None,
+            'level_basis': None, 'outcome_resolved_at': None,
+        }])
+        plans = {'calls': _plan(trigger_price=100.40, stop_price=99.00, targets=(101.0,), legs=1,
+                                cutoff_minutes=CUTOFF_SEEDED),
+                 'puts': _plan(trigger_price=None)}
+        monkeypatch.setattr(mod, 'plan_inputs', lambda side, *a, **k: plans[side])
+        reads = iter([row, stored])
+        monkeypatch.setattr(mod.pd, 'read_sql', lambda *a, **k: next(reads))
+        engine = _RecordingEngine()
+        updates, reason = mod.resolve_one(_date(2026, 11, 27), 'spy', engine)
+        assert reason == 'resolved'
+        _, bound = _plan_set_and_bound(engine)
+        ten = pd.Timestamp(f'{day} 10:00', tz='America/New_York')
+        assert bound['calls_trigger_hit_ts'] == ten and bound['calls_t1_hit_ts'] is None
+        assert bound['calls_entry_status'] == 'filled' and bound['calls_exit_reason'] == 'close'
+        assert bound['calls_eod_pnl_pct'] == round((100.00 - 100.40) / 100.40 * 100, 4)
+        assert bound['calls_plan_fill_ts'] == ten and bound['calls_plan_exit'] == 'close'
+        assert bound['calls_plan_t1_hit_ts'] is None
+        assert bound['misprints_ignored'] == 0
+
+    def test_a_session_with_no_flag_resolves_as_on_main(self):
+        # Every known clean session the rule flags nothing on, plus a flat one:
+        # the clean walk equals the stored walk column for column.
+        from tests.lib.test_bar_prints import CLEAN_SESSIONS, load_session
+        from lib.eastern_time import session_schedule
+        checked = 0
+        for ticker, day in CLEAN_SESSIONS:
+            full = load_session(ticker, day)
+            session = session_schedule(day, day).iloc[0]
+            keep = (full.ts >= session.market_open) & (full.ts < session.market_close)
+            bars = _resolver_frame(full[keep])
+            judged = touch_extremes(bars.rename(columns={'time': 'ts'}))
+            assert not judged['high_flagged'].any() and not judged['low_flagged'].any()
+            open_ = float(bars['open'].iloc[0])
+            for direction, sign in (('call', 1), ('put', -1)):
+                trigger = round(open_ * (1 + sign * 0.001), 2)
+                stop = round(open_ * (1 - sign * 0.003), 2)
+                targets = [round(open_ * (1 + sign * k * 0.002), 2) for k in (1, 2, 3)]
+                clean = resolve_leg(direction, trigger, stop, targets, bars)
+                stored = resolve_leg(direction, trigger, stop, targets, _stored_walk(bars))
+                assert clean == stored, (ticker, day, direction)
+                checked += 1
+        assert checked == 24
+
+    def test_resolve_one_binds_the_misprint_rule_and_count_and_bumps_the_version(self, monkeypatch, caplog):
+        import gcp.premarket_playbook_resolver as mod
+
+        row = pd.DataFrame([{
+            'calls_trigger_price': 767.50, 'calls_stop_price': 762.00,
+            'calls_t1_price': 773.36, 'calls_t2_price': None, 'calls_t3_price': None,
+            'puts_trigger_price': 762.50, 'puts_stop_price': 770.00,
+            'puts_t1_price': 760.00, 'puts_t2_price': None, 'puts_t3_price': None,
+            'level_basis': None, 'outcome_resolved_at': None,
+        }])
+        bars = _resolver_frame(load_misprint_session('SPY', '2026-11-04'))
+        plans = {'calls': _plan(trigger_price=767.50, stop_price=762.00, targets=(773.36,),
+                                legs=1, cutoff_minutes=CUTOFF_SEEDED),
+                 'puts': _plan(trigger_price=762.50, stop_price=770.00, targets=(760.0,),
+                               legs=1, cutoff_minutes=CUTOFF_SEEDED)}
+        monkeypatch.setattr(mod, 'plan_inputs', lambda side, *a, **k: plans[side])
+        reads = iter([row, bars])
+        monkeypatch.setattr(mod.pd, 'read_sql', lambda *a, **k: next(reads))
+        engine = _RecordingEngine()
+        with caplog.at_level(logging.WARNING, logger='gcp.premarket_playbook_resolver'):
+            updates, reason = mod.resolve_one(_date(2026, 11, 4), 'spy', engine)
+        assert reason == 'resolved'
+        set_list, bound = _plan_set_and_bound(engine)
+        assert 'misprint_rule = :misprint_rule' in set_list
+        assert 'misprints_ignored = :misprints_ignored' in set_list
+        assert bound['misprint_rule'] == TOUCH_RULE_VERSION == 'touch-extremes-v1'
+        assert bound['misprints_ignored'] == 1
+        assert bound['calls_exit_reason'] == 'close' and bound['calls_t1_hit_ts'] is None
+        assert bound['calls_eod_pnl_pct'] == pytest.approx(-0.1003)
+        assert bound['calls_plan_exit'] == 'close'
+        assert bound['puts_entry_status'] == 'not_triggered'
+        assert mod.RESOLVER_VERSION == '2026-11-30.v5'
+        assert bound['outcome_resolver_version'] == '2026-11-30.v5'
+        assert not [r for r in caplog.records if 'unjudged' in r.getMessage()]
+
+    def test_resolve_one_records_zero_ignored_on_a_clean_session(self, monkeypatch):
+        import gcp.premarket_playbook_resolver as mod
+
+        row = pd.DataFrame([{
+            'calls_trigger_price': 100.40, 'calls_stop_price': 99.00,
+            'calls_t1_price': 101.00, 'calls_t2_price': None, 'calls_t3_price': None,
+            'puts_trigger_price': 99.50, 'puts_stop_price': 101.00,
+            'puts_t1_price': 99.00, 'puts_t2_price': None, 'puts_t3_price': None,
+            'level_basis': None, 'outcome_resolved_at': None,
+        }])
+        bars = _resolver_frame(terminal_crossing_session(_R3_FULL_DAY, '15:59', high=100.45))
+        plans = {'calls': _plan(trigger_price=100.40, stop_price=99.0, targets=(101.0,), legs=1,
+                                cutoff_minutes=CUTOFF_SEEDED),
+                 'puts': _plan(trigger_price=99.5, stop_price=101.0, targets=(99.0,), legs=1,
+                               cutoff_minutes=CUTOFF_SEEDED)}
+        monkeypatch.setattr(mod, 'plan_inputs', lambda side, *a, **k: plans[side])
+        reads = iter([row, bars])
+        monkeypatch.setattr(mod.pd, 'read_sql', lambda *a, **k: next(reads))
+        engine = _RecordingEngine()
+        updates, reason = mod.resolve_one(_date(2026, 11, 4), 'spy', engine)
+        assert reason == 'resolved'
+        _, bound = _plan_set_and_bound(engine)
+        assert bound['misprints_ignored'] == 0 and bound['misprint_rule'] == 'touch-extremes-v1'
+        assert bound['calls_trigger_hit_ts'] == pd.Timestamp(f'{_R3_FULL_DAY} 15:59', tz='America/New_York')
+        assert bound['calls_exit_reason'] == 'close'
+
+    def test_an_incomplete_stored_session_leaves_its_last_bars_unjudged_and_says_so(self, monkeypatch, caplog):
+        import gcp.premarket_playbook_resolver as mod
+
+        row = pd.DataFrame([{
+            'calls_trigger_price': 100.40, 'calls_stop_price': 99.00,
+            'calls_t1_price': 101.00, 'calls_t2_price': None, 'calls_t3_price': None,
+            'puts_trigger_price': None, 'puts_stop_price': None,
+            'puts_t1_price': None, 'puts_t2_price': None, 'puts_t3_price': None,
+            'level_basis': None, 'outcome_resolved_at': None,
+        }])
+        # The stored session ends at 15:40 and its last bar carries the only crossing.
+        bars = _resolver_frame(terminal_crossing_session(_R3_FULL_DAY, '15:40', high=100.45))
+        bars = bars[bars['time'] <= pd.Timestamp(f'{_R3_FULL_DAY} 15:40', tz='America/New_York')]
+        plans = {'calls': _plan(trigger_price=100.40, stop_price=99.0, targets=(101.0,), legs=1,
+                                cutoff_minutes=CUTOFF_SEEDED),
+                 'puts': _plan(trigger_price=None)}
+        monkeypatch.setattr(mod, 'plan_inputs', lambda side, *a, **k: plans[side])
+        reads = iter([row, bars.reset_index(drop=True)])
+        monkeypatch.setattr(mod.pd, 'read_sql', lambda *a, **k: next(reads))
+        engine = _RecordingEngine()
+        with caplog.at_level(logging.WARNING, logger='gcp.premarket_playbook_resolver'):
+            updates, reason = mod.resolve_one(_date(2026, 11, 4), 'spy', engine)
+        assert reason == 'resolved'
+        _, bound = _plan_set_and_bound(engine)
+        # The 15:39 and 15:40 bars have no followers: unjudged, NaN touch
+        # values, never a touch, never read on their stored high.
+        assert bound['calls_entry_status'] == 'not_triggered'
+        assert bound['calls_trigger_hit_ts'] is None
+        assert bound['misprints_ignored'] == 0
+        [line] = [r.getMessage() for r in caplog.records if 'unjudged' in r.getMessage()]
+        assert '2 regular-session bar(s)' in line and '15:39' in line and 'touch-extremes-v1' in line

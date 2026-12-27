@@ -75,43 +75,28 @@ Run these grep-based scans and record counts:
    grep -rn "TODO\|FIXME\|HACK\|XXX" lib/ gcp/ platform/ --include="*.py" --include="*.ts" --include="*.tsx" 2>&1 | head -30
    ```
 
-10. **TypeScript `any` usage** (MEDIUM):
-    ```bash
-    grep -rn ": any\|as any" platform/src/ --include="*.ts" --include="*.tsx" 2>&1 | wc -l
-    ```
-
-11. **Console.log left in production code** (LOW):
-    ```bash
-    grep -rn "console\.log" platform/src/ --include="*.ts" --include="*.tsx" 2>&1 | grep -v "test\|spec\|__test" | head -20
-    ```
-
 ## Phase 3: Architecture & Data Checks
 
-12. **Check Cloud SQL schema vs code alignment**:
+10. **Check Cloud SQL schema vs code alignment**:
     - Read `gcp/schema.sql`
     - Grep for table names in `lib/data_loader.py` and `platform/api/routers/*.py`
     - Flag any table referenced in code that is missing from schema.sql
 
-13. **Check GitHub Actions workflow health**:
+11. **Check GitHub Actions workflow health**:
     ```bash
     gh run list --limit 15 --json name,status,conclusion,startedAt --jq '.[] | "\(.name) | \(.conclusion) | \(.startedAt)"'
     ```
     Any recent failures = note which data pipeline is affected.
 
-14. **Check for uncommitted changes**:
+12. **Check for uncommitted changes**:
     ```bash
     git status --short
     git stash list
     ```
 
-15. **Review dependency security**:
+13. **Review dependency security**:
     ```bash
     pip audit 2>&1 | head -30 || echo "pip-audit not installed"
-    ```
-
-16. **Platform build check**:
-    ```bash
-    cd platform && npx tsc -b --noEmit 2>&1 | tail -20; echo "EXIT:$?"
     ```
 
 ## Phase 4: Generate Scorecard & Report
@@ -203,7 +188,6 @@ The old per-directory scorecard can still be useful as a supplementary view. Inc
 | GCP Infrastructure (`gcp/`) | X/10 | ... |
 | Data Fetchers (`gcp/fetchers/`) | X/10 | ... |
 | Platform API (`platform/api/`) | X/10 | ... |
-| Platform UI (`platform/src/`) | X/10 | ... |
 | GitHub Actions Workflows | X/10 | ... |
 
 ### Findings by Severity
