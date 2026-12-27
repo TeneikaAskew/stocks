@@ -1,4 +1,4 @@
-# Handoff: SPY, QQQ and IWM data and brief work, state at 2026-11-17 22:30Z
+# Handoff: SPY, QQQ and IWM data and brief work, state at 2026-12-27 19:30Z
 
 Keep this note current: whoever finishes a task updates its row in section 2 and its part of
 section 3 in the same PR or a docs PR right after (owner, 2026-11-16).
@@ -8,9 +8,104 @@ true when written. Before acting on any line, re-read the PR or branch it names:
 in flight.
 
 
-## 0. Update, 2026-11-17 22:30Z: owner decisions taken, specs and re-cuts landed
+## 0. Update, 2026-12-27 19:30Z: #1916 deployed, replay and spec C plans landed
 
-This section supersedes section 0a below (16:30Z) where they differ.
+This section supersedes section 0a below (2026-11-17 22:30Z) where they differ. The session
+resumed on 2026-12-27 in a new container after a gap since 2026-11-18. Every branch had been
+pushed, so nothing was lost.
+
+### 0.1 Landed since 2026-11-17 22:30Z
+
+- #2087 (#2084's plan close) and #2089 (spec B's plan, FEAT-DATA-001 drop `adjusted_close`, binds
+  `feature/feat-data-001-drop-adjusted-close`) merged on 2026-11-17. Spec B's implementation is not
+  started.
+- #2090 (FEAT-REPLAY-001 r2 spec, supersedes #2054, declares its `site_source_notes`): Claude
+  reviewed it in place of Codex (comment 8126168581), merged as `0c9805a2e`.
+- #2265 (FEAT-REPLAY-001 plan, 14 tasks, bound to r2): merged as `406bf884f`. Codex round 1 on
+  `6073022` raised four P2 findings, all fixed in `94105dcb6` (the plan's Choices 19 to 22). Round 2
+  raised one P2, classified missed (`6073022ddd`) and filed as #2266; no push after round 2.
+- #1916 (FEAT-OPTION-001, partial chains unavailable through lib and every options route): re-synced
+  under the owner's yes, merged as `063f4bd68` at 18:30Z.
+  - The re-sync merged main in twice (`985f1a651`, `e02d792da`) and rebound OPTIONS-01, 02 and 05's
+    source notes to `8aa6e342d7222ddd2f70d07fe63d8cc2e9d8022fe3703e1f6054aebe846ab9e8`. It also
+    moved FEAT-OPTION-001's Last reviewed to 2026-12-27 and regenerated the sidecar.
+  - Checks before merge: the full suite gave 11,943 passed, 80 skipped and 0 failed; the docs audit
+    gave 270 findings against main's 270. Codex's code review of `a8c2ccb` came back clean.
+  - The live site carries solyra #351: the OptionsFlowPage chunk contains "Chain completeness".
+  - Staging deploy: Cloud Build `fe9a0dab-ed38-4e83-8809-deea389e59df` passed every step.
+    `apply-schema-migrations-9zvdc` succeeded and applied nothing: `schema.sql` is unchanged from the
+    newest applied revision. `solyra-api-staging` serves `solyra-api-staging-00101-mbl`, and
+    `/api/health` answers 200 (comment on #1916).
+  - Identity record: verified on main `78a4a6844` from an independent full clone:
+    `identity-matched`, route `declared-note`, source identity unchanged. The sidecar still says
+    "rollout pending" until the separate DOC close-out.
+- #2267 (registry cells: the `:362` cell names MODEL-BRIEF-001 and the `:401` row MODEL-EARN-001),
+  merged as `03bf387fa`.
+- #2268 (FEAT-DEPLOY-001 spec C r2, supersedes #2082), merged as `78a4a6844`.
+  - It names MODEL-EARN-001, MODEL-WATCH-001 and MODEL-BRIEF-001.
+  - It counts vendor failures per request kind: the run stops at 3 consecutive failures of one kind
+    or 10 in total.
+  - It bounds each Sunday consumer's wait at its task timeout plus 300 s, so the brief starts by
+    23:45 ET at the latest.
+  - Codex raised one P2: done_when[3] did not test those deadlines. Fixed in `57157926b`, and the
+    second review was clean.
+
+### 0.2 Owner direction, 2026-12-27
+
+"Yes, re-sync 1916 and do the rest". That covered: #1916's merge with its production migration,
+landing #2090, opening the replay plan PR, and restarting the spec C plan.
+
+### 0.3 Open, in this order
+
+1. #2269 (#1916's plan close): Codex clean on `efeed8e`, auto-merge on. #2270 makes the same
+   one-line change, opened by another session in the same second; whichever does not merge is
+   closed by the owner.
+2. #2271 (spec C plan, 13 tasks, bound to r2, closes #2083 through its tests): Codex clean on
+   `83b140d`, auto-merge on. Its Task 5 carries the two deadline cases r2's done_when[3] gained.
+   Its commit-mode gate refuses the second commit to a new plan on its own branch (the known
+   limitation); PR mode passes. The implementation branch is
+   `feature/feat-deploy-001-earnings-timeout`; the deploy and scheduler swap are the owner's
+   Close-out steps.
+3. FEAT-REPLAY-001 implementation (plan #2265 on main), with #2266: the replay brief takes its
+   tickers from the run. The experiment files Task 1 needs are on
+   `spike/fullpull-replay-experiment-2026-11-17` at `8f237f9d2` (section 0a.3 item 4 named an
+   earlier commit). Merging the implementation creates schema `replay` in production, so that merge
+   needs the owner's yes.
+4. Spec B implementation (plan #2089). Its prerequisite `docs/` PR lands just before the
+   implementation PR is marked ready.
+5. #1916's SITE close-out on a `docs/` branch: replace "rollout pending" with the deployed evidence
+   above, then retire the sidecar under the trunk close-out route.
+
+### 0.4 Waiting on the owner
+
+1. **#2085, security:** rotate the AlphaVantage key (owner only). No new leak entries since
+   2026-11-29 (read 2026-12-27: none). #2150's fix is deployed for six fetchers. Two paths still
+   log raw exception text: `gcp/fetchers/fetch_alphavantage_intraday.py:184` and
+   `gcp/fetchers/_av_realtime_collector.py`. #2091 holds the two approved specs for them; it has been open since
+   2026-11-18 in another lane.
+2. The FEAT-REPLAY-001 implementation merge (production schema `replay`).
+3. Spec C's Close-out steps: deploy, the Sunday scheduler swap, the first Sunday read and the
+   weekday retirement.
+
+### 0.5 Do not run
+
+Unchanged from 0b.3: no `./gcp/deploy.sh fetchers` from a main containing #2047 until spec C is
+deployed (spec C's Close-out step 1); no 09:20 scheduler entries, backfill or history job without
+a merged spec the owner names; no data change in place.
+
+### 0.6 Issues opened
+
+#2266 (above).
+
+### 0.7 Scheduled
+
+The 2026-11-18 03:10Z bar-flags check (section 0a.7) was delivered on 2026-12-27, 39 days late.
+Its logs are past the 30-day retention, so it cannot be done as written, and it was not re-armed.
+
+
+## 0a. Update, 2026-11-17 22:30Z: owner decisions taken, specs and re-cuts landed
+
+This section supersedes section 0b below (16:30Z) where they differ.
 
 ### 0.1 Landed since 16:30Z
 
@@ -96,7 +191,7 @@ migration, a key rotation) still needs the owner's yes at the time.
 
 ### 0.5 Do not run
 
-Unchanged from 0a.3: no `./gcp/deploy.sh fetchers` from a main containing #2047 until spec C is
+Unchanged from 0b.3: no `./gcp/deploy.sh fetchers` from a main containing #2047 until spec C is
 deployed; no 09:20 scheduler entries, backfill or history job without a merged spec the owner
 names; no data change in place.
 
@@ -112,9 +207,9 @@ reads `replay.runs` as one table named `replay`).
 - 2026-11-18 03:10Z: the first bar-flags nightly check, recorded on #2001.
 
 
-## 0a. Update, 2026-11-17 16:30Z: review unblocked, sidecar queue landing
+## 0b. Update, 2026-11-17 16:30Z: review unblocked, sidecar queue landing
 
-This section supersedes section 0b below (12:55Z) where they differ.
+This section supersedes section 0c below (12:55Z) where they differ.
 
 ### 0.1 Landed since 12:55Z
 
@@ -148,7 +243,7 @@ This section supersedes section 0b below (12:55Z) where they differ.
   and the end-of-run upsert loses every row. Spec C raises that timeout to at least 16,800 s (#2060,
   with three fix options). The other deploy targets are unaffected.
 - No 09:20 scheduler entries, backfill or history job unless a merged spec covers it and the owner
-  names it. No data change in place anywhere (0b.2).
+  names it. No data change in place anywhere (0c.2).
 
 ### 0.4 Waiting on the owner
 
@@ -167,9 +262,9 @@ This section supersedes section 0b below (12:55Z) where they differ.
 - 2026-11-18 03:10Z: the first bar-flags nightly check, recorded on #2001.
 
 
-## 0b. Update, 2026-11-17 12:55Z: deployed, replay redirected, review blocked
+## 0c. Update, 2026-11-17 12:55Z: deployed, replay redirected, review blocked
 
-This section supersedes section 0c (05:20Z) and sections 1 to 7 where they differ.
+This section supersedes section 0d (05:20Z) and sections 1 to 7 where they differ.
 
 ### 0.1 Landed and deployed since 05:20Z
 
@@ -227,7 +322,7 @@ Until the owner adds credits:
 - 14:40Z: the first 09:20 ET late run (#2020). 2026-11-18 03:10Z: the first bar-flags nightly
   (#2001).
 
-## 0c. Update, 2026-11-17 05:20Z: what landed, and the order from here
+## 0d. Update, 2026-11-17 05:20Z: what landed, and the order from here
 
 Sections 1 to 7 below were written at 01:50Z. This section supersedes them where they differ. The
 order below was read from each spec's own order section on main (not from memory) and confirmed by
