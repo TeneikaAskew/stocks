@@ -15,7 +15,7 @@ done_when:
   - "make test passes on the PR head; the generated inventory blocks are re-rendered with scripts/maintenance/doc_inventory.py and tests/scripts/test_check_generated_docs.py passes; the cases changed in tests/gcp/test_deploy_reachability.py, tests/scripts/test_doc_inventory.py and tests/scripts/test_verify_docs_against_live.py that pinned a retired scheduler are listed in the PR body each with the line it pinned"
   - "The PR body's Capacity section gives the reaction run's ticker counts and durations read through gcloud on the day the PR opens (the per-run log lines and the executions list, each pasted with its read time), the stop rule's failure bound in seconds, the chain's wall-clock at the measured consumer durations, and the cost a run and a month of the reaction job and the chain"
   - "02-FEATURE-CATALOG FEAT-DEPLOY-001 record shows Status and Last reviewed for this PR, 12-PR-ISSUE-TRACEABILITY lists it, the implementation-source notes of 03-SITE-TRACEABILITY.md hold a (FEAT-DEPLOY-001, component) row for each of the three declared components that begins with the current source hash (a row an earlier change left is extended: the new hash and this change's prose first, then 'Earlier:' and the earlier prose unchanged), docs/review-evidence/site-source-snapshot.json is regenerated and scripts/maintenance/doc_source_snapshot.py verify accepts it, the branch run of python3 scripts/maintenance/docs_audit.py reports nothing that origin/main does not, and python3 scripts/gate/spec_gate.py --pr origin/main passes"
-status: approved
+status: superseded
 supersedes: null
 ---
 
