@@ -3,7 +3,7 @@ feat_id: FEAT-OPTION-001
 spec: docs/superpowers/specs/2026-11-05-feat-option-001-partial-chain-unavailable-api.md
 branch: feature/feat-option-001-partial-chain-unavailable-api
 pr: 1916
-status: ready
+status: done
 ---
 
 # Partial options chains are unavailable through lib and every options route: implementation plan
