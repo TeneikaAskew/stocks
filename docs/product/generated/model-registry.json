@@ -442,7 +442,7 @@
   {
    "job": "`fetch-earnings-history`",
    "scheduler": "`daily-earnings-refresh-history` · `weekly-earnings-refresh-history`",
-   "why_it_is_not_model_bearing": "Inputs only — Reported EPS / surprise → `earnings_history`. Ingest. A predicate-only import of `EARNINGS_NOT_RETIRED_SQL` from `lib.earnings_reactions` excludes retired calendar sources; it does not call scoring, classification or recommendation functions and does not make this ingest job a model."
+   "why_it_is_not_model_bearing": "Inputs only — Reported EPS / surprise → `earnings_history`. Ingest. A predicate-only import of `EARNINGS_NOT_RETIRED_SQL` from `lib.earnings_reactions` excludes retired calendar sources; it does not call scoring, classification or recommendation functions and does not make this ingest job a model. Its rows are the EPS inputs of `compute-earnings-reactions`, whose `earnings_reactions` rows MODEL-EARN-001 reads."
   },
   {
    "job": "`compute-earnings-reactions`",
@@ -2450,7 +2450,7 @@
     "MODEL-STRAT-001"
    ],
    "scheduler": "`premarket-brief-sunday`",
-   "serves": "the same job, weekend refresh"
+   "serves": "MODEL-BRIEF-001: the same job, weekend refresh"
   },
   {
    "cron_america_new_york": "`20 9 * * 1-5`",
@@ -2628,7 +2628,7 @@
  ],
  "sources": {
   "docs/EXPERIMENT_REGISTRY.md": "105991ce782b1ce0d006befb3aee257247e65aa7",
-  "docs/product/07-MODEL-REGISTRY.md": "5dd55590064770d9c1ee8d2a3a60fafe75a13da3",
+  "docs/product/07-MODEL-REGISTRY.md": "d56a9508902ec3e9000da1574df9ebb182179810",
   "scripts/gate/export_model_registry.py": "74e5fdc5bb2e7bf11894b3de2601c4dc8428122d"
  },
  "tables": [
