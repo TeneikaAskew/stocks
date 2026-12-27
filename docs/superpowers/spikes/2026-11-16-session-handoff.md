@@ -1,4 +1,4 @@
-# Handoff: SPY, QQQ and IWM data and brief work, state at 2026-12-27 19:30Z
+# Handoff: SPY, QQQ and IWM data and brief work, state at 2026-12-27 19:50Z
 
 Keep this note current: whoever finishes a task updates its row in section 2 and its part of
 section 3 in the same PR or a docs PR right after (owner, 2026-11-16).
@@ -8,7 +8,7 @@ true when written. Before acting on any line, re-read the PR or branch it names:
 in flight.
 
 
-## 0. Update, 2026-12-27 19:30Z: #1916 deployed, replay and spec C plans landed
+## 0. Update, 2026-12-27 19:50Z: #1916 deployed, replay and spec C plans landed
 
 This section supersedes section 0a below (2026-11-17 22:30Z) where they differ. The session
 resumed on 2026-12-27 in a new container after a gap since 2026-11-18. Every branch had been
@@ -49,6 +49,12 @@ pushed, so nothing was lost.
     23:45 ET at the latest.
   - Codex raised one P2: done_when[3] did not test those deadlines. Fixed in `57157926b`, and the
     second review was clean.
+- #2269 (#1916's plan close, `status: done`) merged as `c8818fa86`. #2270, opened by another
+  session with the same one-line change, merged 27 seconds later as `804da7333`, an empty commit.
+- #2271 (spec C plan, 13 tasks, bound to r2, closes #2083 through its tests), merged as
+  `8fdd84992`. Its Task 5 carries the two deadline cases r2's done_when[3] gained. Its commit-mode
+  gate refused the second commit to a new plan on its own branch (the known limitation); PR mode
+  passed.
 
 ### 0.2 Owner direction, 2026-12-27
 
@@ -57,23 +63,16 @@ landing #2090, opening the replay plan PR, and restarting the spec C plan.
 
 ### 0.3 Open, in this order
 
-1. #2269 (#1916's plan close): Codex clean on `efeed8e`, auto-merge on. #2270 makes the same
-   one-line change, opened by another session in the same second; whichever does not merge is
-   closed by the owner.
-2. #2271 (spec C plan, 13 tasks, bound to r2, closes #2083 through its tests): Codex clean on
-   `83b140d`, auto-merge on. Its Task 5 carries the two deadline cases r2's done_when[3] gained.
-   Its commit-mode gate refuses the second commit to a new plan on its own branch (the known
-   limitation); PR mode passes. The implementation branch is
-   `feature/feat-deploy-001-earnings-timeout`; the deploy and scheduler swap are the owner's
-   Close-out steps.
-3. FEAT-REPLAY-001 implementation (plan #2265 on main), with #2266: the replay brief takes its
+1. Spec C implementation (plan #2271) on `feature/feat-deploy-001-earnings-timeout`. The deploy and
+   the scheduler swap are the owner's Close-out steps.
+2. FEAT-REPLAY-001 implementation (plan #2265 on main), with #2266: the replay brief takes its
    tickers from the run. The experiment files Task 1 needs are on
    `spike/fullpull-replay-experiment-2026-11-17` at `8f237f9d2` (section 0a.3 item 4 named an
    earlier commit). Merging the implementation creates schema `replay` in production, so that merge
    needs the owner's yes.
-4. Spec B implementation (plan #2089). Its prerequisite `docs/` PR lands just before the
+3. Spec B implementation (plan #2089). Its prerequisite `docs/` PR lands just before the
    implementation PR is marked ready.
-5. #1916's SITE close-out on a `docs/` branch: replace "rollout pending" with the deployed evidence
+4. #1916's SITE close-out on a `docs/` branch: replace "rollout pending" with the deployed evidence
    above, then retire the sidecar under the trunk close-out route.
 
 ### 0.4 Waiting on the owner
