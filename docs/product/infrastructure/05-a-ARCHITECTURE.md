@@ -6,7 +6,7 @@
 >
 > Live state below was read on **2026-09-07** with `gcloud` as `claude-web@` (jobs, schedulers, services, Cloud SQL, IAM, Cloud Build, domain mappings) and `scripts/db_query_cr.sh` (table stats). Everything below is written against `main`. The pull requests that moved this fleet during the audit have all merged: [#990](https://github.com/TeneikaAskew/stocks/pull/990) (service rename to `solyra-api-prod` / `-staging`, Cloud Build deploy triggers), [#1004](https://github.com/TeneikaAskew/stocks/pull/1004) (scheduler consolidation, image pinning, Discord warm window), [#1005](https://github.com/TeneikaAskew/stocks/pull/1005) (`phase6-playbook` schedule, hourly quality report retired), [#1006](https://github.com/TeneikaAskew/stocks/pull/1006) (branded auth emails), [#1007](https://github.com/TeneikaAskew/stocks/pull/1007) (legacy image retirement) and [#1010](https://github.com/TeneikaAskew/stocks/pull/1010) / [#1013](https://github.com/TeneikaAskew/stocks/pull/1013) (the committed OpenAPI snapshot and its response models). Where the repo and the live fleet still disagree, §15 says so rather than this paragraph.
 
-**Last reviewed:** unknown · **Last scanned:** 2026-11-10 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
 
 ## Table of contents
 
@@ -64,7 +64,6 @@ flowchart LR
     FF[ForexFactory]:::ext
     EDGAR[SEC EDGAR]:::ext
     FV[FinViz]:::ext
-    EW[Earnings Whispers]:::ext
     UW[Unusual Whales]:::ext
     BZ[Benzinga]:::ext
     VAI[Vertex AI Gemini + embeddings]:::ext
@@ -86,7 +85,7 @@ flowchart LR
     DSC[Discord channels]:::out
     GH[GitHub issues]:::out
 
-    AV & FRED & FF & EDGAR & FV & EW & UW --> JOBS
+    AV & FRED & FF & EDGAR & FV & UW --> JOBS
     SCH --> JOBS
     JOBS -- upsert --> SQL
     JOBS -- parquet / reports --> GCS
@@ -111,7 +110,7 @@ Three lanes: **ingest** (Scheduler → jobs → Cloud SQL/GCS), **serve** (the t
 | Cloud SQL (PostgreSQL 15) | single source of truth for all structured data | 95 relations live, of which **26 runtime relations** are created by research and analytics jobs and are not declared in `gcp/schema.sql`; that file declares 79 (76 tables, 2 materialized views, 1 view), a set that overlaps the live one without equalling it (§5) |
 | Cloud Run Jobs | every fetcher, analyzer, backfill, audit and research run | 66 jobs; 68 declared in [`gcp/deploy.sh`](../../../gcp/deploy.sh) |
 | Cloud Run Services | 3 long-lived HTTP services | `solyra-api-staging`, `discord-interactions` (min-instances 1 only inside the weekday warm window, 0 otherwise — §7.4), `failure-notifier` |
-| Cloud Scheduler | cron triggers, all `America/New_York` | 65 entries, none paused (`evaluate-ew-strikes-daily` deleted 2026-11-12, `signal-quality-report-hourly` 2026-09-07) |
+| Cloud Scheduler | cron triggers, all `America/New_York` | 67 entries, none paused (read live 2026-11-23; `evaluate-ew-strikes-daily` deleted 2026-11-12, `signal-quality-report-hourly` 2026-09-07) |
 | Cloud Build | image builds and the API deploy triggers | triggers `deploy-solyra-api-staging` (push to `main`), `deploy-solyra-api-prod` (manual), `apply-schema-on-change` (push to `main`) |
 | Artifact Registry + GCR | `trading/trading-system` (448 versions, cleanup policy applied live per #1004) and the single `gcr.io/…/solyra-api` API image (legacy packages retired 2026-09-07, #1007) | live tag list, `gcloud container images list` 2026-09-07 |
 | Cloud Storage | parquet snapshots, `query-results/`, `sql-dumps/` (5 weekly dumps, latest 2026-09-06), reports | live listing |
@@ -150,40 +149,40 @@ Three lanes: **ingest** (Scheduler → jobs → Cloud SQL/GCS), **serve** (the t
 <!-- inventory:tables:start -->
 | Relation | Kind | Defined |
 |---|---|---|
-| `admin_refresh_leases` | table | [`gcp/schema.sql:5418`](../../../gcp/schema.sql#L5418) |
+| `admin_refresh_leases` | table | [`gcp/schema.sql:5437`](../../../gcp/schema.sql#L5437) |
 | `archive_yahoo_earnings_options_snapshots` | table | [`gcp/schema.sql:566`](../../../gcp/schema.sql#L566) |
 | `archive_yahoo_etf_options_snapshots` | table | [`gcp/schema.sql:563`](../../../gcp/schema.sql#L563) |
 | `archive_yahoo_market_data_daily` | table | [`gcp/schema.sql:557`](../../../gcp/schema.sql#L557) |
 | `archive_yahoo_market_data_intraday` | table | [`gcp/schema.sql:560`](../../../gcp/schema.sql#L560) |
-| `backtest_reports` | table | [`gcp/schema.sql:4227`](../../../gcp/schema.sql#L4227) |
-| `backtest_sweeps` | table | [`gcp/schema.sql:4198`](../../../gcp/schema.sql#L4198) |
-| `backtest_trades` | table | [`gcp/schema.sql:4156`](../../../gcp/schema.sql#L4156) |
-| `backtest_walk_forward_folds` | table | [`gcp/schema.sql:4253`](../../../gcp/schema.sql#L4253) |
-| `bar_recompute_ledger` | table | [`gcp/schema.sql:5576`](../../../gcp/schema.sql#L5576) |
+| `backtest_reports` | table | [`gcp/schema.sql:4246`](../../../gcp/schema.sql#L4246) |
+| `backtest_sweeps` | table | [`gcp/schema.sql:4217`](../../../gcp/schema.sql#L4217) |
+| `backtest_trades` | table | [`gcp/schema.sql:4175`](../../../gcp/schema.sql#L4175) |
+| `backtest_walk_forward_folds` | table | [`gcp/schema.sql:4272`](../../../gcp/schema.sql#L4272) |
+| `bar_recompute_ledger` | table | [`gcp/schema.sql:5595`](../../../gcp/schema.sql#L5595) |
 | `daily_rates` | table | [`gcp/schema.sql:536`](../../../gcp/schema.sql#L536) |
 | `earnings_calendar` | table | [`gcp/schema.sql:576`](../../../gcp/schema.sql#L576) |
-| `earnings_calibration` | table | [`gcp/schema.sql:4346`](../../../gcp/schema.sql#L4346) |
+| `earnings_calibration` | table | [`gcp/schema.sql:4365`](../../../gcp/schema.sql#L4365) |
 | `earnings_history` | table | [`gcp/schema.sql:737`](../../../gcp/schema.sql#L737) |
 | `earnings_options_snapshots` | table | [`gcp/schema.sql:475`](../../../gcp/schema.sql#L475) |
-| `earnings_options_strategy_insights` | table | [`gcp/schema.sql:4574`](../../../gcp/schema.sql#L4574) |
-| `earnings_options_strategy_winners` | table | [`gcp/schema.sql:4602`](../../../gcp/schema.sql#L4602) |
+| `earnings_options_strategy_insights` | table | [`gcp/schema.sql:4593`](../../../gcp/schema.sql#L4593) |
+| `earnings_options_strategy_winners` | table | [`gcp/schema.sql:4621`](../../../gcp/schema.sql#L4621) |
 | `earnings_reactions` | table | [`gcp/schema.sql:783`](../../../gcp/schema.sql#L783) |
-| `earnings_upcoming_with_history` | table | [`gcp/schema.sql:5130`](../../../gcp/schema.sql#L5130) |
+| `earnings_upcoming_with_history` | table | [`gcp/schema.sql:5149`](../../../gcp/schema.sql#L5149) |
 | `economic_events` | table | [`gcp/schema.sql:1455`](../../../gcp/schema.sql#L1455) |
 | `etf_options_daily_greeks` | table | [`gcp/schema.sql:382`](../../../gcp/schema.sql#L382) |
 | `etf_options_snapshots` | table | [`gcp/schema.sql:175`](../../../gcp/schema.sql#L175) |
-| `exit_config_overrides` | table | [`gcp/schema.sql:3575`](../../../gcp/schema.sql#L3575) |
-| `historical_signals` | table | [`gcp/schema.sql:2418`](../../../gcp/schema.sql#L2418) |
-| `indicator_correlation` | table | [`gcp/schema.sql:4415`](../../../gcp/schema.sql#L4415) |
+| `exit_config_overrides` | table | [`gcp/schema.sql:3594`](../../../gcp/schema.sql#L3594) |
+| `historical_signals` | table | [`gcp/schema.sql:2437`](../../../gcp/schema.sql#L2437) |
+| `indicator_correlation` | table | [`gcp/schema.sql:4434`](../../../gcp/schema.sql#L4434) |
 | `insider_transactions` | table | [`gcp/schema.sql:992`](../../../gcp/schema.sql#L992) |
 | `insight_reports` | table | [`gcp/schema.sql:1554`](../../../gcp/schema.sql#L1554) |
-| `insight_reports_history` | table | [`gcp/schema.sql:2349`](../../../gcp/schema.sql#L2349) |
+| `insight_reports_history` | table | [`gcp/schema.sql:2368`](../../../gcp/schema.sql#L2368) |
 | `insight_runs` | table | [`gcp/schema.sql:1590`](../../../gcp/schema.sql#L1590) |
-| `intraday_bar_flag_coverage` | table | [`gcp/schema.sql:5629`](../../../gcp/schema.sql#L5629) |
-| `intraday_bar_flags` | table | [`gcp/schema.sql:5606`](../../../gcp/schema.sql#L5606) |
+| `intraday_bar_flag_coverage` | table | [`gcp/schema.sql:5648`](../../../gcp/schema.sql#L5648) |
+| `intraday_bar_flags` | table | [`gcp/schema.sql:5625`](../../../gcp/schema.sql#L5625) |
 | `intraday_flow_15m` | table | [`gcp/schema.sql:422`](../../../gcp/schema.sql#L422) |
 | `intraday_gex_15m` | table | [`gcp/schema.sql:443`](../../../gcp/schema.sql#L443) |
-| `job_runs` | table | [`gcp/schema.sql:5267`](../../../gcp/schema.sql#L5267) |
+| `job_runs` | table | [`gcp/schema.sql:5286`](../../../gcp/schema.sql#L5286) |
 | `journal_entries` | table | [`gcp/schema.sql:1213`](../../../gcp/schema.sql#L1213) |
 | `level_param_policy` | table | [`gcp/schema.sql:2211`](../../../gcp/schema.sql#L2211) |
 | `market_data_daily` | table | [`gcp/schema.sql:37`](../../../gcp/schema.sql#L37) |
@@ -197,37 +196,37 @@ Three lanes: **ingest** (Scheduler → jobs → Cloud SQL/GCS), **serve** (the t
 | `news_sentiment` | table | [`gcp/schema.sql:1632`](../../../gcp/schema.sql#L1632) |
 | `options_daily_features` | table | [`gcp/schema.sql:285`](../../../gcp/schema.sql#L285) |
 | `playbook_cards` | table | [`gcp/schema.sql:1381`](../../../gcp/schema.sql#L1381) |
-| `playbook_cards_staging` | table | [`gcp/schema.sql:5241`](../../../gcp/schema.sql#L5241) |
+| `playbook_cards_staging` | table | [`gcp/schema.sql:5260`](../../../gcp/schema.sql#L5260) |
 | `premarket_analysis` | table | [`gcp/schema.sql:1327`](../../../gcp/schema.sql#L1327) |
 | `premarket_analysis_history` | table | [`gcp/schema.sql:2053`](../../../gcp/schema.sql#L2053) |
 | `ranker_runs` | table | [`gcp/schema.sql:1067`](../../../gcp/schema.sql#L1067) |
 | `realtime_gex_15m` | table | [`gcp/schema.sql:462`](../../../gcp/schema.sql#L462) |
-| `regime_combo_results` | table | [`gcp/schema.sql:4492`](../../../gcp/schema.sql#L4492) |
-| `schema_apply_history` | table | [`gcp/schema.sql:5432`](../../../gcp/schema.sql#L5432) |
+| `regime_combo_results` | table | [`gcp/schema.sql:4511`](../../../gcp/schema.sql#L4511) |
+| `schema_apply_history` | table | [`gcp/schema.sql:5451`](../../../gcp/schema.sql#L5451) |
 | `sec_filings` | table | [`gcp/schema.sql:959`](../../../gcp/schema.sql#L959) |
 | `signal_alerts` | table | [`gcp/schema.sql:1085`](../../../gcp/schema.sql#L1085) |
-| `signal_metrics` | table | [`gcp/schema.sql:3805`](../../../gcp/schema.sql#L3805) |
-| `strat_combo_results` | table | [`gcp/schema.sql:4524`](../../../gcp/schema.sql#L4524) |
+| `signal_metrics` | table | [`gcp/schema.sql:3824`](../../../gcp/schema.sql#L3824) |
+| `strat_combo_results` | table | [`gcp/schema.sql:4543`](../../../gcp/schema.sql#L4543) |
 | `strat_levels` | table | [`gcp/schema.sql:1672`](../../../gcp/schema.sql#L1672) |
-| `ticker_calibration` | table | [`gcp/schema.sql:3488`](../../../gcp/schema.sql#L3488) |
-| `ticker_info` | table | [`gcp/schema.sql:2483`](../../../gcp/schema.sql#L2483) |
+| `ticker_calibration` | table | [`gcp/schema.sql:3507`](../../../gcp/schema.sql#L3507) |
+| `ticker_info` | table | [`gcp/schema.sql:2502`](../../../gcp/schema.sql#L2502) |
 | `ticker_level_params` | table | [`gcp/schema.sql:2224`](../../../gcp/schema.sql#L2224) |
 | `top_movers_daily` | table | [`gcp/schema.sql:1018`](../../../gcp/schema.sql#L1018) |
 | `top_movers_intraday` | table | [`gcp/schema.sql:1042`](../../../gcp/schema.sql#L1042) |
 | `trades` | table | [`gcp/schema.sql:1170`](../../../gcp/schema.sql#L1170) |
-| `user_preferences` | table | [`gcp/schema.sql:5355`](../../../gcp/schema.sql#L5355) |
-| `user_profile` | table | [`gcp/schema.sql:5386`](../../../gcp/schema.sql#L5386) |
-| `user_roles` | table | [`gcp/schema.sql:5304`](../../../gcp/schema.sql#L5304) |
-| `user_style_results` | table | [`gcp/schema.sql:5223`](../../../gcp/schema.sql#L5223) |
-| `user_watchlists` | table | [`gcp/schema.sql:2655`](../../../gcp/schema.sql#L2655) |
-| `waitlist_signups` | table | [`gcp/schema.sql:5210`](../../../gcp/schema.sql#L5210) |
-| `walk_forward_results` | table | [`gcp/schema.sql:4299`](../../../gcp/schema.sql#L4299) |
-| `watched_tickers` | table | [`gcp/schema.sql:2646`](../../../gcp/schema.sql#L2646) |
-| `watchlist_history` | table | [`gcp/schema.sql:2775`](../../../gcp/schema.sql#L2775) |
-| `watchlist_history_origin` | table | [`gcp/schema.sql:3381`](../../../gcp/schema.sql#L3381) |
-| `watchlists` | table | [`gcp/schema.sql:2539`](../../../gcp/schema.sql#L2539) |
-| `earnings_event_outcomes` | materialized view | [`gcp/schema.sql:4740`](../../../gcp/schema.sql#L4740) |
-| `earnings_ticker_lean` | materialized view | [`gcp/schema.sql:4935`](../../../gcp/schema.sql#L4935) |
+| `user_preferences` | table | [`gcp/schema.sql:5374`](../../../gcp/schema.sql#L5374) |
+| `user_profile` | table | [`gcp/schema.sql:5405`](../../../gcp/schema.sql#L5405) |
+| `user_roles` | table | [`gcp/schema.sql:5323`](../../../gcp/schema.sql#L5323) |
+| `user_style_results` | table | [`gcp/schema.sql:5242`](../../../gcp/schema.sql#L5242) |
+| `user_watchlists` | table | [`gcp/schema.sql:2674`](../../../gcp/schema.sql#L2674) |
+| `waitlist_signups` | table | [`gcp/schema.sql:5229`](../../../gcp/schema.sql#L5229) |
+| `walk_forward_results` | table | [`gcp/schema.sql:4318`](../../../gcp/schema.sql#L4318) |
+| `watched_tickers` | table | [`gcp/schema.sql:2665`](../../../gcp/schema.sql#L2665) |
+| `watchlist_history` | table | [`gcp/schema.sql:2794`](../../../gcp/schema.sql#L2794) |
+| `watchlist_history_origin` | table | [`gcp/schema.sql:3400`](../../../gcp/schema.sql#L3400) |
+| `watchlists` | table | [`gcp/schema.sql:2558`](../../../gcp/schema.sql#L2558) |
+| `earnings_event_outcomes` | materialized view | [`gcp/schema.sql:4759`](../../../gcp/schema.sql#L4759) |
+| `earnings_ticker_lean` | materialized view | [`gcp/schema.sql:4954`](../../../gcp/schema.sql#L4954) |
 | `v_etf_options_node` | view | [`gcp/schema.sql:319`](../../../gcp/schema.sql#L319) |
 <!-- inventory:tables:end -->
 
@@ -354,6 +353,8 @@ Declared in `gcp/schema.sql` but absent live: `bar_recompute_ledger`, `intraday_
 
 66 jobs exist live; 67 are declared by a `deploy_*` function in [`gcp/deploy.sh`](../../../gcp/deploy.sh). All 66 live names are declared, so no live job lacks a `deploy_*` function, and one declared job is not deployed (`compute-spx-greeks-backfill`; read live 2026-11-16). The 10 jobs that were created by hand with `gcloud run jobs create` in May 2026 and were not reproducible from the repo (`backtest-playability`, `compare-tier-fires`, `exec-backtest`, `p2-outcomes-grid`, `p45-deep-ds`, `p7-analyze-tf`, `p7-build-multi-tf-features`, `p7a-iwm-30m-pipeline`, `p7b-next-candle-classifier`, `strat-dir-features`; none of them scheduled) were deleted live on 2026-11-14. `p2-build-gamma-levels`, the one hand-made job with a scheduler (`gamma-levels-daily`), was codified as `deploy_p2_build_gamma_levels` in September 2026 (#829, #834). Retry policy is **`--max-retries 0` for 46 of the 67 declared jobs, `1` for 20 and `2` for one** (each row below says which); five fetchers omit `--task-timeout` and run at the Cloud Run default of 600 s.
 
+> The dated inventory below preserves historical evidence, not current operating instructions. The December 25 names-only us-east1 inventory ([run 51789288963](https://github.com/TeneikaAskew/stocks/actions/runs/51789288963)) did not list `evaluate-ew-strikes` or `evaluate-ew-strikes-daily`. Image contents, API output, a complete database-backed inventory and the shared calendar compatibility helper remain separate verification work.
+
 <!-- inventory:jobs:start -->
 | Job | Declared | Entrypoint | Memory / CPU / timeout / retries | Image | Last execution (live 2026-09-07) |
 |---|---|---|---|---|---|
@@ -437,7 +438,7 @@ Declared in `gcp/schema.sql` but absent live: `bar_recompute_ledger`, `intraday_
 | `weekend-review` | [`gcp/deploy.sh:2129`](../../../gcp/deploy.sh#L2129) | python -m gcp.weekend_review | 1Gi / 1 CPU / 600s / retries 1 (defaults) | main | 2026-09-05 ok |
 <!-- inventory:jobs:end -->
 
-Groups, for orientation: **ingest** (`fetch-*`, `backfill-*`, `intraday-bulk-backfill`), **options analytics** (`fetch-av-options-*`, `build-options-*`, `build-realtime-gex`, `etf-options-retention`), **daily analysis and delivery** (`premarket-brief`, `earnings-reactions-brief`, `earnings-long-watchlist`, `auto-refresh-top-n`, `insight-pipeline`, `insight-discord-push`, `signal-monitor`, `signal-monitor-eod-resolver`, `premarket-playbook-resolver`, `phase6-playbook`, `weekend-review`, `evaluate-ew-strikes`, `compute-earnings-reactions`, `refresh-earnings-views`), **quality and audits** (`signal-quality-report`, `signal-quality-alarm`, `freshness-watchdog`, `audit-*`), **research image** (`strat-engine`, `direction-*`, `magnitude-*`, `regime-combo`, `indicator-correlation`, `param-sweep`, `earnings-sweep`, `backtest-pipeline`, `backtest`), **ops** (`apply-schema-migrations`, `db-query`, `cloud-sql-weekly-export`, `calibrate-thresholds`, `backfill-ticker`, `validate-brief`, `signal-replay`).
+Groups, for orientation: **ingest** (`fetch-*`, `backfill-*`, `intraday-bulk-backfill`), **options analytics** (`fetch-av-options-*`, `build-options-*`, `build-realtime-gex`, `etf-options-retention`), **daily analysis and delivery** (`premarket-brief`, `earnings-reactions-brief`, `earnings-long-watchlist`, `auto-refresh-top-n`, `insight-pipeline`, `insight-discord-push`, `signal-monitor`, `signal-monitor-eod-resolver`, `premarket-playbook-resolver`, `phase6-playbook`, `weekend-review`, `compute-earnings-reactions`, `refresh-earnings-views`), **quality and audits** (`signal-quality-report`, `signal-quality-alarm`, `freshness-watchdog`, `audit-*`), **research image** (`strat-engine`, `direction-*`, `magnitude-*`, `regime-combo`, `indicator-correlation`, `param-sweep`, `earnings-sweep`, `backtest-pipeline`, `backtest`), **ops** (`apply-schema-migrations`, `db-query`, `cloud-sql-weekly-export`, `calibrate-thresholds`, `backfill-ticker`, `validate-brief`, `signal-replay`).
 
 ## 7. Cloud Run Services, auth and the API
 
@@ -499,11 +500,11 @@ Staging is therefore the service users actually hit, with open self-signup over 
 | `GET` | `/api/backtest/equity/{ticker}` | [`platform/api/routers/backtest.py:258`](../../../platform/api/routers/backtest.py#L258) | Return equity curve from the most recent equity CSV for the given ticker, |
 | `POST` | `/api/backtest/replay-trades` | [`platform/api/routers/backtest.py:517`](../../../platform/api/routers/backtest.py#L517) | Score the signed-in user's labeled journal trades against actual bars |
 | `GET` | `/api/backtest/results/{ticker}` | [`platform/api/routers/backtest.py:189`](../../../platform/api/routers/backtest.py#L189) | Return trades from the most recent backtest CSV for the given ticker, |
-| `GET` | `/api/catalysts/asof/{ticker}` | [`platform/api/routers/catalysts.py:651`](../../../platform/api/routers/catalysts.py#L651) | Unified point-in-time catalyst view for a ticker. |
-| `GET` | `/api/catalysts/events` | [`platform/api/routers/catalysts.py:163`](../../../platform/api/routers/catalysts.py#L163) | Get catalyst events grouped by date. |
-| `GET` | `/api/catalysts/snapshot/{ticker}` | [`platform/api/routers/catalysts.py:652`](../../../platform/api/routers/catalysts.py#L652) | Unified point-in-time catalyst view for a ticker. |
-| `GET` | `/api/catalysts/ticker/{ticker}` | [`platform/api/routers/catalysts.py:614`](../../../platform/api/routers/catalysts.py#L614) | Get all catalyst events for a specific ticker. |
-| `GET` | `/api/catalysts/types` | [`platform/api/routers/catalysts.py:821`](../../../platform/api/routers/catalysts.py#L821) | Return available catalyst types and WSH upgrade info. |
+| `GET` | `/api/catalysts/asof/{ticker}` | [`platform/api/routers/catalysts.py:685`](../../../platform/api/routers/catalysts.py#L685) | Unified point-in-time catalyst view for a ticker. |
+| `GET` | `/api/catalysts/events` | [`platform/api/routers/catalysts.py:194`](../../../platform/api/routers/catalysts.py#L194) | Get catalyst events grouped by date. |
+| `GET` | `/api/catalysts/snapshot/{ticker}` | [`platform/api/routers/catalysts.py:686`](../../../platform/api/routers/catalysts.py#L686) | Unified point-in-time catalyst view for a ticker. |
+| `GET` | `/api/catalysts/ticker/{ticker}` | [`platform/api/routers/catalysts.py:646`](../../../platform/api/routers/catalysts.py#L646) | Get all catalyst events for a specific ticker. |
+| `GET` | `/api/catalysts/types` | [`platform/api/routers/catalysts.py:855`](../../../platform/api/routers/catalysts.py#L855) | Return available catalyst types and WSH upgrade info. |
 | `GET` | `/api/config/firebase` | [`platform/api/routers/config.py:47`](../../../platform/api/routers/config.py#L47) | Public runtime auth config for the frontend bootstrap. |
 | `GET` | `/api/config/indicators` | [`platform/api/routers/config.py:77`](../../../platform/api/routers/config.py#L77) | Return indicator periods, signal thresholds, and zone labels. |
 | `GET` | `/api/config/market-hours` | [`platform/api/routers/config.py:145`](../../../platform/api/routers/config.py#L145) | Return US equity market session windows, holidays and early closes. |
@@ -598,6 +599,8 @@ Deployed by [`gcp/deploy.sh:2922`](../../../gcp/deploy.sh#L2922); stdlib `http.s
 ## 8. Cloud Scheduler timeline
 
 All entries run in `America/New_York`. `gcp/deploy.sh` declares 65 entries <!-- verify-docs-ok: repo-declared count; the live count is stated in the same paragraph --> and live has 65: #1004 consolidated the per-hour news and sec-filings entries into `news-sentiment-hourly`, `news-topics-hourly` and `sec-filings-intraday` (each created through `_schedule_verified`, which deletes the per-hour entries only after the replacement reads back ENABLED) and added the Discord warm window; #1005 added `phase6-playbook-daily` and retired `signal-quality-report-hourly`, whose live entry (PAUSED since 2026-05-05) was deleted on 2026-09-07. The table carries both views.
+
+> The dated inventory below preserves historical evidence, not current operating instructions. The December 25 names-only us-east1 inventory ([run 51789288963](https://github.com/TeneikaAskew/stocks/actions/runs/51789288963)) did not list `evaluate-ew-strikes` or `evaluate-ew-strikes-daily`. Image contents, API output, a complete database-backed inventory and the shared calendar compatibility helper remain separate verification work.
 
 <!-- inventory:schedulers:start -->
 | Scheduler | Cron (America/New_York) | Target | Args override | State (live) | Last attempt |
@@ -704,7 +707,7 @@ All entries run in `America/New_York`. `gcp/deploy.sh` declares 65 entries <!-- 
 | 21:00 | `av-options-daily` (Mon–Fri), `av-intraday-nightly` (Mon–Sat, `--symbol=ALL --force`), `premarket-brief-sunday` (Sun: week-ahead mode) |
 | 21:15 | `premarket-playbook-resolver-daily` |
 | 22:00 / 22:30 | `options-daily-features`, `gamma-levels-daily` (→ `p2-build-gamma-levels`) |
-| 23:00 / 23:15 / 23:35 | `fetch-market-data-daily` + `evaluate-ew-strikes-daily`, `options-daily-greeks`, `strat-engine-daily` |
+| 23:00 / 23:15 / 23:35 | `fetch-market-data-daily`, `options-daily-greeks`, `strat-engine-daily` |
 | Sat 09:00 / Sun 10:00 | `weekend-review-weekly`, `audit-walkforward-weekly` / `audit-brief-bias-weekly` |
 | hourly | `reconcile-failure-notifier-hourly` |
 | monthly / quarterly | `av-intraday-monthly` (1st 21:00), `av-options-monthly` (1st 05:00), `calibrate-thresholds-quarterly` (1st of Jan/Apr/Jul/Oct 02:00, never fired yet) |
@@ -728,7 +731,7 @@ All entries run in `America/New_York`. `gcp/deploy.sh` declares 65 entries <!-- 
 | ForexFactory | `ff_calendar_thisweek.json` (event times) | none | falls back to FRED-only events (no times) |
 | SEC EDGAR | `company_tickers.json`, `submissions/CIK*.json` → `sec_filings` | `sec-user-agent` | 429/5xx retried with backoff and a per-run budget (#947) |
 | FinViz | peers and ticker news (`lib/ticker_info.py`, `gcp/fetchers/fetch_rss_news.py`) | none (HTML) | brittle; `fetch_rss_news.py` has no deploy block and is not scheduled |
-| Earnings Whispers | strategy and strike picks in `earnings_calendar` | `ew-user`/`ew-pass` cookie flow; four historical exports are committed under `archive/google-apps-script/data/` (#998) | falls back to AlphaVantage + Unusual Whales |
+| Earnings Whispers (retired) | Historical strategy/strike records only; no current fetching or scoring | Secret resources retained; four historical exports remain under `archive/google-apps-script/data/` (#998) | Not an active provider or fallback |
 | Unusual Whales | earnings calendar with market-cap ranking | API key | falls back to AlphaVantage |
 | Benzinga | catalyst calendar for the catalysts router | `benzinga-api-key` | page degrades; not a scheduled fetcher |
 | Vertex AI | Gemini for `brief_explanations` (`BRIEF_LLM_MODEL`, default `gemini-3.1-flash-lite`, [`gcp/brief_explanations.py:86`](../../../gcp/brief_explanations.py#L86)) and the six insight roles in `model_routing`; `text-embedding-005` for `journal_entries.embedding` | ADC via `trading-runner@` / `trading-platform-svc@` | `BRIEF_LLM_DISABLE=1` bypasses the brief LLM; reflection memory is skipped without embeddings |
@@ -742,7 +745,7 @@ All entries run in `America/New_York`. `gcp/deploy.sh` declares 65 entries <!-- 
 1. **21:00** `av-options-daily` → `fetch-av-options-backfill` (`fetch_av_historical_options --tickers SPY IWM QQQ SPX --from-latest`) appends the day's option chain to `etf_options_snapshots`; `av-intraday-nightly` pulls the prior session's 1-minute bars into `market_data_intraday`.
 2. **21:15** `premarket-playbook-resolver` walks the day's RTH bars for every `(analysis_date, ticker)` in `premarket_analysis` and records trigger/target/stop outcomes.
 3. **22:00** `build-options-daily-features` materializes `options_daily_features` from the snapshots; **22:30** `p2-build-gamma-levels` (`deploy_p2_build_gamma_levels`, codified from the live job on 2026-09-07) writes `gamma_levels_eod`.
-4. **23:00** `fetch-market-data` upserts daily OHLCV + indicators into `market_data_daily` (and the current month's intraday), writes parquet to GCS; `evaluate-ew-strikes` scores the Earnings Whispers picks into `earnings_calendar.ew_*`.
+4. **23:00** `fetch-market-data` upserts daily OHLCV + indicators into `market_data_daily` (and the current month's intraday), writes parquet to GCS. Historical `earnings_calendar.ew_*` values are retained; the retired scorer no longer updates them.
 5. **23:15** `build-options-greeks` writes `etf_options_daily_greeks`; **23:35** `strat-engine-daily` runs `strat_data_builder` to refresh `strat_features_*`; **02:00** `strat-enrich-daily` runs `strat_enrich_levels --mode=backfill-all`.
 6. **01:00–03:00** `historical-signals-watchlist`, `signal-quality-report-nightly`, `signal-quality-alarm`, `backfill-daily-indicators`, `options-retention`.
 
@@ -886,6 +889,8 @@ Backup and restore procedures are in [CLAUDE.md → Backup and disaster recovery
 
 ## 15. Live-vs-repo reconciliation
 
+The generated block below preserves its dated 2026-09-07 observation. Its EW job/scheduler entries are historical evidence, not current run instructions or proof that those resources still exist. Current source rejects the retired deployment target; release verification is recorded separately.
+
 <!-- inventory:reconcile:start -->
 Live read 2026-09-07T04:35:16Z. Repo declares 67 jobs / 67 schedulers; live has 76 / 65. <!-- verify-docs-ok: repo-declared and live counts side by side -->
 
@@ -942,7 +947,7 @@ Every production module under `gcp/`, `lib/` and `platform/api/` — walked recu
 | [`gcp/fetchers/backfill_daily_indicators.py`](../../../gcp/fetchers/backfill_daily_indicators.py) | Self-healing backfill of derived indicator columns in market_data_daily. | `backfill-daily-indicators` |
 | [`gcp/fetchers/build_options_daily_features.py`](../../../gcp/fetchers/build_options_daily_features.py) | Populate the materialized `options_daily_features` table (perf fix). | `build-options-daily-features` |
 | [`gcp/fetchers/compute_earnings_reactions.py`](../../../gcp/fetchers/compute_earnings_reactions.py) | Cloud Run Job: Populate earnings_reactions from earnings_history ⨝ market_data_daily. | `compute-earnings-reactions` |
-| [`gcp/fetchers/evaluate_ew_strikes.py`](../../../gcp/fetchers/evaluate_ew_strikes.py) | EW strike verdict evaluator — runs after market close to score how | — |
+| [`gcp/fetchers/evaluate_ew_strikes.py`](../../../gcp/fetchers/evaluate_ew_strikes.py) | Compatibility NYSE calendar shim after scorer retirement. | — |
 | [`gcp/fetchers/export_intraday_bars.py`](../../../gcp/fetchers/export_intraday_bars.py) | A durable bucket file of the SPY, QQQ and IWM 1-min bars, one Parquet | — |
 | [`gcp/fetchers/fetch_alphavantage_intraday.py`](../../../gcp/fetchers/fetch_alphavantage_intraday.py) | Cloud Run Job: Fetch AlphaVantage 1-min historical intraday → Cloud SQL. | `fetch-alphavantage-intraday`, `intraday-bulk-backfill` |
 | [`gcp/fetchers/fetch_av_earnings_options_backfill.py`](../../../gcp/fetchers/fetch_av_earnings_options_backfill.py) | Cloud Run Job: backfill T-1 options snapshots for every earnings event. | `earnings-options-backfill` |
@@ -1084,6 +1089,8 @@ Every production module under `gcp/`, `lib/` and `platform/api/` — walked recu
 | [`lib/options_exec_backtest/runner.py`](../../../lib/options_exec_backtest/runner.py) | Walk-forward orchestrator for the options exec backtest. | — |
 | [`lib/options_greeks.py`](../../../lib/options_greeks.py) | Black-Scholes-Merton implied volatility solve and Greeks computation for | — |
 | [`lib/options_intraday.py`](../../../lib/options_intraday.py) | Intraday option repricing from EOD snapshots + 1-min underlying bars. | — |
+| [`lib/playbook_rules.py`](../../../lib/playbook_rules.py) | The level study's entry, filter, stop and exit rules as versioned variants | — |
+| [`lib/signal_exits.py`](../../../lib/signal_exits.py) | The exit policy of a signal alert, in one place. | — |
 | [`lib/signals.py`](../../../lib/signals.py) | Signal generation — 3-of-5 condition scoring for CALL and PUT entries, | — |
 | [`lib/single_flight.py`](../../../lib/single_flight.py) | Coalesce concurrent work on the same key without parking worker threads. | — |
 | [`lib/strat.py`](../../../lib/strat.py) | The Strat candle classification system. | — |

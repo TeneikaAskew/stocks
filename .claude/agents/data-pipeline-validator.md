@@ -18,7 +18,7 @@ GitHub Actions workflows → gcp/fetchers/*.py → Cloud SQL + GCS
                                                       ↓
                                           platform/api/routers/*.py
                                                       ↓
-                                            platform/src/ (React)
+                                         solyra repo: src/ (React)
 ```
 
 ## Cloud SQL Tables (source of truth: `gcp/schema.sql`)
@@ -92,7 +92,7 @@ For each data flow path, verify:
 | Fetcher | gcp/fetchers/fetch_*.py | PASS | — |
 | DataLoader | lib/data_loader.py | FAIL | Missing column X |
 | API | platform/api/routers/*.py | PASS | — |
-| Frontend | platform/src/routes/*.tsx | WARN | Type not updated |
+| Frontend | solyra `src/routes/*.tsx`, `src/types/` | WARN | Type not updated |
 
 ### Data Freshness
 
@@ -119,7 +119,7 @@ For each data flow path, verify:
 - `gcp/fetchers/*.py` — what gets written to each table
 - `lib/data_loader.py` — how data is read from Cloud SQL
 - `platform/api/routers/*.py` — what the API exposes to the frontend
-- `platform/src/routes/*.tsx` — what the frontend expects
+- What the frontend expects: the solyra repo's `src/routes/*.tsx` and `src/types/` (read them from a sibling checkout at `../solyra/` when present; otherwise report the frontend as not checked)
 - `scripts/validate_market_data.py` — automated validation script
 - `.github/workflows/*.yml` — scheduled fetcher workflows
 

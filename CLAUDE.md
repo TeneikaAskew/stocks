@@ -28,7 +28,11 @@ The owner's latest instruction in a session supersedes earlier holds in it.
 If another lane blocks you, open a small PR for the blocking piece or coordinate with that lane's owner instead of waiting.
 
 ## Project Overview
-This is a stocks/trading application project that includes Google Apps Script components for market data fetching, historical data backfilling, and continuation systems for long-running operations.
+This repo is the backend of the trading platform: the research library
+(`lib/`), the FastAPI service (`platform/api/`), and the Cloud Run jobs and
+fetchers (`gcp/`) that write to Cloud SQL. The React frontend lives in the
+solyra repo (`TeneikaAskew/solyra`). The original Google Apps Script code is
+archived under `archive/google-apps-script/`.
 
 ## Critical Rules - MUST FOLLOW
 
@@ -653,8 +657,9 @@ If you find yourself writing any of these, the new code is wrong:
 #### Enforcement
 
 A new `fallback-guard` sub-agent (`.claude/agents/fallback-guard.md`)
-auto-triggers on edits to `lib/**`, `gcp/**`, `platform/api/**`,
-`platform/src/**`, `.github/workflows/fetch-*.yml`. It blocks PRs
+auto-triggers on edits to `lib/**`, `gcp/**`, `platform/api/**` and
+`.github/workflows/fetch-*.yml` (the frontend and its own fallback-guard
+live in the solyra repo). It blocks PRs
 that introduce any of the five forbidden patterns. It is also wired
 into `/audit-review` as a gate and `/gcp-deploy` Step 0 via
 `pre-deploy-check` so production cannot ship new fallbacks.
@@ -900,15 +905,9 @@ does not answer "does anything await this handler?" That gap shipped a
 `TypeError` 500 on every `/levels` request that a 4,253-test suite passed
 over.
 
-A guard for both directions is written and lands with the threading migration
-on **#991**, as `tests/api/test_api_handler_dispatch.py`. It does not exist in
-this tree, and saying otherwise here would promise a safety net that never
-runs — the same shape of claim as the "0 uncovered" number that turned out to
-count docstrings. Until it merges, this is a rule you enforce by reading the
-diff.
-
-When it does land it works via AST, because a regex anchored to `^async def`
-cannot see a handler nested inside an `if`, and one was.
+The guard for both directions is `tests/api/test_api_handler_dispatch.py`.
+It works via AST, because a regex anchored to `^async def` cannot see a
+handler nested inside an `if`, and one was.
 
 ---
 
@@ -1084,17 +1083,12 @@ Follow this rigorous testing approach:
 ## Project-Specific Context
 
 ### Technology Stack
-- Google Apps Script for spreadsheet automation
-- JavaScript/TypeScript for core logic
-- Yahoo Finance API integration
-- Caching mechanisms for API optimization
-- Continuation patterns for long-running operations
+- Python: `lib/` (research library), `platform/api/` (FastAPI), `gcp/` (Cloud Run jobs and fetchers)
+- Cloud SQL (Postgres) as the system of record; GCS for ingestion staging
+- Cloud Run Jobs fired by Cloud Scheduler; GitHub Actions for CI and the staging deploy
+- Vendor data sources as named in rule 3.7 (AlphaVantage, FRED, ForexFactory, Yahoo)
 
 ### Key Components
-- Historical data backfilling system
-- Yahoo API fetching with cache-first approach
-- Execution continuation for Google Apps Script timeout handling
-- Cloud Console logging integration
 - Strat methodology (`lib/strat.py`) — candle classification (1/2U/2D/3),
   combo detection (Failed_2U/2D, RevStrat reversals, continuations),
   FTFC scoring across timeframes
@@ -1479,11 +1473,8 @@ else in this guide.
 
 ### Backup and disaster recovery
 
-Cloud SQL `trading-db` is moving to a 3-layer backup posture. **As of
-2026-05-10**, the first two layers are live and the third is in flight
-on a PR — see the status column. The doc reflects the target state so
-it's ready to use the moment the third layer lands; check the status
-before relying on a layer that isn't yet deployed.
+Cloud SQL `trading-db` has a 3-layer backup posture. All three layers are
+live; the status column records when each was last verified.
 
 | Layer | What | Retention | Recovery granularity | Status |
 |---|---|---|---|---|
@@ -1530,8 +1521,8 @@ gcloud sql instances clone trading-db trading-db-pitr-test \
 
 # 4. Pull the latest weekly pg_dump and restore to a local Postgres
 #    or a throwaway Cloud SQL instance.
-#    NOTE: only valid once PR #389 lands and at least one dump has run.
-#    Run step (a) first; an empty listing means the layer isn't live yet.
+#    Run step (a) first; an empty listing means no dump exists for the
+#    date you need.
 gcloud storage ls gs://adept-mountain-474619-d4-trading-data/sql-dumps/   # (a)
 gcloud storage cp gs://adept-mountain-474619-d4-trading-data/sql-dumps/trading-YYYYMMDD-HHMMSS.sql.gz - \
     | gunzip \
@@ -1572,13 +1563,11 @@ gcloud sql backups list --instance=trading-db --limit=1 \
 # startTime should be within last 24h, status SUCCESSFUL
 
 # 3. Verify last pg_dump landed and is non-empty
-#    (only meaningful once PR #389 is deployed; before then, empty
-#    listing is expected and is NOT a healthcheck failure)
+#    (the weekly job is live, so expect at least one dump here)
 gcloud storage ls -l gs://adept-mountain-474619-d4-trading-data/sql-dumps/ \
     | sort -k2 | tail -2
 
 # 4. Verify the latest pg_dump gunzips cleanly (integrity smoke test).
-#    Same caveat — only after #389 is live.
 gcloud storage cp gs://.../trading-LATEST.sql.gz - | gzip -t && echo "OK"
 ```
 
@@ -1906,12 +1895,11 @@ default:
    file's body is kept for archaeology — it documents what the old
    approach did.
 
-Live examples to copy from:
-- `analyze-market-data.yml` — pattern 2 (manual fallback)
-- `fetch-alphavantage-intraday-monthly.yml` — pattern 2 (manual fallback)
-- `fetch-news-sentiment.yml` — pattern 2 (manual fallback)
-- `fetch-market-data.yml.disabled` — pattern 1 (fully retired)
-- `earnings-options-analytics.yml.disabled` — pattern 1 (fully retired)
+Live example to copy from:
+- `fetch-market-data.yml.disabled`: pattern 1 (fully retired)
+
+No pattern 2 (manual fallback) workflow remains in `.github/workflows/`;
+use the header comment above as the template.
 
 ### Automated Workflow Failure Handling
 
@@ -1954,13 +1942,12 @@ The system consists of two main components:
 
 #### Workflows Using This System
 
-All major workflows in this project use automated failure handling:
-- `fetch-market-data.yml` - Daily market data updates
-- `earnings-options-analytics.yml` - Analytics pipeline
-- `update_economic_events_calendar.yml` - Economic calendar updates
-- `fetch-economic-events-calendar.yml` - Economic events calendar fetching
-- `analyze-market-data.yml` - Market data analysis
-- `download-google-sheets.yml` - Google Sheets data downloads
+Workflows that call the failure handler today (the data-fetching workflows
+that used to be listed here moved to Cloud Run Jobs or were retired):
+- `backtest-pipeline.yml`
+- `deploy-staging.yml`
+- `gh-api.yml`
+- `update-superpowers.yml`
 
 **Important**: When creating new workflows, always add the failure handler job to ensure consistent error tracking and automated issue creation.
 

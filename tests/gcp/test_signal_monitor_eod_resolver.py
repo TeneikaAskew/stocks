@@ -901,3 +901,159 @@ def test_the_scheduled_run_writes_nothing_for_an_alert_after_the_close(caplog):
     warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert any('SPY' in m and '2026-11-27 18:30:07' in m and 'session close' in m
                for m in warned), warned
+
+
+# ── One exit policy with the live monitor (FEAT-SIGNAL-001 replayable signal
+#    exits, done_when item 3) ─────────────────────────────────────────────────
+# Spec: docs/superpowers/specs/2026-12-02-feat-signal-001-replayable-signal-exits.md
+# (Design 3). _detect_exit returns lib.signal_exits.exit_reason's answer, the
+# walk starts after the alert's own minute, and eod_close is
+# lib.signal_exits.eod_close. Two behaviours change, each pinned below: a
+# stored RSI of exactly 0.0 exits a PUT, and an alert stamped on a whole
+# minute is not exited on its own fire bar.
+
+
+def _bare_resolver():
+    from gcp.signal_monitor_eod_resolver import EODResolver
+    resolver = EODResolver()
+    resolver.loader = None      # no case below may reach the loader
+    return resolver
+
+
+def _rsi_bar(resolver, close, rsi):
+    return pd.Series({'Close': close, resolver.indicator_cfg.rsi_col: rsi})
+
+
+def test_detect_exit_returns_the_shared_policys_answer():
+    resolver = _bare_resolver()
+    for answer in ('target_hit', 'time_stop', 'rsi_extreme', 'fixed_horizon', None):
+        with patch('lib.signal_exits.exit_reason', return_value=answer) as policy:
+            got = resolver._detect_exit(_rsi_bar(resolver, 100.4, 61.5), 12.0, 'CALL', 101.0, 30)
+        assert got == answer
+        policy.assert_called_once_with('CALL', 100.4, 61.5, 12.0, 101.0, 30, resolver.exit_cfg)
+
+
+def test_a_stored_rsi_of_exactly_zero_exits_a_put_as_in_the_live_monitor():
+    """Changed with the shared policy. The resolver read a missing RSI as 0
+    and so had to refuse every PUT exit at 0 (`0 < rsi`); a real 0.0, fourteen
+    losing bars, is the most extreme reading a PUT can have and the live
+    monitor exits on it (test_check_exits_put_rsi_extreme_with_a_real_zero_rsi_fires)."""
+    resolver = _bare_resolver()
+    assert resolver._detect_exit(_rsi_bar(resolver, 100.0, 0.0), 5.0, 'PUT', 90.0, 30) == 'rsi_extreme'
+
+    from gcp.signal_monitor import SignalMonitor
+    monitor = SignalMonitor()
+    monitor.webhook_url = ""
+    monitor._open_position('QQQ', datetime.now() - timedelta(minutes=5), 'PUT',
+                           100.0, 90.0, 30, 4.0, 'medium', 0.5)
+    with patch.object(monitor, '_fire_exit_alert') as fire, patch.object(monitor, '_persist_exit'):
+        monitor._check_exits('QQQ', _rsi_bar(resolver, 100.0, 0.0), 100.0)
+    assert fire.call_args[0][2] == 'rsi_extreme'
+
+
+@pytest.mark.parametrize("direction, target", [('CALL', 110.0), ('PUT', 90.0)])
+def test_a_missing_rsi_exits_nothing(direction, target):
+    """None reaches the policy, never 0: a bar with no RSI cannot be an RSI exit."""
+    resolver = _bare_resolver()
+    rsi_col = resolver.indicator_cfg.rsi_col
+    for bar in (pd.Series({'Close': 100.0, rsi_col: float('nan')}),
+                pd.Series({'Close': 100.0, rsi_col: None}),
+                pd.Series({'Close': 100.0})):
+        assert resolver._detect_exit(bar, 5.0, direction, target, 30) is None
+        with patch('lib.signal_exits.exit_reason', return_value=None) as policy:
+            resolver._detect_exit(bar, 5.0, direction, target, 30)
+        assert policy.call_args[0][2] is None
+
+
+def _resolve_frame(frame, alert_fields):
+    from gcp.signal_monitor_eod_resolver import EODResolver
+    resolver = _bare_resolver()
+    alert = pd.Series({'ticker': 'SPY', 'alert_date': '2026-10-06', 'direction': 'CALL',
+                       'price_at_signal': 100.0, 'target_price': 110.0,
+                       'time_stop_minutes': 30, **alert_fields})
+    walked = []
+    real = EODResolver._detect_exit
+
+    def _recording(self, bar, elapsed_min, *args):
+        walked.append((bar.name, elapsed_min))
+        return real(self, bar, elapsed_min, *args)
+
+    with patch.object(EODResolver, '_detect_exit', _recording):
+        return resolver.resolve_one(alert, bars=frame), walked
+
+
+def test_the_walk_leaves_out_the_fire_bar_of_an_alert_stamped_on_the_minute():
+    """Changed with the shared policy. A replay row carries its fire bar's own
+    minute as alert_ts. The monitor never checks an exit on the bar that
+    fired, so neither does the resolver: the 10:00 bar is at the target and is
+    not the exit; the 10:03 bar is."""
+    resolver = _bare_resolver()
+    frame = _session_frame(resolver, '2026-10-06', '09:30', '15:59',
+                           closes={'10:00': 110.5, '10:03': 110.2})
+    res, walked = _resolve_frame(frame, {'alert_ts': datetime(2026, 10, 6, 14, 0, 0)})
+    assert walked[0] == (pd.Timestamp('2026-10-06 14:01'), 1.0)
+    assert res['exit_reason'] == 'target_hit'
+    assert res['exit_ts'] == datetime(2026, 10, 6, 14, 3)
+    assert res['exit_price'] == 110.2
+
+
+@pytest.mark.parametrize("seconds, microseconds", [(0, 1), (7, 0), (59, 999999)])
+def test_the_walk_of_an_alert_inside_a_minute_covers_the_bars_it_covers_on_main(seconds, microseconds):
+    """A live alert_ts carries seconds. On main the walk took the bars at or
+    after alert_ts; the bars after the alert's own minute are the same set,
+    and the minutes elapsed are still measured from alert_ts itself."""
+    resolver = _bare_resolver()
+    frame = _session_frame(resolver, '2026-10-06', '09:30', '15:59')
+    alert_ts = datetime(2026, 10, 6, 14, 0, seconds, microseconds)
+    res, walked = _resolve_frame(frame, {'alert_ts': alert_ts, 'time_stop_minutes': 3})
+    session = frame[frame.index < pd.Timestamp('2026-10-06 20:00')]
+    on_main = list(session[session.index >= pd.Timestamp(alert_ts)].index[:len(walked)])
+    assert [ts for ts, _ in walked] == on_main
+    assert walked[0][0] == pd.Timestamp('2026-10-06 14:01')
+    assert walked[0][1] == pytest.approx((60 - seconds - microseconds / 1e6) / 60.0)
+    assert res['exit_reason'] == 'time_stop'
+    # 3 minutes from 14:00:ss is first reached by the 14:04 bar when ss > 0.
+    assert res['exit_ts'] == datetime(2026, 10, 6, 14, 4)
+
+
+def test_an_alert_in_the_last_minute_on_the_minute_still_closes_at_the_close():
+    """Nothing is left to walk after a 15:59:00 alert; the fallback prices the
+    close at the 15:59 bar, as it does for an alert after the last bar."""
+    resolver = _bare_resolver()
+    frame = _session_frame(resolver, '2026-10-06', '09:30', '15:59')
+    res, walked = _resolve_frame(frame, {'alert_ts': datetime(2026, 10, 6, 19, 59, 0)})
+    assert walked == []
+    assert res['exit_reason'] == 'eod_close'
+    assert res['exit_ts'] == datetime(2026, 10, 6, 20, 0)
+    assert res['exit_price'] == 100.02
+
+
+def test_the_eod_close_rule_is_the_shared_one_and_gives_the_values_it_gave():
+    from lib import signal_exits
+    from gcp import signal_monitor_eod_resolver as module
+    resolver = _bare_resolver()
+    frame = _session_frame(resolver, '2026-10-06', '09:30', '15:57')
+    alert = {'alert_ts': datetime(2026, 10, 6, 19, 30, 7), 'time_stop_minutes': 600}
+    close = datetime(2026, 10, 6, 20, 0)
+
+    assert module.EOD_CLOSE_REACH is signal_exits.EOD_CLOSE_REACH
+    with patch('lib.signal_exits.eod_close', wraps=signal_exits.eod_close) as rule:
+        res, _walked = _resolve_frame(frame, alert)
+    rule.assert_called_once_with(pd.Timestamp('2026-10-06 19:57'), 100.02, close)
+    assert res == {'ticker': 'SPY', 'alert_ts': alert['alert_ts'], 'exit_ts': close,
+                   'exit_reason': 'eod_close', 'exit_price': 100.02,
+                   'exit_return_pct': pytest.approx(0.02)}
+    assert type(res['exit_ts']) is datetime
+
+    # When the rule says the close is not known, nothing is resolved.
+    with patch('lib.signal_exits.eod_close', return_value=None):
+        res, _walked = _resolve_frame(frame, alert)
+    assert res is None
+
+
+def test_the_resolvers_return_percent_is_the_shared_one():
+    from lib import signal_exits
+    from gcp.signal_monitor_eod_resolver import _exit_return_pct
+    for direction in ('CALL', 'PUT'):
+        assert _exit_return_pct(direction, 512.4, 510.05) == signal_exits.exit_return_pct(
+            direction, 512.4, 510.05)

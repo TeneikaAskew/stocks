@@ -446,3 +446,218 @@ def test_check_exits_with_a_missing_rsi_neither_exits_nor_fabricates_zero():
         monitor._check_exits('QQQ', bar, 100.0)
     assert not fire.called, "a missing RSI must not read as an extreme RSI"
     assert len(monitor.active_positions['QQQ']) == 1
+
+
+# ── One exit policy, one clock, one position record (FEAT-SIGNAL-001
+#    replayable signal exits, done_when item 2) ──────────────────────
+# Spec: docs/superpowers/specs/2026-12-02-feat-signal-001-replayable-signal-exits.md
+# (Design 2). _check_exits decides through lib.signal_exits.exit_reason and
+# reads the monitor's own clock, so a replay ages a position in bar time;
+# _open_position and _exit_terms are the two pieces of a fire the replay
+# shares with production.
+
+def test_check_exits_takes_its_decision_from_the_shared_exit_policy():
+    """Whatever lib.signal_exits.exit_reason answers is the exit, and it is
+    asked with the position's own terms, the bar's close and RSI, the elapsed
+    minutes and the monitor's exit configuration."""
+    monitor = _make_monitor()
+    monitor.replay_clock_ts = pd.Timestamp('2026-12-01 15:00:00')
+    _seed_position(monitor, 'QQQ', 'CALL', entry_price=677.63, target_price=685.00,
+                   time_stop_minutes=30, alert_ts=datetime(2026, 12, 1, 14, 48))
+    # Nothing on this bar exits under the real rules: the stub's answer is
+    # the only source of the reason.
+    with patch('lib.signal_exits.exit_reason', return_value='time_stop') as policy, \
+         patch.object(monitor, '_fire_exit_alert') as mock_fire, \
+         patch.object(monitor, '_persist_exit') as mock_persist:
+        monitor._check_exits('QQQ', _bar(678.00, 55.0), 678.00)
+    policy.assert_called_once_with('CALL', 678.00, 55.0, 12.0, 685.00, 30, monitor.exit)
+    assert mock_fire.call_args[0][2] == 'time_stop'
+    assert mock_persist.call_args[0][2] == 'time_stop'
+    assert monitor.active_positions['QQQ'] == []
+
+    monitor = _make_monitor()
+    _seed_position(monitor, 'QQQ', 'CALL', entry_price=677.63, target_price=679.66)
+    # And a bar that crosses the target does not exit when the policy says no.
+    with patch('lib.signal_exits.exit_reason', return_value=None), \
+         patch.object(monitor, '_fire_exit_alert') as mock_fire:
+        monitor._check_exits('QQQ', _bar(690.00, 99.0), 690.00)
+    assert not mock_fire.called
+    assert len(monitor.active_positions['QQQ']) == 1
+
+
+def test_check_exits_hands_the_policy_a_missing_rsi_as_none():
+    monitor = _make_monitor()
+    _seed_position(monitor, 'QQQ', 'PUT', entry_price=100.0, target_price=50.0)
+    bar = _bar(close=100.0, rsi=10.0).drop(labels=[monitor.indicator_cfg.rsi_col])
+    with patch('lib.signal_exits.exit_reason', return_value=None) as policy:
+        monitor._check_exits('QQQ', bar, 100.0)
+    assert policy.call_args[0][2] is None
+
+
+@pytest.mark.parametrize("clock", [
+    pd.Timestamp('2026-12-01 15:05:00'),                 # naive UTC, as the replay's CSV bars
+    pd.Timestamp('2026-12-01 15:05:00', tz='UTC'),       # aware, as a TIMESTAMPTZ read
+])
+def test_with_the_replay_clock_set_a_position_ages_in_bar_time(clock):
+    """Issue #873: the age was measured from datetime.now(), so a replayed
+    position aged by the seconds the replay took to run."""
+    monitor = _make_monitor()
+    # Fired at 14:35 UTC with a 30 minute stop, far from its target.
+    _seed_position(monitor, 'QQQ', 'CALL', entry_price=677.63, target_price=700.00,
+                   time_stop_minutes=30, alert_ts=datetime(2026, 12, 1, 14, 35))
+    with patch.object(monitor, '_fire_exit_alert') as mock_fire, \
+         patch.object(monitor, '_persist_exit') as mock_persist:
+        monitor.replay_clock_ts = clock - pd.Timedelta(minutes=1)      # 29 bar-minutes
+        monitor._check_exits('QQQ', _bar(678.00, 50.0), 678.00)
+        assert not mock_fire.called, "29 bar-minutes is before a 30 minute stop"
+        monitor.replay_clock_ts = clock                                # 30 bar-minutes
+        monitor._check_exits('QQQ', _bar(678.00, 50.0), 678.00)
+    assert mock_fire.call_args[0][2] == 'time_stop'
+    assert mock_fire.call_args[0][3] == pytest.approx(30.0), "elapsed minutes are bar time"
+    # The exit is stamped with the bar's time, naive UTC like alert_ts.
+    assert mock_persist.call_args[0][3] == datetime(2026, 12, 1, 15, 5)
+
+
+def test_with_the_replay_clock_unset_the_exit_clock_is_the_wall_clock():
+    monitor = _make_monitor()
+    assert monitor.replay_clock_ts is None
+    _seed_position(monitor, 'QQQ', 'CALL', entry_price=677.63, target_price=679.66,
+                   alert_ts=datetime.now() - timedelta(minutes=7))
+    before = datetime.now()
+    with patch.object(monitor, '_fire_exit_alert') as mock_fire, \
+         patch.object(monitor, '_persist_exit') as mock_persist:
+        monitor._check_exits('QQQ', _bar(679.70, 50.0), 679.70)
+    after = datetime.now()
+    assert before <= mock_persist.call_args[0][3] <= after
+    assert mock_fire.call_args[0][3] == pytest.approx(7.0, abs=0.05)
+
+
+def test_check_exits_reads_the_monitors_clock_once_a_call():
+    monitor = _make_monitor()
+    _seed_position(monitor, 'QQQ', 'CALL', 677, 680)
+    _seed_position(monitor, 'QQQ', 'CALL', 678, 685)
+    with patch.object(monitor, '_now', wraps=monitor._now) as clock, \
+         patch.object(monitor, '_fire_exit_alert'), patch.object(monitor, '_persist_exit'):
+        monitor._check_exits('QQQ', _bar(680.50, 50.0), 680.50)
+    clock.assert_called_once_with()
+
+
+_FIRE_SIG = {"direction": "CALL", "base_score": 3,
+             "conditions_met": ["rsi_oversold_zone", "below_vwap", "stoch_rsi_oversold"]}
+
+
+def test_the_position_record_is_appended_by_open_position_alone():
+    """_persist_signal_alert appends through _open_position, after its two
+    writes, with the keys and values the inline append carried."""
+    monitor = _make_monitor()
+    latest = _bar(677.63, 35.0)
+    order = []
+    real_open = monitor._open_position
+
+    def _recording_open(*args, **kwargs):
+        order.append('open_position')
+        return real_open(*args, **kwargs)
+
+    def _recording_upsert(*_args, **_kwargs):
+        order.append('upsert')
+        return 1
+
+    trade_logger = MagicMock()
+    trade_logger.return_value.log_trade.side_effect = lambda _row: order.append('trade_log')
+    with patch("gcp.database.upsert_dataframe", side_effect=_recording_upsert) as mock_upsert, \
+         patch("gcp.database.is_cloud_sql_configured", return_value=True), \
+         patch("gcp.trade_logger.TradeLogger", trade_logger), \
+         patch.object(monitor, '_open_position', side_effect=_recording_open) as mock_open:
+        monitor._persist_signal_alert(
+            ticker='QQQ', sig=dict(_FIRE_SIG), total_score=2.25, strength='weak',
+            size=0.05, strat_bonus=0, latest=latest, target=679.66, time_stop=30)
+
+    assert order == ['upsert', 'trade_log', 'open_position']
+    mock_open.assert_called_once()
+    row = mock_upsert.call_args[0][0].iloc[0]
+    [pos] = monitor.active_positions['QQQ']
+    assert pos == {
+        'ticker': 'QQQ',
+        'alert_ts': row['alert_ts'].to_pydatetime(),     # the row's key, for _persist_exit
+        'direction': 'CALL',
+        'entry_price': 677.63,
+        'target_price': 679.66,
+        'time_stop_minutes': 30,
+        'score': 2.25,
+        'strength': 'weak',
+        'size': 0.05,
+    }
+    assert list(pos) == ['ticker', 'alert_ts', 'direction', 'entry_price', 'target_price',
+                         'time_stop_minutes', 'score', 'strength', 'size']
+    assert all(type(pos[k]) is float for k in ('entry_price', 'target_price', 'score', 'size'))
+    assert type(pos['time_stop_minutes']) is int
+
+
+def test_open_position_appends_and_returns_the_record():
+    monitor = _make_monitor()
+    ts = datetime(2026, 12, 1, 14, 35)
+    pos = monitor._open_position('SPY', ts, 'PUT', 681, 678.4, 35.0, 4, 'medium', 0.5)
+    assert monitor.active_positions['SPY'] == [pos]
+    assert pos is monitor.active_positions['SPY'][0]
+    assert pos == {'ticker': 'SPY', 'alert_ts': ts, 'direction': 'PUT', 'entry_price': 681.0,
+                   'target_price': 678.4, 'time_stop_minutes': 35, 'score': 4.0,
+                   'strength': 'medium', 'size': 0.5}
+    # A ticker the monitor was not built with still gets its list.
+    monitor._open_position('XYZ', ts, 'CALL', 10, 11, 30, 3, 'weak', 0.25)
+    assert len(monitor.active_positions['XYZ']) == 1
+
+
+def test_no_position_is_opened_when_the_alert_is_not_persisted():
+    """As on main: without Cloud SQL _persist_signal_alert returns before the
+    append, so nothing is tracked."""
+    monitor = _make_monitor()
+    with patch("gcp.database.is_cloud_sql_configured", return_value=False), \
+         patch.object(monitor, '_open_position') as mock_open:
+        monitor._persist_signal_alert(
+            ticker='QQQ', sig=dict(_FIRE_SIG), total_score=2.25, strength='weak',
+            size=0.05, strat_bonus=0, latest=_bar(677.63, 35.0), target=679.66, time_stop=30)
+    assert not mock_open.called
+
+
+_OVERRIDE_ROW = {"call_target": 0.00184, "put_target": 0.00202,
+                 "call_time_stop": 25, "put_time_stop": 27}
+
+
+def test_exit_terms_are_the_target_and_time_stop_fire_alert_computes():
+    from lib.config import ExitConfig
+    from lib.strategies import exit_config_overrides as eco
+    monitor = _make_monitor()
+    with patch.object(eco, "_latest_overrides", return_value=dict(_OVERRIDE_ROW)):
+        assert monitor._exit_terms('SPY', 'CALL', 680.0) == (680.0 * (1 + 0.00184), 25)
+        assert monitor._exit_terms('SPY', 'PUT', 680.0) == (680.0 * (1 - 0.00202), 27)
+    defaults = ExitConfig()
+    with patch.object(eco, "_latest_overrides", return_value=None):
+        assert monitor._exit_terms('SPY', 'CALL', 500.0) == (
+            500.0 * (1 + defaults.call_target), defaults.call_time_stop)
+        assert monitor._exit_terms('SPY', 'PUT', 500.0) == (
+            500.0 * (1 - defaults.put_target), defaults.put_time_stop)
+
+
+@pytest.mark.parametrize("direction", ["CALL", "PUT"])
+def test_fire_alert_takes_its_target_and_time_stop_from_exit_terms(direction, capsys):
+    monitor = _make_monitor()
+    sig = dict(_FIRE_SIG, direction=direction)
+    latest = _bar(677.63, 35.0)
+    with patch.object(monitor, '_exit_terms', return_value=(123.45, 17)) as terms, \
+         patch.object(monitor, '_persist_signal_alert') as mock_persist:
+        monitor.fire_alert('QQQ', sig, 4.0, 'medium', 0.5, 0, latest)
+    terms.assert_called_once_with('QQQ', direction, 677.63)
+    assert mock_persist.call_args[0][7:] == (123.45, 17)
+    assert "Target: $123.45 | Time stop: 17 min" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("direction, target, time_stop", [
+    ("CALL", 677.63 * (1 + 0.00184), 25), ("PUT", 677.63 * (1 - 0.00202), 27)])
+def test_fire_alert_persists_the_terms_it_computed_on_main(direction, target, time_stop):
+    from lib.strategies import exit_config_overrides as eco
+    monitor = _make_monitor()
+    sig = dict(_FIRE_SIG, direction=direction)
+    with patch.object(eco, "_latest_overrides", return_value=dict(_OVERRIDE_ROW)), \
+         patch.object(monitor, '_persist_signal_alert') as mock_persist:
+        monitor.fire_alert('QQQ', sig, 4.0, 'medium', 0.5, 0, _bar(677.63, 35.0))
+    assert mock_persist.call_args[0][7:] == (target, time_stop)

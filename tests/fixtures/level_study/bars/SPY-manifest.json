@@ -1,0 +1,112 @@
+{
+ "ticker": "SPY",
+ "version": 1,
+ "fixture_note": "Months 2016-12, 2017-01 and 2026-11 of the pinned SPY one-minute export (intraday-bars/v1/1min), re-encoded for the test fixture as the IWM months are: bars at or after 16:00 ET and the data_source column dropped, zstd compression. source_sha256 and source_rows are the export file's; sha256 and rows are this file's. The basis block is the export's. 2017-01 holds 2017-01-20, the session the export lists as not measured (odd), and the session after it, with 2016-12 the daily history before them; 2026-11 holds the sessions of the stored brief rows that carry a level_basis (2026-11-11 to 2026-11-18), whose daily history comes from daily/SPY-daily.csv.",
+ "months": {
+  "2016-12": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 20,
+    "factor_max": 1.00001,
+    "factor_min": 0.99994,
+    "inferred": 0,
+    "not_measured": {
+     "2016-12-15": "odd"
+    },
+    "odd": 1,
+    "state": "partial"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:47:30.302788+00:00",
+   "file": "intraday-bars/v1/1min/SPY/2016-12.parquet",
+   "first_ts": "2016-12-01T09:01:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2016-12-31T01:20:00+00:00",
+   "rows": 11551,
+   "sessions": {
+    "expected": 21,
+    "missing": 0,
+    "ok": 21,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "sha256": "bade3bb958644fa0590c14a8c7440d133cb45c9cba445f4ed39ab79530b3b860",
+   "stored_rows": 14595,
+   "source_sha256": "daac3a3269bc4dba89646f5dfe356ef2227c2b57a5ae708ada7d80b79ad387aa",
+   "source_rows": 14595
+  },
+  "2017-01": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 19,
+    "factor_max": 1.00001,
+    "factor_min": 0.99994,
+    "inferred": 0,
+    "not_measured": {
+     "2017-01-20": "odd"
+    },
+    "odd": 1,
+    "state": "partial"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-15T06:47:31.357623+00:00",
+   "file": "intraday-bars/v1/1min/SPY/2017-01.parquet",
+   "first_ts": "2017-01-03T09:00:00+00:00",
+   "inferred_rows": 0,
+   "last_ts": "2017-02-01T01:06:00+00:00",
+   "rows": 11036,
+   "sessions": {
+    "expected": 20,
+    "missing": 0,
+    "ok": 20,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "sha256": "f82a2e7a15b14a92bf3a102454b9ccecc1f263b9ae3eddb5e659093b0b3b9c50",
+   "stored_rows": 13938,
+   "source_sha256": "ddc089be21ddf45a4d729001baf499faef6ef0cbf24e5fc4f8a2e69b88c211a9",
+   "source_rows": 13938
+  },
+  "2026-11": {
+   "basis": {
+    "adjusted": 0,
+    "as_traded": 15,
+    "factor_max": 1.0,
+    "factor_min": 1.0,
+    "inferred": 0,
+    "not_measured": {
+     "2026-11-23": "daily_source_unknown"
+    },
+    "odd": 0,
+    "state": "partial"
+   },
+   "dropped_rows": 0,
+   "exported_at": "2026-11-24T02:01:38.107487+00:00",
+   "file": "intraday-bars/v1/1min/SPY/2026-11.parquet",
+   "first_ts": "2026-11-02T09:00:00+00:00",
+   "flags": {
+    "bars_judged": 15142,
+    "checked_at": "2026-11-24T02:01:25.340883+00:00",
+    "extended_high": 61,
+    "extended_low": 182,
+    "regular_high": 3,
+    "regular_low": 0,
+    "rule_version": "isolated-print-v1"
+   },
+   "inferred_rows": 0,
+   "last_ts": "2026-11-24T01:00:00+00:00",
+   "rows": 11514,
+   "sessions": {
+    "expected": 16,
+    "missing": 0,
+    "ok": 16,
+    "thin": 0,
+    "undetermined": 0
+   },
+   "sha256": "21f2c759a5fcdbd290a37b152ba28542ae0474001fda653145d64d4cc004bf19",
+   "stored_rows": 15144,
+   "source_sha256": "5543db779c758a5f5dcc576cb30506ce471dfed257d26ec0746bcda0c11c9187",
+   "source_rows": 15144
+  }
+ }
+}

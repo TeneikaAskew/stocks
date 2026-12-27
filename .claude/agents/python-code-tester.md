@@ -64,7 +64,7 @@ This project has three test tiers. Always use these commands instead of discover
 | E2E (Playwright) | `make test-e2e` | `archive/tests/test_e2e.py` — ARCHIVED static pages, no API coverage, not in CI | ~100s, 11 tests |
 
 **Key conventions:**
-- Test files map to source: `tests/test_<module>.py` → `lib/<module>.py`
+- Test files map to source by area folder: `tests/lib/test_<name>.py` → `lib/<name>.py`, `tests/api/` → `platform/api/`, `tests/gcp/` → `gcp/` (see CLAUDE.md, "Test layout")
 - Integration tests: `tests/lib/test_integration.py`
 - Platform API tests: `tests/api/test_platform_api.py`
 - Shared fixtures in `tests/conftest.py`: `sample_ohlcv`, `sample_daily`, `known_strat_sequence`, `tmp_journal_dir`
@@ -75,11 +75,10 @@ This project has three test tiers. Always use these commands instead of discover
 **Environment notes:**
 - Source `.env` before running tests that hit Cloud SQL: `set -a && source .env && set +a`
 - Chromium is NOT reliably installed — skip E2E tests if `playwright` import fails. Install with `make install-playwright`.
-- Platform JS/TS tests use Vitest (separate from Python tests): `cd platform && npx vitest run`
 
 **When testing changes to:**
 - `lib/` files → run `make test` (covers unit + integration)
 - `scripts/` files → run `make test-scripts`
 - `gcp/` files → run `make test` (integration tests cover GCP utilities)
-- `platform/api/` → run `make test` (test_platform_api.py) AND `cd platform && npx vitest run`
+- `platform/api/` → run `make test` (`tests/api/`)
 - Web apps (options-heatseeker, website, etc.) → run `make test-e2e`

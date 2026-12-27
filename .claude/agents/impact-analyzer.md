@@ -25,7 +25,7 @@ git diff $RANGE --stat | tail -20
 
 Categorize every changed file:
 - Python backend: `lib/`, `gcp/`, `platform/api/`
-- Frontend: `platform/src/`
+- Frontend: not in this repo (solyra `src/`; `../solyra/src/` when solyra is checked out beside this repo)
 - Schema: `gcp/schema.sql`
 - Workflows: `.github/workflows/`
 - Fetchers: `gcp/fetchers/`
@@ -63,7 +63,7 @@ For each affected router, find which React routes hit it:
 # Find endpoint in router
 ENDPOINT=$(grep -oE '@router\.(get|post|put|delete)\(["\x27][^"\x27]+' platform/api/routers/$router | cut -d'"' -f2)
 # Find frontend fetchers
-Grep -rn "$ENDPOINT" platform/src/
+Grep -rn "$ENDPOINT" ../solyra/src/   # only when the solyra checkout is present; otherwise report the frontend as not checked
 ```
 
 ### Phase 5: Workflow dependency
@@ -144,9 +144,8 @@ Files changed: <N>
 
 ## Recommended testing before merge
   - [ ] make test
-  - [ ] cd platform && npx tsc --noEmit
   - [ ] smoke test /api/signals endpoint
-  - [ ] verify React dashboard still loads
+  - [ ] in the solyra repo: run the specs that cover the changed endpoint
 ```
 
 ## Rules

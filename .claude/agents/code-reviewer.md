@@ -174,9 +174,9 @@ If you encounter code you don't fully understand, you will note this and suggest
 
 This project has a multi-layer data architecture. When reviewing code, be aware of these cross-cutting concerns:
 
-**Data flow**: `gcp/fetchers/` → Cloud SQL/GCS → `lib/data_loader.py` → `platform/api/routers/` → `platform/src/` (React)
+**Data flow**: `gcp/fetchers/` → Cloud SQL/GCS → `lib/data_loader.py` → `platform/api/routers/` → the solyra repo's `src/` (React)
 
-**API contract drift**: When reviewing `platform/api/routers/*.py`, verify response dict keys match what the TypeScript frontend expects in `platform/src/`. A renamed or missing field silently breaks the UI.
+**API contract drift**: When reviewing `platform/api/routers/*.py`, verify response dict keys match what the TypeScript frontend expects. The frontend is the solyra repo (`src/types/`); the contract between the two is `platform/api/openapi.json`, so a changed route or response model needs that snapshot regenerated. A renamed or missing field silently breaks the UI.
 
 **Dual-write pattern**: Data fetchers write to both Cloud SQL and GCS parquet. If one write path is modified, check that the other stays consistent.
 

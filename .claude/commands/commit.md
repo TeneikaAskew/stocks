@@ -56,7 +56,6 @@ List every modified, added, and deleted file. Do not proceed until you have a co
 | `website/` or `options-heatseeker/` or `success-report-site/` | `google-apps-script/WEB_APP_ISSUES_ANALYSIS.md` | UI/UX changes, new features |
 | `google-apps-script/` | `google-apps-script/CODE_STRUCTURE.md` | New scripts, API changes |
 | `platform/api/` | `docs/product/infrastructure/05-i-GCP_IMPLEMENTATION_GUIDE.md` §10 (Platform API) | New routers, endpoint changes, response shape changes |
-| `platform/src/` | (no primary doc) | N/A |
 | `tradingview-pine-scripts/` | `tradingview-pine-scripts/README.md` | New indicators, version upgrades, parameter changes |
 | `.claude/agents/` or `.claude/commands/` | (no primary doc) | N/A |
 | `tests/` | `docs/product/infrastructure/05-j-GCP_IMPLEMENTATION_STATUS.md` (Test Results table) | After every test run |
@@ -89,8 +88,6 @@ List every modified, added, and deleted file. Do not proceed until you have a co
    | `feat(analysis)` | `scripts/analysis/` + `reports/phase*.md` together |
    | `feat(web)` | Web app directories (options-heatseeker, website, success-report-site) |
    | `feat(platform-api)` | `platform/api/` changes (FastAPI routers, endpoints) |
-   | `feat(platform-ui)` | `platform/src/` changes (React components, hooks, routes) |
-   | `feat(platform)` | Cross-cutting platform changes spanning both `platform/api/` and `platform/src/` |
    | `feat(pine)` | `tradingview-pine-scripts/` indicator changes |
    | `feat(workflows)` | `.github/workflows/` changes + docs |
    | `feat(config)` | `alert_config.json`, `lib/config.py` together |
