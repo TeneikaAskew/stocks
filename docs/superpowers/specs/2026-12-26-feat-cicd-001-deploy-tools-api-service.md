@@ -5,9 +5,9 @@ issues: []
 canvases: []
 done_when:
   - "git grep -n 'trading-pipeline' -- .claude/agents .claude/commands prints nothing on the PR head"
-  - "Run from the repo root on the PR head against the live service, the Phase 2 block of .claude/agents/infra-drift-detector.md prints no [CRITICAL] line and one [OK] line for the env names and one each for cpu, memory, timeout, max-instances and min-instances; the PR records that output"
-  - "With one name deleted from the ENV_VARS line of a scratch copy of platform/deploy.sh the same block still passes, and with one name added to it the block prints a [CRITICAL] line naming that variable; the PR records both runs"
-  - "Step 7 of .claude/commands/gcp-deploy.md opens with a check that reads the serving revision through gcp/cloudbuild/serving_revision.py, lists the tags of that revision's image digest, and requires the short SHA of the deployed commit among them; run on the PR head against the live service, those commands print a tag that git cat-file -t resolves to a commit on main; the PR records that output"
+  - "Run from the repo root on the PR head against the live service, the Phase 2 block of .claude/agents/infra-drift-detector.md prints no [CRITICAL] line and one [OK] line for the env names and one each for cpu, memory, timeout, max-instances and min-instances; the env line counts every name platform/deploy.sh sets, 20 on origin/main at 64b0e48, including the six set by the indented Firebase append; the PR records that output"
+  - "With one name deleted from the ENV_VARS line of a scratch copy of platform/deploy.sh the same block still passes, and with one name added to it the block prints a [CRITICAL] line naming that variable; with one name added to the indented Firebase append the block prints a [CRITICAL] line naming it; and with FIREBASE_APP_ID removed from a scratch copy of the live service description the block prints a [CRITICAL] line naming FIREBASE_APP_ID; the PR records all four runs"
+  - "Step 7 of .claude/commands/gcp-deploy.md opens with a check that reads the serving revision through gcp/cloudbuild/serving_revision.py, lists the tags of that revision's image digest, and requires the short SHA of the deployed commit among them; run on the PR head against the live service with the serving commit given as the deployed commit, the check prints yes; run with a different commit on main given as the deployed commit, it prints no, and the command text for that case says not to call the API deployed or verified; the PR records both runs"
   - "The implementing PR changes only .claude/agents/infra-drift-detector.md, .claude/commands/gcp-deploy.md, the FEAT-CICD-001 catalog record, the traceability entry and its own plan"
   - "python3 scripts/gate/spec_gate.py --pr origin/main passes on the PR head, and the docs audit reports nothing new over origin/main"
   - "The FEAT-CICD-001 record in 02-FEATURE-CATALOG shows a current Status and Last reviewed, and 12-PR-ISSUE-TRACEABILITY lists the implementing PR under FEAT-CICD-001"
@@ -72,7 +72,9 @@ One PR on `fix/feat-cicd-001-deploy-tools-api-service`.
 - The service is `solyra-api-staging`, in the list at the top and in Phase 2. The description and the
   closing sentence of Phase 2 name `platform/deploy.sh` as the definition to compare with.
 - Phase 2's script reads the expected names from `platform/deploy.sh` itself: every `NAME=` on the lines
-  that start with `ENV_VARS=` or `SECRETS=`. A name the script sets that the live service lacks is
+  that, once leading whitespace is dropped, start with `ENV_VARS=` or `SECRETS=`. The Firebase append is
+  indented inside an `if` and carries six of the twenty names, so a parser that skipped indented lines
+  would read fourteen and report nothing about the other six. A name the script sets that the live service lacks is
   `[CRITICAL]`. A live name the script does not set is `[WARN]`, because `--set-env-vars` replaces the
   whole set and the next deploy would drop it. Reading no names at all is `[CRITICAL]`, so a changed
   script cannot make the check pass by matching nothing.
@@ -99,8 +101,8 @@ command they gain is a read.
 
 - The new Phase 2 could pass without checking anything. The third `done_when` item runs it against a
   scratch `platform/deploy.sh` with a name added and requires a `[CRITICAL]`.
-- The revision check could accept an old build. The fourth `done_when` item runs it live and requires
-  the printed tag to be a commit, and the command text requires that commit to be the deployed one.
+- The revision check could accept an old build. The fourth `done_when` item runs it live twice: given
+  the serving commit it must print yes, and given a different commit on main it must print no.
 - A parse of a shell script by pattern can miss a name set some other way. The script reads only the
   two variables `platform/deploy.sh` passes to `--set-env-vars` and `--set-secrets`, and a name it
   misses shows up as a `[WARN]` on the live side, not as a silent pass.
@@ -108,4 +110,6 @@ command they gain is a read.
 Owner approval: given on 2026-12-26 as "fix gcp-deploy and infra-drift-detector to use
 solyra-api-staging". The rename is the owner's decision. The two mechanisms that make the rename give
 right answers (expectations read from `platform/deploy.sh`; the revision tied to the deployed commit)
-are the author's design, written here for review.
+are the author's design, written here for review. Review on 2026-12-27 tightened three acceptance
+checks (the count of names, the indented Firebase lines, and a failing run for the revision check) and
+changed no decision.
