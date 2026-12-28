@@ -1847,11 +1847,11 @@ def generate_premarket_brief(cfg=None, data_dir: str = None, *,
                       file=sys.stderr, flush=True)
                 d['status'] = 'STALE_DAILY_DATA'
                 d['playbook_error'] = f"strat_levels persist refused: {exc}"
-            except (ReplayWriteRefused, ReplayRowMissing):
-                # A replay run's refusal is the run's failure, never a
-                # PLAYBOOK_FAILED row (FEAT-REPLAY-001, CLAUDE.md 3.7).
-                raise
             except Exception as exc:
+                if isinstance(exc, (ReplayWriteRefused, ReplayRowMissing)):
+                    # A replay run's refusal is the run's failure, never a
+                    # PLAYBOOK_FAILED row (FEAT-REPLAY-001, CLAUDE.md 3.7).
+                    raise
                 import traceback
                 print(f"[brief:{ticker}] strat_levels persist FAILED: {type(exc).__name__}: {exc}",
                       file=sys.stderr, flush=True)

@@ -71,7 +71,7 @@ from lib.agents.schema import InsightReport  # noqa: E402
 from lib.strat_levels import LevelParamsUnavailable  # noqa: E402
 from gcp.bar_recompute import ALLOWED_TICKERS as REPLAY_TICKERS  # noqa: E402
 from gcp.replay_store import (  # noqa: E402
-    ReplayConfigError, ReplayRowMissing, ReplayWriteRefused, current_run,
+    ReplayConfigError, ReplayWriteRefused, current_run,
 )
 import lib.agents.vertex_adapter  # noqa: F401, E402 — registers adapter
 

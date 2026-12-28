@@ -267,8 +267,6 @@ def test_pull_refuses_without_a_key_or_a_bucket(pull_env, monkeypatch):
 
 
 def _failing_answers():
-    import requests
-
     url = ('https://www.alphavantage.co/query?function=TIME_SERIES_INTRADAY&symbol=SPY'
            f'&month=2026-10&apikey={KEY}')
     return {('SPY', '2026-11'): b'{"Note": "Thank you for using Alpha Vantage! Our standard API rate limit"}',
@@ -665,11 +663,6 @@ def test_fix_flags_io_shape(monkeypatch):
 
 
 # -- the premarket reads, each from its own source (Task 7: D5) ------------------
-
-from datetime import time as _clock  # noqa: E402
-
-from lib.eastern_time import eastern_bounds_utc as _bounds  # noqa: E402
-
 
 def _et(session, hh, mm, ss=0, us=0):
     from lib.eastern_time import ET
