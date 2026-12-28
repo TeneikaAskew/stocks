@@ -221,7 +221,9 @@ def _filter_only(row: dict, side: str):
 def compare_premarket(replay_rows: Sequence[dict], published_bases: Sequence[dict],
                       daily_row: Optional[dict], session: date) -> list[CompareRow]:
     """Each read kind's high and low against the published basis of its own
-    slot (Choice 11), nightly_0930 against market_data_daily (pure)."""
+    slot (Choice 11), nightly_0930 against market_data_daily (pure). A
+    session with no read on either side is a difference too: one row
+    not_replayed and one not_published."""
     ticker = next((r.get('ticker') for r in replay_rows), '') or ''
     by_slot: dict = {}
     for basis in published_bases:
@@ -233,6 +235,9 @@ def compare_premarket(replay_rows: Sequence[dict], published_bases: Sequence[dic
     published = {'refresh_0820': by_slot.get('early'), 'refresh_0920': by_slot.get('late'),
                  'nightly_0930': daily_row if daily_row else None}
     mine = {r['read_kind']: r for r in replay_rows}
+    if not mine and not any(published.values()):
+        return [_row('premarket', ticker, session, 'premarket', status)
+                for status in ('not_replayed', 'not_published')]
     rows = []
     for kind in replay_store.READ_KINDS:
         a, b = mine.get(kind), published.get(kind)
@@ -304,7 +309,9 @@ def compare_brief(replay_rows: Sequence[dict], published_rows: Sequence[dict],
                   session: date) -> list[CompareRow]:
     """Decision 8's published row against the run's replay history row of the
     same slot (pure): triggers and stops by name and price, targets by every
-    t and plan_t column both rows hold (Decision 9)."""
+    t and plan_t column both rows hold (Decision 9). A session with no brief
+    on either side is a difference in each family: one row not_replayed and
+    one not_published."""
     rows = []
 
     def latest(group):
@@ -315,6 +322,10 @@ def compare_brief(replay_rows: Sequence[dict], published_rows: Sequence[dict],
                 out[slot] = r
         return out
     mine, theirs = latest(replay_rows), latest(published_rows)
+    if not mine and not theirs:
+        return [_row(family, '', session, 'brief', status)
+                for family in ('triggers', 'stops', 'targets')
+                for status in ('not_replayed', 'not_published')]
     for slot in sorted(set(mine) | set(theirs)):
         a, b = mine.get(slot), theirs.get(slot)
         ticker = (a or b).get('ticker', '')

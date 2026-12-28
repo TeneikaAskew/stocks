@@ -320,6 +320,37 @@ def test_a_session_with_no_insight_on_either_side_is_a_difference():
     assert summary['families']['insight_plan']['not_equal'] == 2
 
 
+def test_a_session_with_no_brief_on_either_side_is_a_difference():
+    from gcp.replay_compare import compare_brief, summarize
+
+    rows = compare_brief([], [], SESSION)
+    assert [(r.family, r.session, r.item, r.status) for r in rows] == [
+        (family, SESSION, 'brief', status)
+        for family in ('triggers', 'stops', 'targets')
+        for status in ('not_replayed', 'not_published')]
+    summary = summarize(rows, [])
+    assert summary['accurate'] is False
+    for family in ('triggers', 'stops', 'targets'):
+        assert summary['families'][family]['not_equal'] == 2
+
+
+def test_a_session_with_no_premarket_on_either_side_is_a_difference():
+    from gcp.replay_compare import compare_premarket, summarize
+
+    rows = compare_premarket([], [], None, SESSION)
+    assert [(r.family, r.session, r.item, r.status) for r in rows] == [
+        ('premarket', SESSION, 'premarket', 'not_replayed'),
+        ('premarket', SESSION, 'premarket', 'not_published')]
+    summary = summarize(rows, [])
+    assert summary['accurate'] is False and summary['families']['premarket']['not_equal'] == 2
+    # One read kind absent on both sides beside others present is no row.
+    rows = compare_premarket([_premarket_row('refresh_0820', 1.0, 1.0, 1.0, 1.0)],
+                             [{'fetched_at': '2026-11-16T13:20:48+00:00', 'pre_high': 1.0,
+                               'pre_low': 1.0}], None, SESSION)
+    assert {r.item.split()[0] for r in rows} == {'refresh_0820'}
+    assert {r.status for r in rows} == {'equal'}
+
+
 def test_cause():
     from gcp.replay_compare import cause
 
@@ -345,10 +376,43 @@ def _insight_rows(sessions, written=True):
     return pd.DataFrame(rows)
 
 
-def _compare_db(monkeypatch, sessions, insight=True):
-    """`insight`: both sides hold an equal report for every ticker and
-    session; False, neither side holds one."""
+def _brief_world(sessions, replay=False):
+    """One brief row per ticker and session, its premarket fetched 08:20:30
+    ET and the row written 08:25 ET (the published side's, before 09:30 ET),
+    or the run's replay history row of the same slot."""
+    rows = []
+    for session in sessions:
+        fetched = datetime(session.year, session.month, session.day, 8, 20, 30, tzinfo=ET)
+        for ticker in ('SPY', 'QQQ', 'IWM'):
+            basis = {'premarket': {'fetched_at': fetched.isoformat(), 'pre_high': 101.0,
+                                   'pre_low': 99.0, 'pre_filter_params': {'confirmed': {
+                                       'raw_high': 101.0, 'raw_low': 99.0}}}}
+            row = _brief_row(ticker=ticker, analysis_date=session, level_basis=basis,
+                             written_at=fetched.replace(minute=25).isoformat(), run_kind='scheduled')
+            if replay:
+                row['replay_run_id'] = 'wk-test'
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def _premarket_world(sessions):
+    """The run's refresh_0820 and nightly_0930 reads per ticker and session,
+    equal to the published basis and to market_data_daily."""
+    return pd.DataFrame([_premarket_row(kind, 101.0, 99.0, 101.0, 99.0, ticker=ticker) | {'date': session}
+                         for session in sessions for ticker in ('SPY', 'QQQ', 'IWM')
+                         for kind in ('refresh_0820', 'nightly_0930')])
+
+
+def _daily_world(sessions):
+    return pd.DataFrame([{'ticker': ticker, 'date': session, 'pre_high': 101.0, 'pre_low': 99.0}
+                         for session in sessions for ticker in ('SPY', 'QQQ', 'IWM')])
+
+
+def _compare_db(monkeypatch, sessions, insight=True, brief=True, premarket=True):
+    """`insight`, `brief`, `premarket`: both sides hold equal rows of that
+    family for every ticker and session; False, neither side holds one."""
     import gcp.database as database
+    import gcp.replay_compare as rc
 
     run = {'tickers': ['SPY', 'QQQ', 'IWM'], 'first_session': sessions[0],
            'last_session': sessions[-1], 'status': 'fixed', 'params': {}, 'bar_source': {}}
@@ -362,6 +426,14 @@ def _compare_db(monkeypatch, sessions, insight=True):
             return _insight_rows(sessions, written=False)
         if insight and 'FROM insight_reports_history' in sql:
             return _insight_rows(sessions)
+        if brief and sql == rc.PUBLISHED_SQL:
+            return _brief_world(sessions)   # the published brief, its premarket basis too
+        if brief and sql == rc.REPLAY_BRIEF_SQL:
+            return _brief_world(sessions, replay=True)
+        if premarket and sql == rc.REPLAY_PREMARKET_SQL:
+            return _premarket_world(sessions)
+        if premarket and sql == rc.DAILY_SQL:
+            return _daily_world(sessions)
         if 'FROM replay.intraday_bars' in sql or 'FROM market_data_intraday' in sql:
             frames = [fx.fresh_bars(params['t'], s) for s in fx.SESSIONS if s in sessions]
             return pd.concat(frames) if frames else pd.DataFrame(
@@ -442,3 +514,37 @@ def test_compare_reports_a_session_with_no_insight_on_either_side(monkeypatch):
     csv_rows = storage.objects[name.replace('summary.json', 'rows.csv')].decode().splitlines()
     insight = [r for r in csv_rows if r.startswith('insight_plan,')]
     assert len(insight) == 12 and {r.split(',')[1] for r in insight} == {'SPY', 'QQQ', 'IWM'}
+
+
+@pytest.mark.parametrize('missing', ['brief', 'premarket'])
+def test_compare_reports_a_session_with_no_brief_or_premarket_on_either_side(monkeypatch, missing):
+    """Neither the run nor the published history holds the family for any
+    ticker and session: two rows per ticker, session and family. With no
+    brief on either side the published premarket basis (it is the brief
+    row's) is gone too, so the run's refresh_0820 reads are not_published;
+    with no premarket market_data_daily is gone as well."""
+    from gcp.replay_compare import compare
+
+    sessions = [date(2026, 11, 13), date(2026, 11, 16)]
+    if missing == 'brief':
+        _r, _w, storage = _compare_db(monkeypatch, sessions, brief=False)
+        families = ('triggers', 'stops', 'targets')
+    else:
+        _r, _w, storage = _compare_db(monkeypatch, sessions, brief=False, premarket=False)
+        families = ('premarket', 'triggers', 'stops', 'targets')
+    assert compare('wk-test') == 0
+    name = next(k for k in storage.objects if k.endswith('summary.json'))
+    summary = json.loads(storage.objects[name])
+    assert summary['accurate'] is False
+    for family in families:
+        counts = summary['families'][family]
+        assert counts['not_equal'] == 2 * 3 * 2, (family, counts)
+        assert counts['not_replayed'] == counts['not_published'] == 2 * 3
+    if missing == 'brief':
+        counts = summary['families']['premarket']
+        assert counts['not_equal'] == counts['not_published'] == 2 * 3 * 2, counts
+    assert summary['families']['insight_plan']['not_equal'] == 0
+    csv_rows = storage.objects[name.replace('summary.json', 'rows.csv')].decode().splitlines()
+    for family in families:
+        rows = [r for r in csv_rows if r.startswith(f'{family},')]
+        assert len(rows) == 12 and {r.split(',')[1] for r in rows} == {'SPY', 'QQQ', 'IWM'}
