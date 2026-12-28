@@ -796,6 +796,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument('--to', dest='last', required=True, type=_date)
     f = sub.add_parser('fix', help='apply the live data fixes to the run (flags, premarket)')
     f.add_argument('--run-id', required=True)
+    c = sub.add_parser('compare', help='compare the run with what was published')
+    c.add_argument('--run-id', required=True)
     return parser
 
 
@@ -808,6 +810,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                             args.first, args.last, today=_today(), sleep=time.sleep)
             if args.command == 'fix':
                 return fix(args.run_id)
+            if args.command == 'compare':
+                from gcp.replay_compare import compare  # noqa: PLC0415
+                return compare(args.run_id)
     except replay_store.ReplayConfigError as exc:
         log.error('%s refused: %s', args.command, exc)
         return 2

@@ -981,6 +981,7 @@ Every production module under `gcp/`, `lib/` and `platform/api/` — walked recu
 | [`gcp/queries/run_query.py`](../../../gcp/queries/run_query.py) | Run SQL via Cloud SQL connector and emit phone-friendly artifacts. | — |
 | [`gcp/refresh_earnings_views.py`](../../../gcp/refresh_earnings_views.py) | Cloud Run Job — refresh the earnings frontend mat views + upcoming table. | `refresh-earnings-views` |
 | [`gcp/regime_combo_job.py`](../../../gcp/regime_combo_job.py) | Regime combination miner (Cloud Run Job) — Effort A, scheduled. | `regime-combo` |
+| [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) | The full-pull replay's comparison with what was published (FEAT-REPLAY-001). | — |
 | [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) | The full-pull replay into schema replay (FEAT-REPLAY-001). | — |
 | [`gcp/replay_store.py`](../../../gcp/replay_store.py) | The replay store's run context, table map and write fence (FEAT-REPLAY-001). | — |
 | [`gcp/research/direction_program/baseline_runner.py`](../../../gcp/research/direction_program/baseline_runner.py) | Run direction/size/type through the existing walk-forward engines, pure | `direction-baseline` |

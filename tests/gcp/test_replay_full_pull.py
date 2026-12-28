@@ -439,6 +439,7 @@ def test_fetch_month_without_an_observer_is_unchanged(monkeypatch):
 @pytest.mark.parametrize('argv_tail', [
     ['pull', '--tickers', 'SPY', '--from', '2026-11-16', '--to', '2026-11-16'],
     ['fix'],
+    ['compare'],
 ])
 def test_the_cli_fences_its_connections(monkeypatch, pull_env, argv_tail):
     import pg8000.dbapi
@@ -457,6 +458,11 @@ def test_the_cli_fences_its_connections(monkeypatch, pull_env, argv_tail):
                          ['ts', 'open', 'high', 'low', 'close', 'volume', 'inserted_at'], []))]
         _fix_routes(db, monkeypatch)
         fx.install_bucket(monkeypatch, storage)
+    if argv_tail[0] == 'compare':
+        run = _run_row(tickers=('SPY',), first=date(2026, 11, 16), last=date(2026, 11, 16),
+                       status='fixed')
+        db.routes = [('FROM replay.runs', lambda sql, p: (list(run), [tuple(run.values())])),
+                     ('', lambda sql, p: (['ts'], []))]
     made = []
 
     def driver(**kw):
