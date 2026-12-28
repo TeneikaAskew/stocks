@@ -12,7 +12,7 @@ This command runs the full GCP deployment pipeline:
 2. Stage and commit all GCP-related changes with a proper commit message
 3. Update the implementation status tracker and guide
 4. Submit the Docker image to Cloud Build
-5. **Post-deploy verification** — confirm the new Cloud Run revision is actually serving, surface any errors from the first 2 minutes of runtime, and print the rollback command on failure
+5. **Post-deploy verification** — when the API service was deployed, confirm the serving revision was built from the deployed commit, surface any errors from the first 2 minutes of runtime, and print the rollback command on failure
 
 ## Steps to Execute
 
@@ -21,7 +21,7 @@ This command runs the full GCP deployment pipeline:
 Invoke the `pre-deploy-check` agent via the Agent tool:
 
 ```
-Agent(subagent_type="pre-deploy-check", prompt="Run pre-deploy-check against the current repo state. Deploy target: trading-pipeline on Cloud Run us-east1.")
+Agent(subagent_type="pre-deploy-check", prompt="Run pre-deploy-check against the current repo state. Deploy targets: the Cloud Run Jobs image (./gcp/deploy.sh build) and the API service solyra-api-staging on Cloud Run us-east1.")
 ```
 
 Parse the agent output for the final `PRE_DEPLOY_EXIT=<N>` line:
@@ -107,23 +107,38 @@ After a successful commit and pre-deploy validation, run the deploy build comman
 
 This submits the Docker image to Cloud Build using the project `adept-mountain-474619-d4`. Report the build URL and status when complete.
 
+`./gcp/deploy.sh build` builds and pushes the image the Cloud Run Jobs run. It does not roll out the API service. The API service `solyra-api-staging` is deployed one of three ways: the `deploy-solyra-api-staging` Cloud Build trigger, which fires on a push to main that matches its file filter (`gcp/cloudbuild/deploy-solyra-api-staging-cloudbuild.yaml`); the `deploy-staging.yml` workflow, dispatched by hand on main; or an operator running `STAGING_SERVICE=1 ./platform/deploy.sh`. This command starts none of them.
+
 If the build fails, report the Cloud Build log URL and the error output. Do NOT force-push or attempt destructive git operations.
 
-### Step 7 — Post-Deploy Verification
+### Step 7 — Post-Deploy Verification of the API service
 
-After Cloud Build completes successfully and Cloud Run has rolled out the new revision, verify the deployment actually works:
+Run this step only when the API service was deployed (one of the three ways in Step 6). It proves that the revision now serving `solyra-api-staging` was built from the deployed commit. A healthy service that this deploy never touched does not count as verified. When the API service was not deployed, skip this step and say in the summary that this run neither deployed nor verified the API service.
 
-1. **Wait for rollout** — poll until the new revision is serving:
+1. **Confirm the serving revision is the deployed commit**. Set `DEPLOYED` to the main commit the API deploy ran on (the commit whose push fired the trigger, or the one the workflow was dispatched on):
    ```bash
-   gcloud run services describe trading-pipeline \
-     --region=us-east1 --project=adept-mountain-474619-d4 \
-     --format='value(status.latestReadyRevisionName,status.traffic[0].revisionName)'
+   P=adept-mountain-474619-d4
+   REV=$(gcloud run services describe solyra-api-staging \
+     --region=us-east1 --project=$P --format=json \
+     | python3 gcp/cloudbuild/serving_revision.py)
+   IMG=$(gcloud run revisions describe "$REV" \
+     --region=us-east1 --project=$P \
+     --format='value(spec.containers[0].image)')
+   TAGS=$(gcloud container images list-tags "${IMG%@*}" \
+     --filter="digest=${IMG##*@}" --format='value(tags)')
+   FULL=$(git rev-parse "$DEPLOYED")
+   MATCH=no
+   for t in $(echo "$TAGS" | tr ',;' '  '); do
+     [ ${#t} -ge 7 ] && case "$FULL" in "$t"*) MATCH=yes ;; esac
+   done
+   echo "serving $REV, image tags: $TAGS"
+   echo "serving revision built from $DEPLOYED: $MATCH"
    ```
-   Both values should match and point to the new revision.
+   Both deploy paths tag the image with the commit's short SHA and deploy by digest, so `yes` means the serving revision is that commit's build. On `no`, report the tags the serving image carries and do NOT call the API deployed or verified. `serving_revision.py` exits non-zero when no revision, or more than one, is receiving traffic; treat that as a failure too.
 
-2. **Health check** — hit `/api/health`:
+2. **Health check** — hit `/api/health`, the one route open without a Firebase token:
    ```bash
-   SERVICE_URL=$(gcloud run services describe trading-pipeline \
+   SERVICE_URL=$(gcloud run services describe solyra-api-staging \
      --region=us-east1 --project=adept-mountain-474619-d4 \
      --format='value(status.url)')
    curl -sS -o /tmp/health.json -w "HTTP:%{http_code}\n" "$SERVICE_URL/api/health"
@@ -133,7 +148,7 @@ After Cloud Build completes successfully and Cloud Run has rolled out the new re
 
 3. **Check for runtime errors in the first 2 minutes**:
    ```bash
-   gcloud logging read 'resource.type=cloud_run_revision AND resource.labels.service_name=trading-pipeline AND severity>=ERROR' \
+   gcloud logging read 'resource.type=cloud_run_revision AND resource.labels.service_name=solyra-api-staging AND severity>=ERROR' \
      --limit=20 --freshness=2m \
      --project=adept-mountain-474619-d4 \
      --format='value(textPayload,jsonPayload.message)'
@@ -145,9 +160,9 @@ After Cloud Build completes successfully and Cloud Run has rolled out the new re
 ### Rollback Guidance
 
 If the new deployment causes issues:
-1. List recent revisions: `gcloud run revisions list --service=trading-pipeline --project=adept-mountain-474619-d4 --region=us-east1`
-2. Route traffic to previous revision: `gcloud run services update-traffic trading-pipeline --to-revisions=<previous-revision>=100 --project=adept-mountain-474619-d4 --region=us-east1`
-3. Investigate logs: `gcloud logging read "resource.type=cloud_run_revision AND resource.labels.service_name=trading-pipeline" --limit=50 --project=adept-mountain-474619-d4`
+1. List recent revisions: `gcloud run revisions list --service=solyra-api-staging --project=adept-mountain-474619-d4 --region=us-east1`
+2. Route traffic to previous revision: `gcloud run services update-traffic solyra-api-staging --to-revisions=<previous-revision>=100 --project=adept-mountain-474619-d4 --region=us-east1`
+3. Investigate logs: `gcloud logging read "resource.type=cloud_run_revision AND resource.labels.service_name=solyra-api-staging" --limit=50 --project=adept-mountain-474619-d4`
 
 ## Summary Report
 
