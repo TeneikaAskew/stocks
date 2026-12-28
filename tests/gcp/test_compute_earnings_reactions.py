@@ -1583,3 +1583,463 @@ def test_every_splits_request_failing_fails_the_run(monkeypatch, caplog):
     module, rec = _two_ticker_run(monkeypatch, aaa_only)
     assert module.main() == 1
     assert rec['history'] == 0 and rec['splits'] == []
+
+
+# ────────────────────────────────────────────────────────────
+# FEAT-DEPLOY-001 spec C r2: lazy SPLITS, the vendor request budget and the
+# stop. requests.get is stubbed, so the real fetch_splits and
+# _request_failure run.
+# ────────────────────────────────────────────────────────────
+
+import ast
+import functools
+import logging
+import sys
+
+import requests
+
+
+@functools.lru_cache(maxsize=1)
+def _session_days():
+    from lib.earnings_reactions import earnings_session_schedule
+    return tuple(x.date() for x in earnings_session_schedule(date(2025, 6, 1),
+                                                             date(2026, 3, 1)).index)
+
+
+def _window(reported):
+    """The D-12 to D+5 as-traded window _two_ticker_run builds."""
+    days = list(_session_days())
+    d = days.index(reported)
+    return pd.DataFrame([dict(date=day, open=100. + i, high=102. + i, low=99. + i,
+                              close=101. + i, volume=1000, atr_14=1.5,
+                              data_source='alphavantage_daily')
+                         for i, day in enumerate(days[d - 12:d + 6])])
+
+
+def _bmo(ticker, reported, report_time='BMO'):
+    """An earnings_history row of fiscal 2025-12-31."""
+    return dict(_eps(reported, ticker=ticker), fiscal_date_ending=date(2025, 12, 31),
+                report_time=report_time)
+
+
+def _reaction_run(monkeypatch, events, windows, reply):
+    """populate_for_tickers over `events` (earnings_history rows), with
+    `windows(ticker, reported)` answering the daily windows and
+    `reply(symbol, n)` answering the n-th SPLITS request (from 1) with a
+    _SplitsReply or an exception. Returns the module and the recorders:
+    `requests` (symbols in order), `windows` (tickers whose windows were
+    read, in order), `upserts`, `pages`, `sleeps` and `history`."""
+    import gcp.fetchers.compute_earnings_reactions as module
+
+    eps = pd.DataFrame(events)
+    rec = {'requests': [], 'windows': [], 'upserts': [], 'pages': [], 'sleeps': [], 'history': 0}
+
+    def history(tickers):
+        rec['history'] += 1
+        return eps[eps['ticker'].isin(tickers)].reset_index(drop=True)
+
+    def daily_windows(ticker, dates):
+        rec['windows'].append(ticker)
+        return {d: windows(ticker, d) for d in dates}
+
+    def get(url, params=None, timeout=None):
+        rec['requests'].append(params['symbol'])
+        return reply(params['symbol'], len(rec['requests']))
+
+    monkeypatch.setattr(module, 'fetch_earnings_history_for_tickers', history)
+    monkeypatch.setattr(module, 'fetch_calendar_timing_map', lambda *a: {})
+    monkeypatch.setattr(module, 'fetch_daily_windows_for_ticker_dates', daily_windows)
+    monkeypatch.setattr(module.requests, 'get', get)
+    monkeypatch.setattr(module, '_emit_event_receipts',
+                        lambda items, receipt_sink=None: rec['pages'].append({'events': list(items)}))
+    monkeypatch.setattr(module, 'is_cloud_sql_configured', lambda: True)
+    monkeypatch.setattr(module, '_upsert_reaction_frame',
+                        lambda f, *a, **k: (rec['upserts'].extend(f.to_dict('records')) or len(f)))
+    monkeypatch.setattr(module.time, 'sleep', rec['sleeps'].append)
+    return module, rec
+
+
+def _main_argv(monkeypatch, tickers):
+    monkeypatch.setattr(sys, 'argv', ['compute_earnings_reactions', '--tickers',
+                                      ','.join(tickers), '--force'])
+    monkeypatch.setenv('ALPHA_VANTAGE_API_KEY', 'k')
+
+
+def test_splits_requested_only_for_a_checkable_window(monkeypatch, caplog):
+    """A ticker's SPLITS is requested at the first of its events that reaches
+    the split check (spec C r2 Design 1). On main it was requested for all
+    four tickers before any event was looked at."""
+    events = [_bmo('AAA', date(2026, 2, 2)), _bmo('NOB', date(2026, 2, 2)),
+              _bmo('UNK', date(2026, 2, 2), report_time=None), _bmo('SES', date(2026, 2, 1))]
+    module, rec = _reaction_run(monkeypatch, events,
+                                lambda t, d: _window(d) if t == 'AAA' else pd.DataFrame(),
+                                lambda s, n: _SplitsReply({'symbol': s, 'data': []}))
+    counts = {}
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        written = module.populate_for_tickers(['AAA', 'NOB', 'UNK', 'SES'],
+                                              observation_ts='2026-02-20T21:01:00Z',
+                                              api_key='k', counts=counts)
+    assert rec['requests'] == ['AAA'] and rec['sleeps'] == []
+    assert rec['windows'] == ['AAA', 'NOB', 'UNK', 'SES']  # one window query a ticker, as on main (CLAUDE.md 0.3)
+    assert written == 1 and {r['ticker'] for r in rec['upserts']} == {'AAA'}
+    assert _skips(rec['pages']) == {('NOB:2025-12-31:2026-02-02', 'insufficient_surrounding_daily_bars'),
+                                    ('UNK:2025-12-31:2026-02-02', 'unknown_event_timing'),
+                                    ('SES:2025-12-31:2026-02-01', 'report_date_is_not_exchange_session')}
+    assert (counts['split_tickers'], counts['splits_unavailable']) == (1, 0)
+    assert 'splits_unavailable=0 of 1 tickers' in caplog.text
+    assert 'ticker=NOB splits=not_requested' in caplog.text
+
+
+def test_a_failed_splits_request_is_held_for_the_tickers_later_events(monkeypatch, caplog):
+    """One request a ticker: a failed SPLITS refuses every later event of the
+    ticker that reaches the split check, never a second request, while an
+    event refused earlier keeps its own reason (plan Review Focus 1). On main
+    all three events were refused split_status_unavailable."""
+    events = [dict(_bmo('BBB', date(2025, 11, 3)), fiscal_date_ending=date(2025, 9, 30)),
+              _bmo('BBB', date(2026, 2, 2)),
+              dict(_bmo('BBB', date(2025, 8, 4), report_time=None),
+                   fiscal_date_ending=date(2025, 6, 30))]
+    module, rec = _reaction_run(monkeypatch, events, lambda t, d: _window(d),
+                                lambda s, n: _SplitsReply({'Information': 'x'}))
+    counts = {}
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        written = module.populate_for_tickers(['BBB'], observation_ts='2026-02-20T21:01:00Z',
+                                              api_key='k', counts=counts)
+    assert rec['requests'] == ['BBB']
+    assert written == 0 and rec['upserts'] == []
+    assert _skips(rec['pages']) == {('BBB:2025-09-30:2025-11-03', 'split_status_unavailable'),
+                                    ('BBB:2025-12-31:2026-02-02', 'split_status_unavailable'),
+                                    ('BBB:2025-06-30:2025-08-04', 'unknown_event_timing')}
+    assert (counts['split_tickers'], counts['splits_unavailable']) == (1, 1)
+    assert 'ticker=BBB splits=unavailable' in caplog.text
+
+
+def test_a_run_needing_no_split_list_exits_0(monkeypatch):
+    """A run none of whose events reaches the split check makes no SPLITS
+    request and is not an all-failed run (spec C r2 Design 1, last bullet).
+    On main both tickers were requested."""
+    events = [_bmo('NOB', date(2026, 2, 2)), _bmo('UNK', date(2026, 2, 2), report_time=None)]
+    module, rec = _reaction_run(monkeypatch, events, lambda t, d: pd.DataFrame(),
+                                lambda s, n: _SplitsReply({'symbol': s, 'data': []}))
+    _main_argv(monkeypatch, ['NOB', 'UNK'])
+    assert module.main() == 0
+    assert rec['requests'] == []
+
+
+def test_vendor_request_budget_counts_every_request_kind(monkeypatch):
+    """One budget for every vendor request the run makes, the consecutive
+    count kept per request kind (spec C r2 Design 2, change (b); #2083). The
+    daily-series kind is the shape r2 plan Task 10 gives DailySeriesUnavailable.
+    On main the module has no VendorRequestBudget."""
+    from gcp.fetchers import compute_earnings_reactions as module
+    from gcp.fetchers.compute_earnings_reactions import SplitsUnavailable, VendorRequestBudget, is_request_failure
+
+    class SeriesUnavailable(Exception):  # the shape r2 plan Task 10 gives DailySeriesUnavailable
+        def __init__(self, reason):
+            super().__init__(reason)
+            self.reason = reason
+
+    def splits_down(): raise SplitsUnavailable(module._request_failure(requests.ConnectTimeout()))
+    def series_down(): raise SeriesUnavailable(module._request_failure(requests.ReadTimeout()))
+    def series_refused(): raise SeriesUnavailable('Information: limit')
+    def ok(): return 'ok'
+    sleeps = []
+    monkeypatch.setattr(module.time, 'sleep', sleeps.append)
+
+    S, D = 'fetch_splits', 'fetch_daily_series'
+
+    # #2083 bullet 1, at the budget: three daily-series transport failures in a row spend it
+    b = VendorRequestBudget(0.4)
+    for _ in range(3):
+        with pytest.raises(SeriesUnavailable):
+            b.call(D, series_down)
+    assert (b.requests, b.consecutive[D], b.total, b.spent) == (3, 3, 3, True)
+    with pytest.raises(RuntimeError):
+        b.call(S, ok)
+    assert b.requests == 3 and sleeps == [0.4, 0.4]
+
+    # spec C r2 (b): a SPLITS brownout stops after three although the daily series answers between
+    b = VendorRequestBudget(0.0)
+    for i in range(3):
+        assert not b.spent and b.call(D, ok) == 'ok' and b.consecutive[S] == i
+        with pytest.raises(SplitsUnavailable):
+            b.call(S, splits_down)
+    assert (b.consecutive[S], b.consecutive[D], b.total, b.spent) == (3, 0, 3, True)
+
+    # #2083 bullet 2: a success of a kind resets that kind only; the total counts both kinds
+    b = VendorRequestBudget(0.0)
+    for round_ in range(5):
+        with pytest.raises(SeriesUnavailable):
+            b.call(D, series_down)
+        with pytest.raises(SplitsUnavailable):
+            b.call(S, splits_down)
+        if round_ < 4:
+            assert b.call(S, ok) == 'ok' and b.consecutive == {D: 1, S: 0}
+            assert b.call(D, ok) == 'ok' and b.consecutive == {D: 0, S: 0} and not b.spent
+    assert (b.total, b.longest_run, b.spent) == (10, 1, True)
+
+    # a refusal is neither a failure nor a success
+    b = VendorRequestBudget(0.0)
+    for fetch in (series_down, series_refused, series_down):
+        with pytest.raises(SeriesUnavailable):
+            b.call(D, fetch)
+    assert (b.consecutive[D], b.total) == (2, 2)
+    assert is_request_failure(SplitsUnavailable('request_failed: HTTP 503'))
+    for not_counted in (SplitsUnavailable('Note: x'), SplitsUnavailable('reply_not_json: x'), ValueError('x')):
+        assert not is_request_failure(not_counted)
+
+
+# Every function of the module that sends a vendor request, with a transport
+# failure named by _request_failure, its answer for a ticker, and the reason
+# its failed ticker's events are refused with. A new vendor request function
+# (r2's fetch_daily_series) adds its row here: the guard below requires it
+# (#2083).
+def _splits_failure():
+    from gcp.fetchers.compute_earnings_reactions import SplitsUnavailable, _request_failure
+    return SplitsUnavailable(_request_failure(requests.ConnectTimeout()))
+
+
+def _splits_success(ticker):
+    from gcp.fetchers.compute_earnings_reactions import Splits
+    return Splits.of(ticker, ())
+
+
+_STOP_CASES = {
+    'fetch_splits': {'failure': _splits_failure, 'success': _splits_success,
+                     'reason': 'split_status_unavailable'},
+}
+
+
+def _stop_lines(text):
+    return [line for line in text.splitlines() if 'vendor_requests_stopped' in line]
+
+
+def test_vendor_failures_stop_the_run(monkeypatch, caplog):
+    """Three consecutive request failures of one kind, or ten in a run, stop
+    the vendor requests: the rows already computed are upserted, every event
+    of every ticker not yet requested is refused by name, one ERROR line
+    names them, and the run fails (spec C r2 Design 2, done_when[1]). On main
+    every ticker was requested and the run exited 0 when any SPLITS answered."""
+    def run(tickers, reply):
+        module, rec = _reaction_run(monkeypatch, [_bmo(t, date(2026, 2, 2)) for t in tickers],
+                                    lambda t, d: _window(d), reply)
+        _main_argv(monkeypatch, tickers)
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger=module.log.name):
+            rc = module.main()
+        stops = [l for l in caplog.text.splitlines() if 'vendor_requests_stopped' in l]
+        return rc, rec, stops
+    def empty(s): return _SplitsReply({'symbol': s, 'data': []})
+    def raise_(exc): raise exc('x')
+    T = [f'T{i:02d}' for i in range(1, 21)]
+
+    rc, rec, stops = run(T[:12], lambda s, n: raise_(requests.ConnectTimeout) if n in (3, 4, 5) else empty(s))
+    assert rc == 1 and rec['requests'] == T[:5] and rec['windows'] == T[:5]  # no window query after the stop
+    assert sorted({r['ticker'] for r in rec['upserts']}) == T[:2]
+    assert {e for e, r in _skips(rec['pages']) if r == 'split_status_unavailable'} == \
+        {f'{t}:2025-12-31:2026-02-02' for t in T[2:12]}
+    assert len(stops) == 1 and 'consecutive=3' in stops[0] and stops[0].endswith('tickers=' + ','.join(T[5:12]))
+
+    rc, rec, stops = run(T, lambda s, n: raise_(requests.ReadTimeout) if n % 2 else empty(s))
+    assert rc == 1 and len(rec['requests']) == 19 and len(stops) == 1 and 'total=10' in stops[0]
+
+    rc, rec, stops = run(T[:12], lambda s, n: _SplitsReply({'Information': 'x'}))
+    assert rc == 1 and len(rec['requests']) == 12 and stops == []
+
+    rc, rec, stops = run(T[:3], lambda s, n: raise_(requests.ConnectTimeout) if n == 2 else empty(s))
+    assert rc == 0 and len(rec['requests']) == 3 and stops == []
+
+
+def test_a_budget_spent_by_the_last_request_still_fails_the_run(monkeypatch, caplog):
+    """No ticker is left when the third consecutive failure spends the
+    budget: the stop line still names the stop, with remaining=0, and the
+    run fails although one ticker's split list was read (plan Review Focus 2;
+    main's all-failed rule alone exits 0)."""
+    tickers = ['T01', 'T02', 'T03', 'T04']
+
+    def reply(s, n):
+        if n >= 2:
+            raise requests.ConnectTimeout('x')
+        return _SplitsReply({'symbol': s, 'data': []})
+
+    module, rec = _reaction_run(monkeypatch, [_bmo(t, date(2026, 2, 2)) for t in tickers],
+                                lambda t, d: _window(d), reply)
+    _main_argv(monkeypatch, tickers)
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        assert module.main() == 1
+    stops = _stop_lines(caplog.text)
+    assert len(stops) == 1 and 'remaining=0' in stops[0] and stops[0].endswith('tickers=')
+    assert rec['requests'] == tickers
+    assert {r['ticker'] for r in rec['upserts']} == {'T01'}
+
+
+class _Records(logging.Handler):
+    def __init__(self):
+        super().__init__(logging.DEBUG)
+        self.records = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+
+def test_a_stopped_run_writes_no_api_key_to_the_log(monkeypatch):
+    """requests puts the request URL, apikey included, in a transport error's
+    text; a run that stops logs more lines, and none of them carries the key
+    (plan Review Focus 3, #2085)."""
+    key = 'SECRETKEY7654321'
+    tickers = [f'T{i:02d}' for i in range(1, 13)]
+
+    def reply(s, n):
+        if n >= 3:
+            raise requests.ConnectionError(
+                "HTTPSConnectionPool(host='www.alphavantage.co', port=443): Max retries "
+                f"exceeded with url: /query?function=SPLITS&symbol={s}&apikey={key}")
+        return _SplitsReply({'symbol': s, 'data': []})
+
+    module, rec = _reaction_run(monkeypatch, [_bmo(t, date(2026, 2, 2)) for t in tickers],
+                                lambda t, d: _window(d), reply)
+    _main_argv(monkeypatch, tickers)
+    monkeypatch.setenv('ALPHA_VANTAGE_API_KEY', key)
+    handler = _Records()
+    root = logging.getLogger()
+    old_level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+    try:
+        assert module.main() == 1
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(old_level)
+    assert rec['requests'] == tickers[:5]
+    assert any('vendor_requests_stopped' in r.getMessage() for r in handler.records)
+    for r in handler.records:
+        blob = ' '.join([r.getMessage(), str(r.msg), repr(r.args),
+                         repr(r.exc_info), str(r.exc_text), str(r.stack_info)])
+        assert key not in blob, f'key in log record: {r.getMessage()!r}'
+
+
+@pytest.mark.parametrize('kind', sorted(_STOP_CASES))
+def test_a_brownout_of_any_request_kind_stops_the_run(monkeypatch, caplog, kind):
+    """For every function of the module that sends a vendor request, a
+    brownout of that kind alone stops the run after its third failure in a
+    row, whatever the other kinds answer (spec C r2 Design 2, #2083 bullet 1):
+    the request cutoff, the retained writes, the unavailable receipts, exit 1."""
+    tickers = [f'T{i:02d}' for i in range(1, 21)]
+    module, rec = _reaction_run(monkeypatch, [_bmo(t, date(2026, 2, 2)) for t in tickers],
+                                lambda t, d: _window(d),
+                                lambda s, n: _SplitsReply({'symbol': s, 'data': []}))
+    calls = {name: [] for name in _STOP_CASES}
+
+    def stub(name):
+        case = _STOP_CASES[name]
+
+        def fetch(ticker, *args):
+            calls[name].append(ticker)
+            if name == kind and ticker not in ('T01', 'T02'):
+                raise case['failure']()
+            return case['success'](ticker)
+        return fetch
+
+    for name in _STOP_CASES:
+        monkeypatch.setattr(module, name, stub(name))
+    _main_argv(monkeypatch, tickers)
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        assert module.main() == 1
+    stops = _stop_lines(caplog.text)
+    assert len(stops) == 1 and 'consecutive=3' in stops[0]
+    assert len(calls[kind]) == 5
+    assert sorted({r['ticker'] for r in rec['upserts']}) == ['T01', 'T02']
+    skips = _skips(rec['pages'])
+    failed = [t for t in calls[kind] if t not in ('T01', 'T02')]
+    assert {e for e, r in skips if r == _STOP_CASES[kind]['reason']} >= \
+        {f'{t}:2025-12-31:2026-02-02' for t in failed}
+    stopped = stops[0].split('tickers=', 1)[1].split(',')
+    assert stopped == [t for t in tickers if not any(t in c for c in calls.values())]
+    assert {f'{t}:2025-12-31:2026-02-02' for t in stopped} <= \
+        {e for e, r in skips if r == 'split_status_unavailable'}
+
+
+def test_every_vendor_request_goes_through_the_budget():
+    """Every module function that calls requests.* is called only as
+    budget.call('<fn>', <fn>, ...), and has a _STOP_CASES row, so no vendor
+    request bypasses the stop (#2083: r2's fetch_daily_series cannot reach
+    main outside the budget or without its end-to-end case)."""
+    import gcp.fetchers.compute_earnings_reactions as module
+    from pathlib import Path
+
+    tree = ast.parse(Path(module.__file__).read_text())
+    requesters = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)
+                  and any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                          and isinstance(n.func.value, ast.Name) and n.func.value.id == 'requests'
+                          for n in ast.walk(node))}
+    assert 'fetch_splits' in requesters
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    direct = [n.func.id for n in calls if isinstance(n.func, ast.Name) and n.func.id in requesters]
+    assert direct == [], f'called outside the vendor request budget: {direct}'
+    through = set()
+    for n in calls:
+        if not (isinstance(n.func, ast.Attribute) and n.func.attr == 'call'):
+            continue
+        named = [a for a in n.args if isinstance(a, ast.Name) and a.id in requesters]
+        if not named:
+            continue
+        assert len(n.args) >= 2 and isinstance(n.args[1], ast.Name) and n.args[1].id in requesters, \
+            ast.unparse(n)
+        assert isinstance(n.args[0], ast.Constant) and n.args[0].value == n.args[1].id, ast.unparse(n)
+        through.add(n.args[1].id)
+    assert through == requesters, f'never requested through the budget: {requesters - through}'
+    assert set(_STOP_CASES) == requesters, (
+        '#2083: every module function that sends a vendor request needs its _STOP_CASES '
+        f'row, so its brownout is tested end to end; rows {sorted(_STOP_CASES)}, '
+        f'request functions {sorted(requesters)}')
+
+
+def test_a_reply_that_is_not_json_is_not_a_request_failure(monkeypatch):
+    """requests' JSONDecodeError subclasses both RequestException and
+    ValueError, so a 200 reply whose body is not JSON was named
+    request_failed: JSONDecodeError and counted toward the stop. It is the
+    vendor's answer for that ticker, reply_not_json, and counts nothing
+    (spec C r2 Design 2; reviewer's M1). Through the real fetch_splits and a
+    real requests.Response."""
+    from gcp.fetchers import compute_earnings_reactions as module
+
+    def html(url, params=None, timeout=None):
+        resp = requests.Response()
+        resp.status_code = 200
+        resp._content = b'<html>'
+        resp.url = url
+        return resp
+
+    monkeypatch.setattr(module.requests, 'get', html)
+    monkeypatch.setattr(module.time, 'sleep', lambda seconds: None)
+    budget = module.VendorRequestBudget(0.0)
+    reasons = []
+    for _ in range(3):
+        with pytest.raises(module.SplitsUnavailable) as excinfo:
+            budget.call('fetch_splits', module.fetch_splits, 'SPY', 'k')
+        reasons.append(excinfo.value.reason)
+    assert [r.split(':', 1)[0] for r in reasons] == ['reply_not_json'] * 3, reasons
+    assert (budget.requests, budget.total, budget.consecutive['fetch_splits'], budget.spent) == (3, 0, 0, False)
+
+
+def test_the_summary_line_counts_the_stopped_tickers_apart(monkeypatch, caplog):
+    """The run's summary line names the failed requests against the requests
+    made (done_when[0]'s denominator) and the tickers the stop refused
+    separately, so it never reads `splits_unavailable=10 of 5 tickers`
+    (reviewer's L1 on spec C)."""
+    tickers = [f'T{i:02d}' for i in range(1, 13)]
+
+    def reply(s, n):
+        if n in (3, 4, 5):
+            raise requests.ConnectTimeout('x')
+        return _SplitsReply({'symbol': s, 'data': []})
+
+    module, rec = _reaction_run(monkeypatch, [_bmo(t, date(2026, 2, 2)) for t in tickers],
+                                lambda t, d: _window(d), reply)
+    counts = {}
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        module.populate_for_tickers(tickers, observation_ts='2026-02-20T21:01:00Z',
+                                    api_key='k', counts=counts)
+    assert ('splits_unavailable=3 of 5 tickers requested, '
+            '7 tickers not requested after the stop') in caplog.text
+    assert counts['split_tickers'] == 5 and counts['splits_unavailable'] == 10  # spec Design 2

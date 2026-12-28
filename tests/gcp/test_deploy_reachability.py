@@ -371,12 +371,27 @@ def test_targets_that_read_no_secret_are_exempt_from_the_eager_probe():
 # STUB_EXISTING (comma list) makes describe succeed before any write;
 # STUB_PAUSED makes such an entry read back PAUSED after its update;
 # STUB_DRIFT_CRON=NAME makes that entry read back another cron.
+# STUB_FAIL_RUN_CREATE=1 makes every `run jobs create` exit 1, so a deploy
+# function's update branch runs.
+# STUB_ABSENT_JOBS (comma list) makes `run jobs describe NAME` exit 1;
+# STUB_FAIL_WRITE (comma list) makes a scheduler create or update of NAME
+# exit 1; a scheduler delete of NAME marks it deleted, so describe answers
+# NOT_FOUND after it, and exits 1 for names in STUB_FAIL_DELETE;
+# STUB_DRIFT=NAME:FIELD:VALUE overrides one stored field (schedule,
+# time_zone, uri, state) in NAME's read back.
 _STATEFUL_GCLOUD = r"""#!/usr/bin/env python3
 import base64, json, os, pathlib, sys
 a = sys.argv[1:]
 out = pathlib.Path(os.environ["OUT"])
 with (out / "argv.jsonl").open("a") as f:
     f.write(json.dumps(a) + "\n")
+def listed(var, name):
+    return name in os.environ.get(var, "").split(",")
+if a[:3] == ["run", "jobs", "create"] and os.environ.get("STUB_FAIL_RUN_CREATE") == "1":
+    sys.exit(1)
+if a[:3] == ["run", "jobs", "describe"] and listed("STUB_ABSENT_JOBS", a[3]):
+    sys.stderr.write(f"ERROR: (gcloud.run.jobs.describe) Cannot find job [{a[3]}].\n")
+    sys.exit(1)
 if a[:2] != ["scheduler", "jobs"]:
     sys.exit(0)
 store = out / "sched"
@@ -391,8 +406,18 @@ def flag(name):
 verb = a[2]
 name = a[4] if verb in ("create", "update") else a[3]
 path = store / (name + ".json")
+deleted = store / (name + ".deleted")
 seeded = name in os.environ.get("STUB_EXISTING", "").split(",")
+if verb == "delete":
+    if listed("STUB_FAIL_DELETE", name):
+        sys.exit(1)
+    deleted.write_text("")
+    sys.exit(0)
 if verb in ("create", "update"):
+    if listed("STUB_FAIL_WRITE", name):
+        sys.exit(1)
+    if deleted.exists():
+        deleted.unlink()
     old = json.loads(path.read_text()) if path.exists() else {}
     headers = flag("--headers") or flag("--update-headers") or ""
     paused = seeded and name in os.environ.get("STUB_PAUSED", "").split(",")
@@ -404,6 +429,9 @@ if verb in ("create", "update"):
     }))
     sys.exit(0)
 if verb == "describe":
+    if deleted.exists():
+        sys.stderr.write("ERROR: NOT_FOUND: job not found\n")
+        sys.exit(1)
     if not path.exists():
         if not seeded:
             sys.stderr.write("ERROR: NOT_FOUND: job not found\n")
@@ -412,8 +440,12 @@ if verb == "describe":
     row = json.loads(path.read_text())
     if os.environ.get("STUB_DRIFT_CRON") == name:
         row["schedule"] = "0 0 * * *"
+    drift = os.environ.get("STUB_DRIFT", "").split(":", 2)
+    if len(drift) == 3 and drift[0] == name:
+        row[drift[1]] = drift[2]
     fmt = flag("--format") or ""
-    fields = {"schedule": row["schedule"], "httpTarget.uri": row["uri"], "state": row["state"],
+    fields = {"schedule": row["schedule"], "timeZone": row["time_zone"] or "",
+              "httpTarget.uri": row["uri"], "state": row["state"],
               "httpTarget.headers.X-HTTP-Method-Override": row["override"],
               "httpTarget.body": base64.b64encode(row["body"].encode()).decode()}
     if fmt.startswith("value(") and fmt.endswith(")"):
@@ -429,7 +461,6 @@ _LATE_BODY = {"overrides": {"containerOverrides": [{"env": [
 _UNCHANGED = {
     "premarket-refresh-daily": ("20 8 * * 1-5", "fetch-premarket-refresh"),
     "premarket-brief-daily": ("30 8 * * 1-5", "premarket-brief"),
-    "premarket-brief-sunday": ("0 21 * * 0", "premarket-brief"),
     "earnings-reactions-brief-daily": ("35 8 * * 1-5", "earnings-reactions-brief"),
     "insight-pipeline-daily": ("45 8 * * 1-5", "insight-pipeline"),
     "insight-discord-push-daily": ("15 9 * * 1-5", "insight-discord-push"),
@@ -513,3 +544,168 @@ def test_schedule_brief_slot_refuses_a_fourth_argument_that_is_not_key_value(tmp
 def test_late_brief_scheduler_needs_the_late_slot_in_the_image():
     from gcp import premarket_brief
     assert "late" in premarket_brief.RUN_SLOTS
+
+
+# The reaction job's sizing (FEAT-DEPLOY-001 spec C r2 Design 3).
+
+def _run_deploy_fn(tmp_path, fn, **stub_env):
+    """Run deploy function `fn`, with every function it reaches defined,
+    against the recording stub. Returns the recorded `run jobs create|update`
+    argv lists, in order."""
+    binder = tmp_path / "bin"
+    binder.mkdir(parents=True)
+    g = binder / "gcloud"
+    g.write_text(_STATEFUL_GCLOUD)
+    g.chmod(g.stat().st_mode | stat.S_IEXEC)
+    env = dict(os.environ, PATH=f"{binder}:{os.environ['PATH']}", OUT=str(tmp_path), **stub_env)
+    defs = "\n".join(f"{n}() {{{FNS[n]}}}" for n in sorted(_closure({fn})))
+    script = ("set -uo pipefail\n"
+              "PROJECT_ID=proj; REGION=us-east1; SA_EMAIL=sa@proj.iam.gserviceaccount.com\n"
+              "IMAGE_REF=img@sha256:0; DB_SECRET_FLAG=--set-secrets=DB_PASS=db-trading-pass:latest\n"
+              "ENV_STRING=DB_NAME=trading\n"
+              f"{defs}\n{fn}\necho \"rc=$?\"\n")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                       env=env, cwd=str(REPO), timeout=120)
+    assert r.stdout.endswith("rc=0\n"), r.stdout[-800:] + r.stderr[-800:]
+    log = tmp_path / "argv.jsonl"
+    argv = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return [a for a in argv if a[:2] == ["run", "jobs"] and a[2] in ("create", "update")]
+
+
+def _flag(argv, name):
+    for i, x in enumerate(argv):
+        if x == name:
+            return argv[i + 1]
+        if x.startswith(name + "="):
+            return x.split("=", 1)[1]
+    return None
+
+
+def test_compute_earnings_reactions_declares_its_sizing_on_both_branches(tmp_path):
+    """Both branches carry the 19,800 s timeout, no retry, 2Gi and 1 CPU, so
+    a fresh create matches the live job and an update converges on it
+    (spec C r2 Design 3, done_when[2]). On main the create passed 1800,
+    --max-retries 1 and 1Gi, and the update 1800 with neither --max-retries
+    nor --memory."""
+    created = _run_deploy_fn(tmp_path / "create", "deploy_compute_earnings_reactions")
+    assert [a[2:4] for a in created] == [["create", "compute-earnings-reactions"]]
+    both = _run_deploy_fn(tmp_path / "update", "deploy_compute_earnings_reactions",
+                          STUB_FAIL_RUN_CREATE="1")
+    assert [a[2:4] for a in both] == [["create", "compute-earnings-reactions"],
+                                      ["update", "compute-earnings-reactions"]]
+    for a in created + both:
+        assert (_flag(a, "--task-timeout"), _flag(a, "--max-retries"), _flag(a, "--memory"),
+                _flag(a, "--cpu")) == ("19800", "0", "2Gi", "1"), a
+
+
+def test_earnings_sunday_chain_declares_its_sizing_on_both_branches(tmp_path):
+    """The chain job (spec C r2 Design 4, Deploy): 512Mi, 1 CPU, no retry, an
+    18,000 s timeout and its own project and region on both branches, no
+    database secret, and deployed with the fetchers."""
+    created = _run_deploy_fn(tmp_path / "create", "deploy_earnings_sunday_chain")
+    assert [a[2:4] for a in created] == [["create", "earnings-sunday-chain"]]
+    both = _run_deploy_fn(tmp_path / "update", "deploy_earnings_sunday_chain",
+                          STUB_FAIL_RUN_CREATE="1")
+    assert [a[2:4] for a in both] == [["create", "earnings-sunday-chain"],
+                                      ["update", "earnings-sunday-chain"]]
+    for a in created + both:
+        assert (_flag(a, "--memory"), _flag(a, "--cpu"), _flag(a, "--max-retries"),
+                _flag(a, "--task-timeout"), _flag(a, "--service-account"), _flag(a, "--command"),
+                _flag(a, "--set-env-vars")) == (
+            "512Mi", "1", "0", "18000", "sa@proj.iam.gserviceaccount.com",
+            "python,-m,gcp.earnings_sunday_chain", "GCP_PROJECT=proj,GCP_REGION=us-east1"), a
+        assert not any(x.startswith("--set-secrets") for x in a), a
+    assert "earnings-sunday-chain" in _created_by(_closure({"deploy_fetchers"}))
+
+
+# The Sunday scheduler swap (FEAT-DEPLOY-001 spec C r2 Design 5).
+
+_SUNDAY_OLD = ["weekly-earnings-refresh-reactions", "earnings-long-watchlist-sunday",
+               "refresh-earnings-views-weekly", "earnings-sweep-sunday", "premarket-brief-sunday"]
+_WEEKDAY_OLD = ["daily-earnings-refresh-history", "daily-earnings-refresh-reactions"]
+
+
+def _sched_calls(argv, verbs, names):
+    return [a for a in argv if a[:2] == ["scheduler", "jobs"] and a[2] in verbs
+            and (a[4] if a[2] in ("create", "update") else a[3]) in names]
+
+
+def test_sunday_chain_replaces_the_five_sunday_entries(tmp_path):
+    """The chain's entry is created and read back (cron, time zone, target,
+    state) before the five Sunday entries go; when the job is absent or the
+    entry does not verify, none goes and the deploy fails; the two weekday
+    entries are neither declared nor touched (spec C r2 Design 5,
+    done_when[4]). On main deploy_schedulers creates all seven when absent."""
+    seeded = ",".join(_SUNDAY_OLD + _WEEKDAY_OLD)
+    r, argv, sched = _run_schedulers(tmp_path / "swap", STUB_EXISTING=seeded)
+    assert r.stdout.endswith("All schedulers configured.\nrc=0\n"), r.stdout[-800:] + r.stderr[-800:]
+    chain = sched["earnings-sunday-chain"]
+    assert (chain["schedule"], chain["time_zone"], chain["uri"], chain["state"]) == \
+        ("30 19 * * 0", "America/New_York", _URI.format("earnings-sunday-chain"), "ENABLED")
+    readback = max(i for i, a in enumerate(argv) if a[:4] == ["scheduler", "jobs", "describe", "earnings-sunday-chain"])
+    deletes = {a[3]: i for i, a in enumerate(argv) if a[:3] == ["scheduler", "jobs", "delete"]}
+    assert set(deletes) == set(_SUNDAY_OLD) and min(deletes.values()) > readback
+    assert _sched_calls(argv, ("create", "update", "delete"), _WEEKDAY_OLD) == []
+
+    for case, env in (("absent", {"STUB_ABSENT_JOBS": "earnings-sunday-chain"}),
+                      ("create", {"STUB_FAIL_WRITE": "earnings-sunday-chain"}),
+                      ("cron", {"STUB_DRIFT": "earnings-sunday-chain:schedule:0 0 * * *"}),
+                      ("zone", {"STUB_DRIFT": "earnings-sunday-chain:time_zone:UTC"}),
+                      ("uri", {"STUB_DRIFT": "earnings-sunday-chain:uri:" + _URI.format("earnings-sweep")}),
+                      ("state", {"STUB_DRIFT": "earnings-sunday-chain:state:PAUSED"})):
+        r, argv, sched = _run_schedulers(tmp_path / case, STUB_EXISTING=seeded, **env)
+        assert r.stdout.endswith("rc=1\n") and "All schedulers configured." not in r.stdout, case
+        assert _sched_calls(argv, ("delete",), _SUNDAY_OLD) == [], case
+        assert _sched_calls(argv, ("create", "update", "delete"), _WEEKDAY_OLD) == [], case
+        if case == "absent":
+            assert "earnings-sunday-chain" not in sched and "job earnings-sunday-chain not found" in r.stderr
+
+    # Review Focus 5: a later deploy over a live chain entry converges and exits 0
+    r, argv, _ = _run_schedulers(tmp_path / "again", STUB_EXISTING="earnings-sunday-chain")
+    assert r.stdout.endswith("rc=0\n") and _sched_calls(argv, ("update",), ["earnings-sunday-chain"])
+
+    assert "earnings-sunday-chain" in SCHEDULED and not (set(_SUNDAY_OLD + _WEEKDAY_OLD) & SCHEDULED)
+    declared = set(re.findall(r'_schedule[a-z_]*\s+"([^"]+)"', FNS["deploy_schedulers"]))
+    assert "earnings-sunday-chain" in declared and not (set(_SUNDAY_OLD + _WEEKDAY_OLD) & declared)
+    assert "earnings-sunday-chain" in _created_by(_closure({"deploy_fetchers"}))
+
+
+# The weekday retirement target (FEAT-DEPLOY-001 spec C r2 Design 5, Close-out step 4).
+
+def _run_target(tmp_path, *args, **stub_env):
+    """Run `bash gcp/deploy.sh ARGS` against the recording stub; returns the
+    completed process and the recorded argv lists."""
+    binder = tmp_path / "bin"
+    binder.mkdir(parents=True)
+    g = binder / "gcloud"
+    g.write_text(_STATEFUL_GCLOUD)
+    g.chmod(g.stat().st_mode | stat.S_IEXEC)
+    env = dict(os.environ, PATH=f"{binder}:{os.environ['PATH']}", OUT=str(tmp_path),
+               PROJECT_ID="proj", **stub_env)
+    r = subprocess.run(["bash", "gcp/deploy.sh", *args], capture_output=True, text=True,
+                       env=env, cwd=str(REPO), timeout=120)
+    log = tmp_path / "argv.jsonl"
+    return r, [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def test_retire_weekday_earnings_target(tmp_path):
+    """./gcp/deploy.sh retire-weekday-earnings deletes the two weekday
+    entries, reads each back as NOT_FOUND, builds nothing, touches no other
+    scheduler or job, and fails when a delete fails (done_when[5]). On main
+    the target does not exist."""
+    r, argv = _run_target(tmp_path / "ok", "retire-weekday-earnings", STUB_EXISTING=",".join(_WEEKDAY_OLD))
+    assert r.returncode == 0, r.stdout[-800:] + r.stderr[-800:]
+    for name in _WEEKDAY_OLD:
+        delete = argv.index(next(a for a in argv if a[:4] == ["scheduler", "jobs", "delete", name]))
+        assert any(a[:4] == ["scheduler", "jobs", "describe", name] for a in argv[delete + 1:]), name
+        assert f"{name}: NOT_FOUND" in r.stdout, r.stdout
+    assert argv and all(a[:2] == ["scheduler", "jobs"] and a[2] in ("describe", "delete")
+                        and a[3] in _WEEKDAY_OLD for a in argv), argv
+
+    r, argv = _run_target(tmp_path / "fail", "retire-weekday-earnings", STUB_EXISTING=",".join(_WEEKDAY_OLD),
+                          STUB_FAIL_DELETE="daily-earnings-refresh-reactions")
+    assert r.returncode != 0 and "ERROR:" in r.stderr, r.stdout[-800:] + r.stderr[-800:]
+    assert "daily-earnings-refresh-history: NOT_FOUND" in r.stdout
+    assert all(a[:2] == ["scheduler", "jobs"] and a[3] in _WEEKDAY_OLD for a in argv), argv
+
+    assert "retire-weekday-earnings" in _flag_exempt_targets()

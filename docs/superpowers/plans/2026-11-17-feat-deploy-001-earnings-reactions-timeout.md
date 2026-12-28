@@ -2,7 +2,7 @@
 feat_id: FEAT-DEPLOY-001
 spec: docs/superpowers/specs/2026-11-17-feat-deploy-001-earnings-reactions-timeout-r2.md
 branch: feature/feat-deploy-001-earnings-timeout
-pr: null
+pr: 2278
 status: ready
 ---
 
