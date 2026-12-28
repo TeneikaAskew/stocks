@@ -36,7 +36,7 @@ def _run_av_main(monkeypatch, argv, watermark=None):
         fetched.append((ticker, fetch_date))
 
     rows = [] if watermark is None else [{"ticker": "SPY", "d": pd.Timestamp(watermark)}]
-    monkeypatch.setattr(database, "query_to_dataframe",
+    monkeypatch.setattr(database, "query_to_dataframe_strict",
                         lambda *a, **k: pd.DataFrame(rows, columns=["ticker", "d"]))
     monkeypatch.setattr(av_options, "is_cloud_sql_configured", lambda: True)
     monkeypatch.setattr(av_options, "process_ticker", recording_process)
@@ -62,7 +62,7 @@ def test_from_latest_ends_on_the_exchange_date(monkeypatch, instant, watermark, 
 
 def test_an_empty_table_starts_on_the_exchange_date(monkeypatch):
     freeze_market_clock(monkeypatch, THURSDAY_21_EST, av_options)
-    monkeypatch.setattr(database, "query_to_dataframe",
+    monkeypatch.setattr(database, "query_to_dataframe_strict",
                         lambda *a, **k: pd.DataFrame(columns=["ticker", "d"]))
 
     assert av_options._resolve_start_from_latest([]) == date(2026, 11, 12)
