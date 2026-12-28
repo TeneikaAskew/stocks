@@ -1,6 +1,7 @@
-"""Capture, archive and run header of the bounded options recovery (FEAT-OPTION-001)."""
+"""Capture, run, command line and evidence of the bounded options recovery (FEAT-OPTION-001)."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -8,6 +9,7 @@ import traceback
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -16,6 +18,7 @@ import sqlalchemy
 
 from gcp import database
 from gcp import options_chain_recovery as recovery
+from lib.options_greeks import RateLookupError
 from lib.options_revisions import manifest_sha256, run_id_for
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "options_recovery"
@@ -807,3 +810,356 @@ def test_export_manifest_upload_failure_raises():
 
     with pytest.raises(OSError, match="bucket unavailable"):
         _export(upload)
+
+
+# ── precondition and command line ─────────────────────────────────────
+
+MERGE, OTHER = "1" * 40, "2" * 40
+NEW_IMAGE = "us-docker.pkg.dev/p/r/i@sha256:" + "a" * 64
+OLD_IMAGE = "us-docker.pkg.dev/p/r/i@sha256:" + "b" * 64
+RUN_ID = "9" * 64
+
+
+def _adapter(**changes):
+    values = {"reader": "briefing", "pr": 7, "merge_sha": MERGE,
+              "jobs": ("premarket-brief",)}
+    return recovery.AdapterRecord(**{**values, **changes})
+
+
+def _contains(digest, sha):
+    return (digest, sha) == (NEW_IMAGE, MERGE)
+
+
+@pytest.mark.parametrize("adapters, deployed, running, named", [
+    ([], {}, {}, "no adapter is listed"),
+    ([_adapter(merge_sha="")], {}, {}, "briefing"),
+    ([_adapter(jobs=())], {}, {}, "briefing"),
+    ([_adapter()], {}, {"premarket-brief": None}, "no deployed digest"),
+    ([_adapter()], {"premarket-brief": OLD_IMAGE}, {"premarket-brief": None},
+     "does not contain"),
+    ([_adapter()], {"premarket-brief": NEW_IMAGE}, {},
+     "no running-execution reading"),
+    ([_adapter()], {"premarket-brief": NEW_IMAGE},
+     {"premarket-brief": OLD_IMAGE}, "still running"),
+])
+def test_check_adapter_preconditions_reports_each_failure_kind(
+        adapters, deployed, running, named):
+    failures = recovery.check_adapter_preconditions(
+        adapters, deployed, running, _contains)
+
+    assert len(failures) == 1
+    assert named in failures[0]
+
+
+@pytest.mark.parametrize("running", [None, NEW_IMAGE])
+def test_check_adapter_preconditions_empty_when_all_deployed(running):
+    assert recovery.check_adapter_preconditions(
+        [_adapter()], {"premarket-brief": NEW_IMAGE},
+        {"premarket-brief": running}, _contains) == []
+
+
+class _CliConnection:
+    @contextlib.contextmanager
+    def begin(self):
+        yield
+
+
+class _CliEngine:
+    @contextlib.contextmanager
+    def connect(self):
+        yield _CliConnection()
+
+
+def _result(*, committed, rows=None):
+    return recovery.RecoveryResult(
+        run_id=RUN_ID, committed=committed, manifest=[],
+        partition_content_sha256={}, manifest_sha256="3" * 64,
+        rows_written={"daily_vex": 2} if rows is None else rows,
+        pre_write_backup={"daily_vex": "4" * 64})
+
+
+def _report(ok=True):
+    return recovery.VerifyReport(ok, ok, ok, ok, [], [], [], [])
+
+
+@pytest.fixture
+def cli(monkeypatch):
+    """``main`` with every effect replaced; ``calls`` records their order."""
+    calls = []
+    state = SimpleNamespace(calls=calls, result=None, report=_report())
+
+    def names():
+        return [name for name, _ in calls]
+
+    def record(name, value):
+        def fake(*args, **kwargs):
+            calls.append((name, {"args": args, **kwargs}))
+            return value(*args, **kwargs)
+        monkeypatch.setattr(recovery, name, fake)
+
+    # Built before ``capture_historical_options``, which builds it, is replaced.
+    made = {ticker: _capture(ticker=ticker) for ticker in ("IWM", "SPY")}
+    record("capture_historical_options", lambda ticker, day, key: made[ticker])
+    record("load_capture", lambda path, ticker, day: made[ticker])
+    record("archive_capture", lambda *a, **k: "gs://b/x")
+    record("get_engine", lambda: _CliEngine())
+    record("validate_rates", lambda day: (0.04, 0.012))
+    record("code_version", lambda: {"git_commit": "b" * 40})
+    record("run_recovery", lambda engine, **k: state.result
+           or _result(committed=k["commit"]))
+    record("export_manifest", lambda *a, **k: ("gs://b/m", "5" * 64))
+    record("publish_revision", lambda engine, **k: CLOCK)
+    record("hold_one_snapshot", lambda conn: True)
+    record("verify_ledger_row", lambda conn, **k: state.report)
+    record("_load_recorded_run", lambda conn, **k: ({"h": 1}, [], "3" * 64))
+    record("_download_bytes", lambda bucket, path: path.encode())
+    monkeypatch.setenv("AV_API_KEY", KEY)
+    monkeypatch.setenv("GCS_BUCKET", "bucket")
+    state.names = names
+    return state
+
+
+RUN_ARGS = ["--tickers", "SPY,IWM", "--source-date", "2026-10-08",
+            "--dependent-date", "2026-10-09"]
+COMMIT_ARGS = [*RUN_ARGS, "--commit", "--image-digest", "sha256:" + "c" * 64,
+               "--spec-blob-oid", "a" * 40]
+RECORDED_ARGS = ["--tickers", "SPY,IWM", "--source-date", "2026-10-08",
+                 "--run-id", RUN_ID]
+EFFECTS = {"capture_historical_options", "load_capture", "get_engine",
+           "run_recovery", "export_manifest", "publish_revision"}
+
+
+def _precondition_args(tmp_path, *, built_from=MERGE, running=None):
+    adapters = tmp_path / "adapters.json"
+    adapters.write_text(json.dumps([{
+        "reader": "briefing", "pr": 7, "merge_sha": MERGE,
+        "jobs": ["premarket-brief"]}]))
+    deployed = tmp_path / "deployed.json"
+    deployed.write_text(json.dumps({
+        "digests": {"premarket-brief": NEW_IMAGE},
+        "running": {"premarket-brief": running},
+        "digest_commits": {NEW_IMAGE.split("@")[1]: built_from}}))
+    return ["--adapters", str(adapters), "--deployed", str(deployed)]
+
+
+def test_main_dry_run_by_default(cli):
+    assert recovery.main(RUN_ARGS) == 0
+
+    (run,) = (kw for name, kw in cli.calls if name == "run_recovery")
+    assert run["commit"] is False
+    assert run["mark_unavailable"] is False
+    assert [c.ticker for c in run["captures"]] == ["IWM", "SPY"]
+    assert run["header"]["spec"]["path"] == recovery.SPEC_PATH
+    assert not {"export_manifest", "publish_revision"} & set(cli.names())
+
+
+@pytest.mark.parametrize("extra, identity", [
+    ([], "dry run: image not stated"),
+    (["--image-digest", "img@sha256:" + "c" * 64], "sha256:" + "c" * 64),
+])
+def test_main_dry_run_header_always_has_a_code_identity(cli, extra, identity):
+    """``options_recovery_manifest.code_identity`` is NOT NULL, and a dry run
+    inserts the manifest before it rolls back."""
+    assert recovery.main([*RUN_ARGS, *extra]) == 0
+
+    (run,) = (kw for name, kw in cli.calls if name == "run_recovery")
+    assert run["header"]["code_identity"] == identity
+
+
+def test_main_records_the_configuration_it_hashes(cli, caplog):
+    with caplog.at_level(logging.INFO):
+        assert recovery.main(RUN_ARGS) == 0
+
+    (line,) = (r.getMessage() for r in caplog.records
+               if r.getMessage().startswith("recovery: configuration "))
+    document = line.removeprefix("recovery: configuration ")
+    assert json.loads(document) == {
+        "tickers": ["IWM", "SPY"], "source_date": "2026-10-08",
+        "dependent_date": "2026-10-09", "mark_unavailable": False,
+        "rates": {"r": 0.04, "q": 0.012,
+                  "source": "lib.options_greeks.get_rate_and_yield"},
+        "fixtures": {}}
+    (run,) = (kw for name, kw in cli.calls if name == "run_recovery")
+    assert run["header"]["configuration_sha256"] == hashlib.sha256(
+        document.encode()).hexdigest()
+
+
+def test_main_mark_unavailable_reads_no_rate(cli):
+    assert recovery.main([*RUN_ARGS, "--mark-unavailable"]) == 0
+
+    (run,) = (kw for name, kw in cli.calls if name == "run_recovery")
+    assert run["mark_unavailable"] is True
+    assert "validate_rates" not in cli.names()
+
+
+def test_main_loads_fixtures_instead_of_capturing(cli):
+    assert recovery.main([*RUN_ARGS, "--fixture", "SPY=/f/spy.json",
+                          "--fixture", "IWM=/f/iwm.json"]) == 0
+
+    assert cli.names().count("load_capture") == 2
+    assert "capture_historical_options" not in cli.names()
+    (run,) = (kw for name, kw in cli.calls if name == "run_recovery")
+    assert sorted(run["header"]["fixtures"]) == ["IWM", "SPY"]
+
+
+def test_main_commit_refuses_without_precondition_files(cli):
+    assert recovery.main(COMMIT_ARGS) == 4
+
+    assert not EFFECTS & set(cli.names())
+
+
+@pytest.mark.parametrize("changes", [
+    {"built_from": OTHER}, {"running": OLD_IMAGE}])
+def test_main_commit_refuses_failed_precondition(cli, tmp_path, caplog, changes):
+    args = [*COMMIT_ARGS, *_precondition_args(tmp_path, **changes)]
+
+    assert recovery.main(args) == 4
+
+    assert not EFFECTS & set(cli.names())
+    assert "premarket-brief" in caplog.text
+
+
+@pytest.mark.parametrize("content", [None, "not json", "{}", "[1]"])
+def test_main_commit_refuses_unreadable_precondition_files(
+        cli, tmp_path, content):
+    args = [*COMMIT_ARGS, *_precondition_args(tmp_path)]
+    adapters = tmp_path / "adapters.json"
+    adapters.unlink() if content is None else adapters.write_text(content)
+
+    assert recovery.main(args) == 4
+    assert not EFFECTS & set(cli.names())
+
+
+@pytest.mark.parametrize("built_from", [MERGE, [OTHER, MERGE]])
+def test_main_commit_exports_publishes_then_verifies(cli, tmp_path, built_from):
+    args = [*COMMIT_ARGS,
+            *_precondition_args(tmp_path, built_from=built_from)]
+
+    assert recovery.main(args) == 0
+
+    order = [n for n in cli.names() if n in (
+        "run_recovery", "export_manifest", "publish_revision",
+        "hold_one_snapshot", "verify_ledger_row")]
+    assert order == ["run_recovery", "export_manifest", "publish_revision",
+                     "publish_revision", "hold_one_snapshot",
+                     "verify_ledger_row", "hold_one_snapshot",
+                     "verify_ledger_row"]
+    (export,) = (kw for name, kw in cli.calls if name == "export_manifest")
+    assert export["ledger_manifest_sha256"] == "3" * 64
+    assert export["pre_write_backup"] == {"daily_vex": "4" * 64}
+
+
+def test_main_noop_retry_exports_and_publishes_nothing(cli, tmp_path, caplog):
+    cli.result = _result(committed=False, rows={})
+
+    with caplog.at_level(logging.INFO):
+        assert recovery.main(
+            [*COMMIT_ARGS, *_precondition_args(tmp_path)]) == 0
+
+    assert "no-op retry" in caplog.text
+    assert not {"export_manifest", "publish_revision"} & set(cli.names())
+
+
+def test_main_commit_refuses_an_unstamped_build(cli, tmp_path, monkeypatch):
+    monkeypatch.setattr(recovery, "code_version",
+                        lambda: {"git_commit": None})
+
+    assert recovery.main([*COMMIT_ARGS, *_precondition_args(tmp_path)]) == 3
+    assert not EFFECTS & set(cli.names())
+
+
+@pytest.mark.parametrize("error", [
+    recovery.Refusal("vendor_refusal"),
+    recovery.ScopeChangedError("daily_vex"),
+    RateLookupError("no rate"),
+    OSError("https://x/query?apikey=" + KEY),
+])
+def test_main_refusal_exits_3_before_write(cli, tmp_path, monkeypatch, caplog,
+                                           error):
+    def refuse(engine, **kwargs):
+        raise error
+
+    monkeypatch.setattr(recovery, "run_recovery", refuse)
+
+    assert recovery.main([*COMMIT_ARGS, *_precondition_args(tmp_path)]) == 3
+
+    assert not {"export_manifest", "publish_revision"} & set(cli.names())
+    assert KEY not in caplog.text and "https://" not in caplog.text
+
+
+def test_main_publish_only_runs_phase_two_only(cli):
+    assert recovery.main([*RECORDED_ARGS, "--publish-only"]) == 0
+
+    assert not {"capture_historical_options", "load_capture",
+                "run_recovery"} & set(cli.names())
+    assert cli.names().count("publish_revision") == 2
+    assert cli.names().count("verify_ledger_row") == 2
+    (export,) = (kw for name, kw in cli.calls if name == "export_manifest")
+    assert export["pre_write_backup"] == {
+        table: hashlib.sha256(
+            f"options-recovery/{RUN_ID}/pre-write/{table}.json".encode()
+        ).hexdigest() for table in recovery.WRITE_SET}
+
+
+@pytest.mark.parametrize("failing", ["export_manifest", "publish_revision"])
+def test_main_phase_two_failure_exits_5_and_names_publish_only(
+        cli, tmp_path, monkeypatch, caplog, failing):
+    def fail(*args, **kwargs):
+        raise OSError("https://storage/x?apikey=" + KEY)
+
+    monkeypatch.setattr(recovery, failing, fail)
+
+    assert recovery.main([*COMMIT_ARGS, *_precondition_args(tmp_path)]) == 5
+
+    assert f"--publish-only --run-id {run_id_of(cli)}" in caplog.text
+    assert KEY not in caplog.text and "https://" not in caplog.text
+
+
+def run_id_of(cli):
+    (run,) = (kw for name, kw in cli.calls if name == "run_recovery")
+    return run_id_for(run["header"])
+
+
+@pytest.mark.parametrize("mode, code", [("commit", 5), ("--verify-only", 3)])
+def test_main_failed_verification_is_not_success(cli, tmp_path, mode, code):
+    cli.report = _report(ok=False)
+    args = ([*COMMIT_ARGS, *_precondition_args(tmp_path)] if mode == "commit"
+            else [*RECORDED_ARGS, mode])
+
+    assert recovery.main(args) == code
+
+
+def test_main_verify_only_writes_nothing(cli):
+    assert recovery.main([*RECORDED_ARGS, "--verify-only"]) == 0
+
+    assert not {"run_recovery", "export_manifest",
+                "publish_revision"} & set(cli.names())
+
+
+@pytest.mark.parametrize("argv", [
+    [],
+    RUN_ARGS[:-2],
+    [*RUN_ARGS, "--commit"],
+    [*RUN_ARGS, "--fixture", "SPY=/f/spy.json"],
+    [*RUN_ARGS, "--fixture", "QQQ"],
+    ["--tickers", "SPY", "--source-date", "2026-10-08", "--publish-only"],
+    [*RECORDED_ARGS, "--publish-only", "--commit"],
+    [*RECORDED_ARGS, "--publish-only", "--verify-only"],
+])
+def test_main_usage_errors_exit_2(cli, argv):
+    assert recovery.main(argv) == 2
+    assert not EFFECTS & set(cli.names())
+
+
+def test_main_logs_no_key(cli, tmp_path, monkeypatch, caplog, capsys):
+    with caplog.at_level(logging.DEBUG):
+        assert recovery.main(
+            [*COMMIT_ARGS, *_precondition_args(tmp_path)]) == 0
+        monkeypatch.delenv("GCS_BUCKET")
+        assert recovery.main(RUN_ARGS) == 2
+    (first, *_) = (kw for name, kw in cli.calls
+                   if name == "capture_historical_options")
+    assert first["args"][2] == KEY
+
+    shown = caplog.text + "".join(capsys.readouterr())
+    assert KEY not in shown and "https://" not in shown

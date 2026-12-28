@@ -27,8 +27,13 @@ The evidence: ``export_manifest`` uploads a run's header and manifest, and
 ``verify_ledger_row`` checks a recorded partition from the database and the
 archived bytes alone, whichever process ran it.
 
+The command: ``main`` is a dry run unless ``--commit`` is given, and commits only
+once ``check_adapter_preconditions`` accepts the operator's reading of what is
+deployed. After the recovery transaction commits comes the publication step
+(manifest export, then ``publish_revision``) and then the verification.
+
 Spec: docs/superpowers/specs/2026-11-05-feat-option-001-chain-collector-recovery.md
-(Design 5 and "Bounded operational recovery and capacity").
+(Design 5, Design 10 and "Bounded operational recovery and capacity").
 
 Every failure raises: a ``Refusal`` names why the run will not go on, and
 anything else propagates (CLAUDE.md 3.7). No exception or log line carries
@@ -36,14 +41,17 @@ vendor text or a request URL, either of which can hold the API key.
 """
 from __future__ import annotations
 
+import argparse
 import functools
 import json
 import logging
 import math
 import os
 import re
+import sys
+import traceback
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, Sequence
@@ -53,8 +61,9 @@ import requests
 import sqlalchemy
 from sqlalchemy.engine import Connection
 
+from gcp.bar_recompute import code_version
 from gcp.build_options_daily_greeks import upsert_daily_greeks
-from gcp.database import _REFLECTED_TABLES, upsert_dataframe_on
+from gcp.database import _REFLECTED_TABLES, get_engine, upsert_dataframe_on
 from gcp.fetchers.fetch_av_historical_options import (
     AV_BASE_URL,
     CollectorRefusal,
@@ -63,7 +72,7 @@ from gcp.fetchers.fetch_av_historical_options import (
     refuse_differing_duplicates,
     require_both_sides,
 )
-from gcp.gcs_utils import upload_text_to_gcs
+from gcp.gcs_utils import _storage_client, upload_text_to_gcs
 from gcp.research.p2_build_gamma_levels import (
     _chain_rows_to_options_list,
     _process_one_day,
@@ -83,11 +92,12 @@ from lib.eastern_time import as_utc_instant, utc_now
 from lib.features.experimental.options_derived import build_materialized
 from lib.features.flow_direction import compute_daily_greeks_frame
 from lib.gamma import SIDES_CALLS_ONLY, SIDES_EMPTY, SIDES_PUTS_ONLY, total_vex
-from lib.options_greeks import get_rate_and_yield
+from lib.options_greeks import RateLookupError, get_rate_and_yield
 from lib.options_revisions import (
     HASH_EXCLUDED_COLUMNS,
     canonical_json,
     content_hash_for_row,
+    hold_one_snapshot,
     manifest_sha256,
     partition_content_sha256,
     pk_json,
@@ -97,6 +107,22 @@ from lib.options_revisions import (
 )
 
 log = logging.getLogger(__name__)
+
+#: The specification and this module, as a run header records them.
+SPEC_PATH = ("docs/superpowers/specs/"
+             "2026-11-05-feat-option-001-chain-collector-recovery.md")
+MODULE_PATH = "gcp/options_chain_recovery.py"
+
+#: Exit codes of ``main``.
+EXIT_OK, EXIT_USAGE, EXIT_REFUSED, EXIT_PRECONDITION, EXIT_AFTER_COMMIT = (
+    0, 2, 3, 4, 5)
+
+#: The ``code_identity`` of a dry run that was given no image digest. It is
+#: rolled back with the rest; ``--commit`` requires the digest.
+DRY_RUN_IDENTITY = "dry run: image not stated"
+
+#: Names of each list of a ``VerifyReport`` shown; the counts are complete.
+_REPORTED_NAMES = 20
 
 #: Every table a recovery writes, in the order it writes them (Design 8).
 WRITE_SET = (
@@ -1467,3 +1493,415 @@ def verify_ledger_row(conn: Connection, *, ticker: str, snapshot_date: date,
     return found.report(
         run_id_ok=True, manifest_ok=not (dangling or wrong),
         live_rows_match=live_rows_match, source_rows_ok=source_rows_ok)
+
+
+# ── adapter precondition ──────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class AdapterRecord:
+    """One as-of reader adapter and the jobs and services that run it."""
+
+    reader: str
+    pr: int
+    merge_sha: str
+    jobs: tuple[str, ...]
+
+
+def check_adapter_preconditions(
+        adapters: Sequence[AdapterRecord],
+        deployed_digests: Mapping[str, str],
+        running_executions: Mapping[str, str | None],
+        digest_contains_commit: Callable[[str, str], bool]) -> list[str]:
+    """One line per reason the recovery may not commit; empty when it may.
+
+    *running_executions* maps each job to the image a running or pending
+    execution of it uses, or to None when there is none. A job without an
+    entry in either mapping was not read, which is a failure.
+    """
+    if not adapters:
+        return ["no adapter is listed"]
+    failures = []
+    for adapter in adapters:
+        name = f"adapter {adapter.reader} (#{adapter.pr})"
+        if not adapter.merge_sha or not adapter.jobs:
+            failures.append(f"{name} is absent: no merge commit or no job")
+            continue
+        for job in adapter.jobs:
+            deployed = deployed_digests.get(job)
+            if not deployed:
+                failures.append(f"{name}: job {job} has no deployed digest")
+            elif not digest_contains_commit(deployed, adapter.merge_sha):
+                failures.append(f"{name}: job {job} deployed digest does not "
+                                f"contain {adapter.merge_sha}")
+            if job not in running_executions:
+                failures.append(
+                    f"{name}: job {job} has no running-execution reading")
+                continue
+            running = running_executions[job]
+            if running is not None and not digest_contains_commit(
+                    running, adapter.merge_sha):
+                failures.append(f"{name}: job {job} has an execution still "
+                                "running a pre-adapter digest")
+    return failures
+
+
+def _precondition_failures(adapters_file: Path | None,
+                           deployed_file: Path | None) -> list[str]:
+    """``check_adapter_preconditions`` of the operator's two files.
+
+    ``digest_commits`` maps an image digest to the git commit it was built
+    from, or to the list of commits the operator showed that build to contain.
+    """
+    if adapters_file is None or deployed_file is None:
+        return ["--commit needs --adapters and --deployed"]
+    try:
+        adapters = [
+            AdapterRecord(str(entry["reader"]), int(entry["pr"]),
+                          str(entry["merge_sha"] or ""), tuple(entry["jobs"]))
+            for entry in json.loads(adapters_file.read_text())]
+        deployed = json.loads(deployed_file.read_text())
+        commits = {
+            image.rpartition("@")[2]: (
+                [built] if isinstance(built, str) else list(built))
+            for image, built in deployed["digest_commits"].items()}
+        return check_adapter_preconditions(
+            adapters, dict(deployed["digests"]), dict(deployed["running"]),
+            lambda image, sha: sha in commits.get(image.rpartition("@")[2], ()))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return ["the precondition files cannot be read"]
+
+
+# ── command line ──────────────────────────────────────────────────────
+
+
+def _tickers_argument(text: str) -> tuple[str, ...]:
+    tickers = [ticker.strip().upper() for ticker in text.split(",")]
+    if not all(tickers) or len(set(tickers)) != len(tickers):
+        raise argparse.ArgumentTypeError("tickers must be distinct names")
+    return tuple(sorted(tickers))
+
+
+def _fixture_argument(text: str) -> tuple[str, Path]:
+    ticker, separator, path = text.partition("=")
+    if not (ticker and separator and path):
+        raise argparse.ArgumentTypeError("expected TICKER=PATH")
+    return ticker.upper(), Path(path)
+
+
+def _pattern_argument(pattern: str) -> Callable[[str], str]:
+    def parse(text: str) -> str:
+        match = re.fullmatch(pattern, text)
+        if match is None:
+            raise argparse.ArgumentTypeError(f"expected {pattern}")
+        return match.group(1)
+    return parse
+
+
+def _parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="gcp.options_chain_recovery", allow_abbrev=False,
+        description="Bounded recovery of one-sided EOD option chains. A dry "
+                    "run unless --commit is given.")
+    parser.add_argument("--tickers", required=True, type=_tickers_argument,
+                        help="Comma separated, e.g. SPY,IWM.")
+    parser.add_argument("--source-date", required=True, type=date.fromisoformat)
+    parser.add_argument("--dependent-date", type=date.fromisoformat)
+    parser.add_argument("--fixture", action="append", default=[],
+                        type=_fixture_argument, metavar="TICKER=PATH",
+                        help="A stored capture, one per ticker; without any "
+                             "the chains are fetched from the vendor.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--commit", action="store_true",
+                      help="Commit the recovery transaction, then publish.")
+    mode.add_argument("--publish-only", action="store_true",
+                      help="Run only the publication step of a committed run.")
+    mode.add_argument("--verify-only", action="store_true",
+                      help="Verify a recorded run; write nothing.")
+    parser.add_argument("--run-id",
+                        help="The recorded run, for the two -only modes.")
+    parser.add_argument("--mark-unavailable", action="store_true",
+                        help="Mark a one-sided source date as unavailable.")
+    parser.add_argument("--adapters", type=Path, metavar="FILE")
+    parser.add_argument("--deployed", type=Path, metavar="FILE")
+    parser.add_argument("--image-digest",
+                        type=_pattern_argument(r"(?:.+@)?(sha256:[0-9a-f]{64})"),
+                        help="This job's image digest; required with --commit.")
+    parser.add_argument("--spec-blob-oid",
+                        type=_pattern_argument(r"([0-9a-f]{40})"),
+                        help="The specification's blob at the merge commit; "
+                             "required with --commit.")
+    parser.add_argument("--bucket", default=os.environ.get("GCS_BUCKET"))
+    args = parser.parse_args(argv)
+
+    recorded = args.publish_only or args.verify_only
+    if not args.bucket:
+        parser.error("--bucket or GCS_BUCKET is required")
+    if recorded:
+        if not args.run_id:
+            parser.error("--publish-only and --verify-only need --run-id")
+        if args.fixture or args.mark_unavailable:
+            parser.error("a recorded run takes no --fixture or "
+                         "--mark-unavailable")
+        return args
+    if args.run_id:
+        parser.error("--run-id belongs to --publish-only and --verify-only")
+    if args.dependent_date is None:
+        parser.error("--dependent-date is required")
+    fixtures = sorted(ticker for ticker, _ in args.fixture)
+    if fixtures and fixtures != list(args.tickers):
+        parser.error("give one --fixture per ticker, or none")
+    if args.commit and not (args.image_digest and args.spec_blob_oid):
+        parser.error("--commit needs --image-digest and --spec-blob-oid")
+    return args
+
+
+def _log_failure(exc: BaseException) -> None:
+    """The type and place of an unexpected error. Its message and the source
+    lines are left out: either can hold a URL or vendor text."""
+    places = " < ".join(
+        f"{Path(frame.filename).name}:{frame.lineno}"
+        for frame in reversed(traceback.extract_tb(exc.__traceback__)))
+    log.error("recovery: failed: %s at %s", type(exc).__name__, places)
+
+
+def _download_bytes(bucket: str, blob_path: str) -> bytes:
+    """One stored object; a failed read raises."""
+    return _storage_client().bucket(bucket).blob(blob_path).download_as_bytes()
+
+
+def _source_prefix(run_id: str) -> str:
+    return f"options-recovery/{run_id}/source"
+
+
+def _load_recorded_run(conn: Connection, *, tickers: Sequence[str],
+                       snapshot_date: date, run_id: str
+                       ) -> tuple[dict, list[dict], str]:
+    """The stored ``(header, manifest, manifest_sha256)`` of a committed run."""
+    rows = {row.ticker: row for row in conn.execute(
+        sqlalchemy.text(
+            "SELECT ticker, run_header, manifest_sha256 "
+            "FROM options_partition_revisions "
+            "WHERE run_id = :r AND snapshot_date = :d"),
+        {"r": run_id, "d": snapshot_date})}
+    if not rows:
+        raise Refusal("no_ledger_row")
+    if set(rows) != set(tickers):
+        raise Refusal("ticker_mismatch")
+    row = rows[min(rows)]
+    return row.run_header, _stored_manifest(conn, run_id), row.manifest_sha256
+
+
+def _verify(engine, *, tickers: Sequence[str], snapshot_date: date,
+            run_id: str, bodies: Mapping[str, bytes]) -> bool:
+    """Log each ticker's ``VerifyReport``; True when every flag of all holds."""
+    passed = True
+    for ticker in tickers:
+        with engine.connect() as conn:
+            if not hold_one_snapshot(conn):
+                raise Refusal("no_single_snapshot")
+            with conn.begin():
+                report = verify_ledger_row(
+                    conn, ticker=ticker, snapshot_date=snapshot_date,
+                    run_id=run_id, archived_bodies={ticker: bodies[ticker]})
+        shown = {
+            name: ({"count": len(value), "first": value[:_REPORTED_NAMES]}
+                   if isinstance(value, list) else value)
+            for name, value in asdict(report).items()}
+        log.info("recovery: verification %s %s %s", ticker, snapshot_date,
+                 canonical_json(shown).decode("utf-8"))
+        passed &= all((report.run_id_ok, report.manifest_ok,
+                       report.live_rows_match, report.source_rows_ok))
+    return passed
+
+
+def _publication_step(args: argparse.Namespace, engine, *, run_id: str,
+                      header: Mapping[str, Any],
+                      entries: Sequence[Mapping[str, Any]],
+                      ledger_manifest_sha256: str,
+                      pre_write_backup: Callable[[], Mapping[str, str]],
+                      bodies: Callable[[], Mapping[str, bytes]]) -> int:
+    """Export, publish and verify a committed run."""
+    try:
+        url, document_sha256 = export_manifest(
+            args.bucket, run_id, header, entries,
+            ledger_manifest_sha256=ledger_manifest_sha256,
+            pre_write_backup=pre_write_backup())
+        log.info("recovery: manifest %s sha256 %s", url, document_sha256)
+        for ticker in args.tickers:
+            published_at = publish_revision(
+                engine, ticker=ticker, snapshot_date=args.source_date,
+                run_id=run_id)
+            log.info("recovery: %s published_at %s", ticker,
+                     published_at.isoformat())
+    except Exception as exc:  # whatever it is, the rows are already committed
+        _log_failure(exc)
+        log.error("recovery: the recovery transaction of run %s is committed "
+                  "but the publication step failed; run again with "
+                  "--publish-only --run-id %s", run_id, run_id)
+        return EXIT_AFTER_COMMIT
+    try:
+        passed = _verify(engine, tickers=args.tickers,
+                         snapshot_date=args.source_date, run_id=run_id,
+                         bodies=bodies())
+    except Exception as exc:
+        _log_failure(exc)
+        passed = False
+    if not passed:
+        log.error("recovery: run %s is committed and published but its "
+                  "verification did not pass; check with --verify-only "
+                  "--run-id %s", run_id, run_id)
+        return EXIT_AFTER_COMMIT
+    return EXIT_OK
+
+
+def _publish_recorded(args: argparse.Namespace) -> int:
+    engine = get_engine()
+    with engine.connect() as conn:
+        header, entries, manifest_digest = _load_recorded_run(
+            conn, tickers=args.tickers, snapshot_date=args.source_date,
+            run_id=args.run_id)
+
+    def backup() -> dict[str, str]:
+        # The hashes the committing run reported, read back from its archive.
+        return {table: sha256_hex(_download_bytes(
+            args.bucket,
+            f"options-recovery/{args.run_id}/pre-write/{table}.json"))
+            for table in WRITE_SET}
+
+    return _publication_step(
+        args, engine, run_id=args.run_id, header=header, entries=entries,
+        ledger_manifest_sha256=manifest_digest, pre_write_backup=backup,
+        bodies=functools.partial(_archived_bodies, args))
+
+
+def _archived_bodies(args: argparse.Namespace) -> dict[str, bytes]:
+    return {ticker: _download_bytes(
+        args.bucket, f"{_source_prefix(args.run_id)}/"
+                     f"{ticker}_{args.source_date.isoformat()}.json")
+        for ticker in args.tickers}
+
+
+def _verify_recorded(args: argparse.Namespace) -> int:
+    passed = _verify(get_engine(), tickers=args.tickers,
+                     snapshot_date=args.source_date, run_id=args.run_id,
+                     bodies=_archived_bodies(args))
+    return EXIT_OK if passed else EXIT_REFUSED
+
+
+def _captures(args: argparse.Namespace) -> list[SourceCapture]:
+    if args.fixture:
+        paths = dict(args.fixture)
+        return [load_capture(paths[ticker], ticker, args.source_date)
+                for ticker in args.tickers]
+    api_key = (os.environ.get("AV_API_KEY")
+               or os.environ.get("ALPHA_VANTAGE_API_KEY"))
+    if not api_key:
+        raise Refusal("api_key_missing")
+    return [capture_historical_options(ticker, args.source_date, api_key)
+            for ticker in args.tickers]
+
+
+def _recover(args: argparse.Namespace) -> int:
+    if args.commit:
+        failures = _precondition_failures(args.adapters, args.deployed)
+        for failure in failures:
+            log.error("recovery: precondition: %s", failure)
+        if failures:
+            return EXIT_PRECONDITION
+    git_commit = code_version()["git_commit"]
+    if args.commit and not git_commit:
+        raise Refusal("no_build_stamp")
+
+    captures = _captures(args)
+    scope = RunScope(args.tickers, args.source_date, args.dependent_date)
+    fixtures = ({c.ticker: c.body_sha256 for c in captures}
+                if args.fixture else {})
+    configuration = {
+        "tickers": list(args.tickers),
+        "source_date": args.source_date,
+        "dependent_date": args.dependent_date,
+        "mark_unavailable": args.mark_unavailable,
+        "fixtures": fixtures,
+    }
+    if not args.mark_unavailable:
+        r, q = validate_rates(args.source_date)
+        configuration["rates"] = {
+            "r": r, "q": q,
+            "source": "lib.options_greeks.get_rate_and_yield"}
+    document = canonical_json(configuration)
+    log.info("recovery: configuration %s", document.decode("utf-8"))
+    header = build_run_header(
+        spec_path=SPEC_PATH, spec_blob_oid=args.spec_blob_oid,
+        module_path=MODULE_PATH, git_commit=git_commit,
+        image_digest=args.image_digest or DRY_RUN_IDENTITY,
+        configuration_sha256=sha256_hex(document), scope=scope,
+        captures=captures, fixtures=fixtures)
+    run_id = run_id_for(header)
+    log.info("recovery: run %s", run_id)
+    for capture in captures:
+        archive_capture(args.bucket, _source_prefix(run_id), capture,
+                        upload=upload_text_to_gcs)
+
+    engine = get_engine()
+    try:
+        result = run_recovery(
+            engine, scope=scope, captures=captures, header=header,
+            commit=args.commit, mark_unavailable=args.mark_unavailable,
+            archive=lambda path, text: upload_text_to_gcs(
+                args.bucket, path, text, "application/json"))
+    except Exception:
+        if args.commit:
+            log.error("recovery: run %s failed. A failure of the commit itself "
+                      "leaves its outcome unknown: if "
+                      "options_partition_revisions holds this run id, use "
+                      "--publish-only", run_id)
+        raise
+    log.info("recovery: result %s", canonical_json({
+        "run_id": run_id, "committed": result.committed,
+        "rows_written": result.rows_written,
+        "partition_content_sha256": result.partition_content_sha256,
+        "manifest_sha256": result.manifest_sha256,
+        "pre_write_backup": result.pre_write_backup,
+    }).decode("utf-8"))
+    if not result.rows_written:
+        log.info("recovery: no-op retry: run %s is already recorded; nothing "
+                 "was written, exported or published (if its publication step "
+                 "did not finish, use --publish-only)", run_id)
+        return EXIT_OK
+    if not result.committed:
+        log.info("recovery: dry run, rolled back")
+        return EXIT_OK
+    return _publication_step(
+        args, engine, run_id=run_id, header=header, entries=result.manifest,
+        ledger_manifest_sha256=result.manifest_sha256,
+        pre_write_backup=lambda: result.pre_write_backup,
+        bodies=lambda: {c.ticker: c.body for c in captures})
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command; return its exit code (``EXIT_*``)."""
+    try:
+        args = _parse_arguments(argv)
+    except SystemExit as exc:  # argparse has printed why
+        return exc.code
+    try:
+        if args.publish_only:
+            return _publish_recorded(args)
+        if args.verify_only:
+            return _verify_recorded(args)
+        return _recover(args)
+    except ScopeChangedError as exc:
+        log.error("recovery: refused: %s in %s", exc, exc.table)
+    except Refusal as exc:
+        log.error("recovery: refused: %s", exc)
+    except RateLookupError:
+        log.error("recovery: refused: rate_unavailable")
+    except Exception as exc:  # no traceback of ours may print a URL
+        _log_failure(exc)
+    return EXIT_REFUSED
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    sys.exit(main())
