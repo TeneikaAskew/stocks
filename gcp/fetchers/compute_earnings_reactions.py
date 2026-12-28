@@ -29,6 +29,7 @@ import math
 import os
 import sys
 import time
+from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Optional
@@ -609,6 +610,72 @@ def _request_failure(exc: Exception) -> str:
     """A failed request's reason with no part of the request in it: the HTTP
     status when there was a reply, else the exception's class name."""
     return request_failure_reason(exc)
+
+
+# The vendor-failure stop (FEAT-DEPLOY-001 spec C r2 Design 2, #2060, #2083).
+# One budget records every vendor request the run makes, by request kind: the
+# name of the function that sends it (fetch_splits today; r2's
+# fetch_daily_series records in the same budget under its own kind). It is
+# spent when one kind fails 3 times in a row or the run has 10 request
+# failures across kinds, so a brownout costs at most 10 timed-out requests.
+VENDOR_CONSECUTIVE_FAILURE_LIMIT = 3
+VENDOR_TOTAL_FAILURE_LIMIT = 10
+
+
+def is_request_failure(exc: BaseException) -> bool:
+    """True when the exception names an HTTP or transport failure, the reason
+    _request_failure builds. A parsed vendor refusal (Information, Note,
+    Error Message) or an unparseable reply is that ticker's own answer."""
+    return str(getattr(exc, 'reason', '')).startswith('request_failed')
+
+
+class VendorRequestBudget:
+    """Paces, counts and classifies the run's vendor requests.
+
+    `call(kind, fetch, *args)` sleeps `delay_between_calls` before every
+    request but the run's first, sends it, and records the outcome under
+    `kind`: a return resets that kind's consecutive count and no other; an
+    exception for which is_request_failure holds adds one to that kind's
+    consecutive count and to the run's total. Every exception is re-raised
+    unchanged, and a refusal changes no count. It logs nothing, so no request
+    URL or exception text reaches a log line through it (#2085).
+    """
+
+    def __init__(self, delay_between_calls: float, *,
+                 consecutive_limit: int = VENDOR_CONSECUTIVE_FAILURE_LIMIT,
+                 total_limit: int = VENDOR_TOTAL_FAILURE_LIMIT):
+        self.delay_between_calls = delay_between_calls
+        self.consecutive_limit = consecutive_limit
+        self.total_limit = total_limit
+        self.requests = 0
+        self.total = 0
+        self.consecutive: dict[str, int] = defaultdict(int)
+
+    @property
+    def longest_run(self) -> int:
+        """The largest consecutive failure count of any request kind."""
+        return max(self.consecutive.values(), default=0)
+
+    @property
+    def spent(self) -> bool:
+        return self.longest_run >= self.consecutive_limit or self.total >= self.total_limit
+
+    def call(self, kind: str, fetch, *args):
+        if self.spent:
+            # INTERNAL misuse: a caller checks `spent` before it asks.
+            raise RuntimeError('vendor request budget spent')
+        if self.requests > 0:
+            time.sleep(self.delay_between_calls)
+        self.requests += 1
+        try:
+            value = fetch(*args)
+        except Exception as exc:
+            if is_request_failure(exc):
+                self.consecutive[kind] += 1
+                self.total += 1
+            raise
+        self.consecutive[kind] = 0
+        return value
 
 
 def fetch_splits(ticker: str, api_key: str) -> Splits:

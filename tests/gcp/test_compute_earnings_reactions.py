@@ -1724,3 +1724,66 @@ def test_a_run_needing_no_split_list_exits_0(monkeypatch):
     _main_argv(monkeypatch, ['NOB', 'UNK'])
     assert module.main() == 0
     assert rec['requests'] == []
+
+
+def test_vendor_request_budget_counts_every_request_kind(monkeypatch):
+    """One budget for every vendor request the run makes, the consecutive
+    count kept per request kind (spec C r2 Design 2, change (b); #2083). The
+    daily-series kind is the shape r2 plan Task 10 gives DailySeriesUnavailable.
+    On main the module has no VendorRequestBudget."""
+    from gcp.fetchers import compute_earnings_reactions as module
+    from gcp.fetchers.compute_earnings_reactions import SplitsUnavailable, VendorRequestBudget, is_request_failure
+
+    class SeriesUnavailable(Exception):  # the shape r2 plan Task 10 gives DailySeriesUnavailable
+        def __init__(self, reason):
+            super().__init__(reason)
+            self.reason = reason
+
+    def splits_down(): raise SplitsUnavailable(module._request_failure(requests.ConnectTimeout()))
+    def series_down(): raise SeriesUnavailable(module._request_failure(requests.ReadTimeout()))
+    def series_refused(): raise SeriesUnavailable('Information: limit')
+    def ok(): return 'ok'
+    sleeps = []
+    monkeypatch.setattr(module.time, 'sleep', sleeps.append)
+
+    S, D = 'fetch_splits', 'fetch_daily_series'
+
+    # #2083 bullet 1, at the budget: three daily-series transport failures in a row spend it
+    b = VendorRequestBudget(0.4)
+    for _ in range(3):
+        with pytest.raises(SeriesUnavailable):
+            b.call(D, series_down)
+    assert (b.requests, b.consecutive[D], b.total, b.spent) == (3, 3, 3, True)
+    with pytest.raises(RuntimeError):
+        b.call(S, ok)
+    assert b.requests == 3 and sleeps == [0.4, 0.4]
+
+    # spec C r2 (b): a SPLITS brownout stops after three although the daily series answers between
+    b = VendorRequestBudget(0.0)
+    for i in range(3):
+        assert not b.spent and b.call(D, ok) == 'ok' and b.consecutive[S] == i
+        with pytest.raises(SplitsUnavailable):
+            b.call(S, splits_down)
+    assert (b.consecutive[S], b.consecutive[D], b.total, b.spent) == (3, 0, 3, True)
+
+    # #2083 bullet 2: a success of a kind resets that kind only; the total counts both kinds
+    b = VendorRequestBudget(0.0)
+    for round_ in range(5):
+        with pytest.raises(SeriesUnavailable):
+            b.call(D, series_down)
+        with pytest.raises(SplitsUnavailable):
+            b.call(S, splits_down)
+        if round_ < 4:
+            assert b.call(S, ok) == 'ok' and b.consecutive == {D: 1, S: 0}
+            assert b.call(D, ok) == 'ok' and b.consecutive == {D: 0, S: 0} and not b.spent
+    assert (b.total, b.longest_run, b.spent) == (10, 1, True)
+
+    # a refusal is neither a failure nor a success
+    b = VendorRequestBudget(0.0)
+    for fetch in (series_down, series_refused, series_down):
+        with pytest.raises(SeriesUnavailable):
+            b.call(D, fetch)
+    assert (b.consecutive[D], b.total) == (2, 2)
+    assert is_request_failure(SplitsUnavailable('request_failed: HTTP 503'))
+    for not_counted in (SplitsUnavailable('Note: x'), SplitsUnavailable('reply_not_json: x'), ValueError('x')):
+        assert not is_request_failure(not_counted)
