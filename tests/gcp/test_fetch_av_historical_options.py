@@ -13,10 +13,13 @@ No live AV API, no live Cloud SQL/GCS — every external call is patched.
 
 from __future__ import annotations
 
+import logging
+import sys
 from datetime import date
 
 import pandas as pd
 import pytest
+import requests
 
 from tests.fixtures.market_clock import freeze_market_clock
 
@@ -194,29 +197,19 @@ def test_normalize_uppercases_ticker_and_lowercases_option_type():
 # ──────────────────────────────────────────────────────────────────────
 
 
-def test_process_ticker_dedups_before_upsert(monkeypatch):
-    """AV occasionally returns duplicate contracts within the same
-    response (audit notes: 2017-09-15, 2020-06-22). The conflict-cols
-    `(ticker, snapshot_ts, option_type, expiration, strike)` would
-    cause Postgres ON CONFLICT to error on duplicate within batch.
-    The fetcher must drop dups before upsert."""
+_PUT_ROW = {"contractID": "P1", "type": "put",
+            "expiration": "2026-04-30", "strike": "495", "last": "2.0"}
+_CALL_ROW = {"contractID": "X1", "type": "call",
+             "expiration": "2026-04-30", "strike": "500", "last": "1.0"}
+
+
+def _run_process_ticker(monkeypatch, rows):
+    """Drive process_ticker over an AV payload of `rows`; return (mod, upserts)."""
     from gcp.fetchers import fetch_av_historical_options as mod
 
-    # Two rows with identical conflict-key (same strike+expiration+type)
-    fake_payload = {
-        "message": "success",
-        "endpoint": "Historical Options",
-        "data": [
-            {"contractID": "X1", "type": "call",
-             "expiration": "2026-04-30", "strike": "500", "last": "1.0"},
-            {"contractID": "X1-dup", "type": "call",
-             "expiration": "2026-04-30", "strike": "500", "last": "1.5"},
-        ],
-    }
-    monkeypatch.setattr(
-        mod.requests, "get", lambda *a, **k: _FakeResponse(fake_payload)
-    )
-
+    payload = {"message": "success", "endpoint": "Historical Options",
+               "data": rows}
+    monkeypatch.setattr(mod.requests, "get", lambda *a, **k: _FakeResponse(payload))
     upserts = []
     monkeypatch.setattr(mod, "is_cloud_sql_configured", lambda: True)
     monkeypatch.setattr(
@@ -225,16 +218,152 @@ def test_process_ticker_dedups_before_upsert(monkeypatch):
             (len(df), table, list(conflict_cols))
         ),
     )
+    return mod, upserts
+
+
+def test_process_ticker_dedups_before_upsert(monkeypatch):
+    """AV occasionally returns duplicate contracts within the same
+    response (audit notes: 2017-09-15, 2020-06-22). The conflict-cols
+    `(ticker, snapshot_ts, option_type, expiration, strike)` would
+    cause Postgres ON CONFLICT to error on duplicate within batch.
+    Rows identical in every column (NaN included) collapse to one."""
+    dup = {**_CALL_ROW, "delta": "n/a"}
+    mod, upserts = _run_process_ticker(monkeypatch, [dup, dict(dup), _PUT_ROW])
 
     mod.process_ticker("SPY", "2026-04-25", api_key="k")
 
     assert len(upserts) == 1
     n_rows, table, conflict_cols = upserts[0]
-    assert n_rows == 1, "duplicate contract was deduped pre-upsert"
+    assert n_rows == 2, "identical duplicate contract was collapsed pre-upsert"
     assert table == "etf_options_snapshots"
     assert conflict_cols == [
         "ticker", "snapshot_ts", "option_type", "expiration", "strike",
     ]
+
+
+def test_process_ticker_refuses_differing_duplicates_before_persistence(monkeypatch):
+    """Two different rows for one contract key: neither is known to be right."""
+    rows = [_CALL_ROW, {**_CALL_ROW, "contractID": "X1-dup", "last": "1.5"}, _PUT_ROW]
+    mod, upserts = _run_process_ticker(monkeypatch, rows)
+
+    with pytest.raises(mod.DuplicateContractError) as excinfo:
+        mod.process_ticker("SPY", "2026-04-25", api_key="k")
+
+    assert excinfo.value.reason == "duplicate_contracts"
+    assert excinfo.value.n_keys == 1
+    assert upserts == []
+
+
+def test_process_ticker_calls_only_fails_typed_before_persistence(monkeypatch):
+    mod, upserts = _run_process_ticker(monkeypatch, [_CALL_ROW])
+
+    with pytest.raises(mod.IncompleteChainError) as excinfo:
+        mod.process_ticker("SPY", "2026-04-25", api_key="k")
+
+    assert excinfo.value.reason == "incomplete_chain"
+    assert excinfo.value.sides == "calls_only"
+    assert upserts == []
+
+
+def test_process_ticker_puts_only_fails_typed_before_persistence(monkeypatch):
+    mod, upserts = _run_process_ticker(monkeypatch, [_PUT_ROW])
+
+    with pytest.raises(mod.IncompleteChainError) as excinfo:
+        mod.process_ticker("SPY", "2026-04-25", api_key="k")
+
+    assert excinfo.value.sides == "puts_only"
+    assert upserts == []
+
+
+def test_normalisation_removing_last_put_fails_typed(monkeypatch):
+    """The side check runs on the normalised frame, not the vendor payload."""
+    mod, upserts = _run_process_ticker(
+        monkeypatch, [_CALL_ROW, {**_PUT_ROW, "strike": "n/a"}])
+
+    with pytest.raises(mod.IncompleteChainError) as excinfo:
+        mod.process_ticker("SPY", "2026-04-25", api_key="k")
+
+    assert excinfo.value.sides == "calls_only"
+    assert upserts == []
+
+
+# ──────────────────────────────────────────────────────────────────────
+# main / logging — refusals fail the run, logs carry nothing from the vendor
+# ──────────────────────────────────────────────────────────────────────
+
+SENTINEL = "SENTINELKEY0123456789"
+
+
+def _argv_for_main(monkeypatch):
+    monkeypatch.setattr(sys, "argv",
+                        ["x", "--tickers", "SPY", "--date", "2026-10-08"])
+    monkeypatch.setenv("AV_API_KEY", "fake-key")
+
+
+def test_main_exits_nonzero_on_incomplete_chain(monkeypatch):
+    from gcp.fetchers import fetch_av_historical_options as mod
+
+    refusal = mod.IncompleteChainError("calls_only")
+
+    def refuse(*a, **k):
+        raise refusal
+
+    _argv_for_main(monkeypatch)
+    monkeypatch.setattr(mod, "process_ticker", refuse)
+
+    with pytest.raises(SystemExit) as excinfo:
+        mod.main()
+    assert excinfo.value.code == 1
+
+
+def test_main_failure_log_carries_no_key_or_url(monkeypatch, caplog):
+    from gcp.fetchers import fetch_av_historical_options as mod
+
+    url = f"https://www.alphavantage.co/query?function=X&apikey={SENTINEL}"
+
+    def fail(*a, **k):
+        response = requests.Response()
+        response.status_code = 503
+        response.url = url
+        response.request = requests.Request("GET", url).prepare()
+        raise requests.HTTPError(f"503 Server Error for url: {url}",
+                                 response=response)
+
+    _argv_for_main(monkeypatch)
+    monkeypatch.setattr(mod, "process_ticker", fail)
+    caplog.set_level(logging.ERROR)
+
+    with pytest.raises(SystemExit):
+        mod.main()
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("request_failed: HTTP 503" in m for m in messages)
+    for message in messages:
+        assert SENTINEL not in message
+        assert "apikey=" not in message
+
+
+class _PoisonInformation:
+    def __str__(self):
+        raise AssertionError("provider Information must not be stringified")
+
+
+def test_unexpected_response_logs_fixed_text_only(monkeypatch, caplog):
+    from gcp.fetchers import fetch_av_historical_options as mod
+
+    monkeypatch.setattr(
+        mod.requests, "get",
+        lambda *a, **k: _FakeResponse({"Information": _PoisonInformation()}),
+    )
+    caplog.set_level(logging.WARNING, logger=mod.log.name)
+
+    assert mod.fetch_av_options("SPY", "2026-10-08", "fake-key").empty
+
+    records = [r for r in caplog.records if r.name == mod.log.name]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert records[0].msg == "  AV options: unexpected response for %s %s"
+    assert records[0].args == ("SPY", "2026-10-08")
 
 
 def test_process_ticker_skip_existing_short_circuits(monkeypatch):

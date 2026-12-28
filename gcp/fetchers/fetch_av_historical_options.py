@@ -20,6 +20,7 @@ import os
 import sys
 from datetime import datetime, date, timedelta
 from pathlib import Path
+from typing import Sequence
 
 import pandas as pd
 import requests
@@ -27,6 +28,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from gcp.database import upsert_dataframe, is_cloud_sql_configured
+from lib import gamma
 from lib.config import AlphaVantageConfig
 from lib.eastern_time import market_today, sessions_between
 
@@ -38,6 +40,51 @@ log = logging.getLogger(__name__)
 AV_BASE_URL = 'https://www.alphavantage.co/query'
 TICKERS = ['SPY', 'IWM', 'QQQ', 'SPX']
 _av_cfg = AlphaVantageConfig()
+
+
+class CollectorRefusal(ValueError):
+    """A fetched chain the collector will not persist; `reason` says why."""
+
+    reason: str
+
+
+class IncompleteChainError(CollectorRefusal):
+    """The chain lacks a side; `sides` is a `lib.gamma.SIDES_*` value."""
+
+    reason = "incomplete_chain"
+
+    def __init__(self, sides: str):
+        super().__init__(f"chain sides: {sides}")
+        self.sides = sides
+
+
+class DuplicateContractError(CollectorRefusal):
+    """`n_keys` contract keys each arrived with rows that differ."""
+
+    reason = "duplicate_contracts"
+
+    def __init__(self, n_keys: int):
+        super().__init__(f"{n_keys} contract key(s) with differing rows")
+        self.n_keys = n_keys
+
+
+def require_both_sides(df: pd.DataFrame) -> None:
+    """Raise IncompleteChainError unless the frame holds calls and puts."""
+    types = df['option_type'].map({'calls': 'call', 'puts': 'put'})
+    sides = gamma.chain_sides([{'type': t} for t in types])
+    if sides != gamma.SIDES_BOTH:
+        raise IncompleteChainError(sides)
+
+
+def refuse_differing_duplicates(df: pd.DataFrame,
+                                conflict_cols: Sequence[str]) -> pd.DataFrame:
+    """Collapse identical rows; raise if one key still has two rows."""
+    unique = df.drop_duplicates()
+    clashes = unique[unique.duplicated(subset=list(conflict_cols), keep=False)]
+    if not clashes.empty:
+        raise DuplicateContractError(
+            len(clashes.drop_duplicates(subset=list(conflict_cols))))
+    return unique
 
 
 def fetch_av_options(ticker: str, fetch_date: str, api_key: str) -> pd.DataFrame:
@@ -60,8 +107,9 @@ def fetch_av_options(ticker: str, fetch_date: str, api_key: str) -> pd.DataFrame
         data = resp.json()
 
         if data.get('message') != 'success' or data.get('endpoint') != 'Historical Options':
-            log.warning("  AV options: unexpected response for %s %s: %s",
-                        ticker, fetch_date, data.get('message', data.get('Information', '')))
+            # No vendor text: it can echo the request, API key included.
+            log.warning("  AV options: unexpected response for %s %s",
+                        ticker, fetch_date)
             return pd.DataFrame()
 
         records = data.get('data', [])
@@ -152,14 +200,16 @@ def process_ticker(ticker: str, fetch_date: str, api_key: str,
 
     log.info("    %d contracts received", len(df))
 
-    # Dedupe on the unique constraint so ON CONFLICT DO UPDATE never tries to
+    # One row per unique constraint, so ON CONFLICT DO UPDATE never tries to
     # update the same row twice in one batch (AV occasionally returns duplicate
     # contracts within the same response — dates 2017-09-15, 2020-06-22 etc.).
+    # Rows that differ under one key, or a missing side, refuse the chain.
     conflict_cols = ['ticker', 'snapshot_ts', 'option_type', 'expiration', 'strike']
     before = len(df)
-    df = df.drop_duplicates(subset=conflict_cols, keep='last')
+    df = refuse_differing_duplicates(df, conflict_cols)
     if len(df) < before:
         log.info("    deduped %d → %d rows", before, len(df))
+    require_both_sides(df)
 
     if is_cloud_sql_configured():
         upsert_dataframe(df, 'etf_options_snapshots', conflict_cols)
@@ -334,7 +384,8 @@ def main():
                 process_ticker(ticker, fetch_date, api_key,
                                skip_existing=skip_existing)
             except Exception as e:
-                log.error("  ✗ %s %s failed: %s", ticker, fetch_date, e)
+                log.error("  ✗ %s %s failed: %s", ticker, fetch_date,
+                          request_failure_reason(e))
                 errors.append(f"{ticker}/{fetch_date}")
 
     if errors:
