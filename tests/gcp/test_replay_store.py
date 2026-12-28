@@ -769,6 +769,24 @@ def test_bulk_copy_upsert_does_not_fall_back_on_a_refusal(fenced_db, monkeypatch
     monkeypatch.setattr(replay_store, 'check_table', real)
 
 
+def test_bulk_copy_update_ends_on_a_refusal_as_bulk_copy_upsert_does(fenced_db, monkeypatch, caplog):
+    """A refusal inside bulk_copy_update's COPY path is re-raised after the
+    rollback, as bulk_copy_upsert's is, and is not logged as a COPY failure."""
+    import gcp.database as database
+    from gcp import replay_store
+    from gcp.replay_store import ReplayWriteRefused
+
+    monkeypatch.setattr(replay_store, 'check_table', lambda helper, table: None)
+    monkeypatch.setattr(database, 'check_table', lambda helper, table: None, raising=False)
+    caplog.set_level('WARNING', logger='gcp.database')
+    with pytest.raises(ReplayWriteRefused) as caught:
+        database.bulk_copy_update(_frame(), 'premarket_analysis', ['replay_run_id', 'ticker'],
+                                  ['price'])
+    assert caught.value.targets == ('premarket_analysis',)
+    assert not any('UPDATE premarket_analysis' in s for s in fenced_db)
+    assert 'COPY path failed' not in caplog.text and 'raw_connection failed' not in caplog.text
+
+
 def test_no_run_hands_out_the_drivers_objects(monkeypatch):
     import gcp.database as database
     import lib.agents.model_routing as routing

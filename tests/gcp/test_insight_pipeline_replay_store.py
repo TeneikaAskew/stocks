@@ -456,6 +456,46 @@ def test_a_refused_write_ends_the_batch(replay_env, monkeypatch):
     driver.refused.clear()
 
 
+@pytest.mark.parametrize('run', [RUN, None])
+def test_the_history_writer_closes_its_connection_on_any_failure(monkeypatch, run):
+    """_insert_report_history closes the connection when building the row
+    fails, as on main, under a run and without one."""
+    from types import SimpleNamespace
+
+    closed = []
+
+    class _Conn:
+        def cursor(self):
+            raise AssertionError('no statement once the row cannot be built')
+
+        def close(self):
+            closed.append(True)
+
+    def unserialisable():
+        raise ValueError('report does not serialise (test)')
+
+    report = SimpleNamespace(ticker='SPY', as_of=INSTANT, model_dump_json=unserialisable,
+                             model_versions={}, run_cost_usd=0.0, per_role_cost={},
+                             run_latency_ms=1)
+    if run is None:
+        monkeypatch.delenv('REPLAY_RUN_ID', raising=False)
+    else:
+        monkeypatch.setenv('REPLAY_RUN_ID', run)
+    monkeypatch.setattr(job, 'connect', lambda: _Conn())
+    with pytest.raises((ValueError, AssertionError)):
+        job._insert_report_history(report, 'run-1', 'scheduled', None)
+    assert closed == [True]
+
+
+def test_the_scheduled_replay_keeps_no_unused_instant():
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(job._run_scheduled))
+    names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    assert 'replay_as_of' not in names
+
+
 def test_a_basis_built_after_the_instant_is_refused(replay_env):
     reads = Reads(basis_fetched_at='2026-11-16T14:20:49+00:00')    # 09:20:49 ET
     log, enqueued = replay_env(reads)

@@ -983,7 +983,8 @@ def bulk_copy_update(
     exist and the target has NOT-NULL columns you are deliberately not touching
     (an INSERT...ON CONFLICT would still validate NOT-NULL on the insert attempt
     and fail). Rows present in `df` but absent in `target` are silently ignored
-    (no insert). Idempotent. Falls back to a pg8000 per-row UPDATE on COPY error.
+    (no insert). Idempotent. A failure of the COPY path rolls back and raises;
+    there is no fallback.
     """
     check_table('bulk_copy_update', table)
     df = df[[c for c in df.columns if c in (set(key_cols) | set(update_cols))]].copy()
@@ -991,6 +992,8 @@ def bulk_copy_update(
     try:
         engine = get_engine()
         raw_conn = engine.raw_connection()
+    except (ReplayWriteRefused, ReplayConfigError):
+        raise
     except Exception as e:
         logger.warning("bulk_copy_update(%s): raw_connection failed (%s)", table, e)
         raise
@@ -1025,6 +1028,10 @@ def bulk_copy_update(
         logger.info("bulk_copy_update(%s): updated %d rows (%d cols)",
                      table, updated, len(update_cols))
         return updated
+    except (ReplayWriteRefused, ReplayConfigError):
+        try: raw_conn.rollback()
+        except Exception: pass  # cleanup: the original error already propagated
+        raise
     except Exception as e:
         try: raw_conn.rollback()
         except Exception: pass

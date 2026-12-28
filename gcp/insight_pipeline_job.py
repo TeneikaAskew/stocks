@@ -369,22 +369,10 @@ def _insert_report_history(report: InsightReport, insight_run_id: str,
     table.
     """
     conn = connect()
-    replay = current_run()
-    values = (
-        insight_run_id,
-        report.ticker,
-        report.as_of,
-        report.model_dump_json(),
-        json.dumps(report.model_versions),
-        report.run_cost_usd,
-        json.dumps(report.per_role_cost),
-        report.run_latency_ms,
-        run_kind,
-        triggered_by,
-    )
     try:
-        cur = conn.cursor()
+        replay = current_run()
         if replay is not None:
+            cur = conn.cursor()
             cur.execute(
                 """
                 INSERT INTO replay.insight_reports_history
@@ -392,10 +380,23 @@ def _insert_report_history(report: InsightReport, insight_run_id: str,
                      cost_usd, per_role_cost, latency_ms, run_kind, triggered_by)
                 VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::jsonb, %s, %s, %s)
                 """,
-                (replay, *values),
+                (
+                    replay,
+                    insight_run_id,
+                    report.ticker,
+                    report.as_of,
+                    report.model_dump_json(),
+                    json.dumps(report.model_versions),
+                    report.run_cost_usd,
+                    json.dumps(report.per_role_cost),
+                    report.run_latency_ms,
+                    run_kind,
+                    triggered_by,
+                ),
             )
             conn.commit()
             return
+        cur = conn.cursor()
         cur.execute(
             """
             INSERT INTO insight_reports_history
@@ -873,9 +874,9 @@ async def _run_on_demand(allow_update_arg: bool = False) -> int:
 REPLAY_RUN_TICKERS_SQL = "SELECT tickers FROM replay.runs WHERE replay_run_id = :r"
 
 
-def _replay_preflight(replay: str) -> tuple[Optional[int], list[str], Optional[datetime]]:
+def _replay_preflight(replay: str) -> tuple[Optional[int], list[str]]:
     """A replay run's refusals and inputs (FEAT-REPLAY-001 Design 6), before
-    any read but the run's own row: (exit code or None, tickers, instant).
+    any read but the run's own row: (exit code or None, tickers).
 
     INSIGHT_AS_OF must be set (else 2) and an aware instant: a date-only
     value reads the whole day's sentiment, so it exits 1 (D7). The tickers
@@ -885,33 +886,33 @@ def _replay_preflight(replay: str) -> tuple[Optional[int], list[str], Optional[d
     raw = os.environ.get("INSIGHT_AS_OF", "")
     if not raw.strip():
         logger.error("REPLAY_RUN_ID=%s needs INSIGHT_AS_OF, the instant it replays", replay)
-        return 2, [], None
+        return 2, []
     try:
         as_of = parse_as_of(raw)
     except ValueError as exc:
         logger.error("INSIGHT_AS_OF invalid: %s", exc)
-        return 1, [], None
+        return 1, []
     if not isinstance(as_of, datetime):
         logger.error("REPLAY_RUN_ID=%s needs INSIGHT_AS_OF as an instant "
                      "(YYYY-MM-DDTHH:MM+offset), not the date %s", replay, as_of)
-        return 1, [], None
+        return 1, []
     asked = parse_tickers(os.environ.get("INSIGHT_TICKERS", "").strip())
     outside = [t for t in asked if t not in REPLAY_TICKERS]
     if outside:
         logger.error("INSIGHT_TICKERS %s are outside %s", outside, REPLAY_TICKERS)
-        return 2, [], None
+        return 2, []
     from gcp.database import query_to_dataframe_strict  # noqa: PLC0415
     frame = query_to_dataframe_strict(REPLAY_RUN_TICKERS_SQL, {"r": replay})
     if frame.empty:
         logger.error("replay run %s is not in replay.runs", replay)
-        return 2, [], None
+        return 2, []
     run_tickers = [str(t).strip().upper() for t in frame.iloc[0]["tickers"]]
     outside = [t for t in asked if t not in run_tickers]
     if outside:
         logger.error("INSIGHT_TICKERS %s are outside replay run %s (%s)",
                      outside, replay, run_tickers)
-        return 2, [], None
-    return None, (asked or run_tickers), as_of
+        return 2, []
+    return None, (asked or run_tickers)
 
 
 async def _run_scheduled(allow_update_arg: bool = False) -> int:
@@ -927,10 +928,9 @@ async def _run_scheduled(allow_update_arg: bool = False) -> int:
     # also handles the Cloud SQL → file → env fallback internally and
     # fires a Discord alert when every layer comes back empty.
     replay = current_run()
-    replay_as_of = None
     tickers_env = os.environ.get("INSIGHT_TICKERS", "").strip()
     if replay is not None:
-        code, tickers, replay_as_of = _replay_preflight(replay)
+        code, tickers = _replay_preflight(replay)
         if code is not None:
             return code
         ticker_source = f"replay run {replay}"
