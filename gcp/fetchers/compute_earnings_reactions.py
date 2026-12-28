@@ -699,14 +699,19 @@ def fetch_splits(ticker: str, api_key: str) -> Splits:
     try:
         resp = requests.get(AV_BASE_URL, params=params, timeout=30)
         resp.raise_for_status()
-        data = resp.json()
     except requests.RequestException as exc:
         # The text of an HTTP or transport error carries the request URL,
         # apikey included, and the reason is logged: name the failure by its
         # HTTP status or exception class only, and chain nothing, so no
         # printed traceback carries the key (Codex on #2047).
         raise SplitsUnavailable(_request_failure(exc)) from None
+    try:
+        data = resp.json()
     except ValueError as exc:
+        # Parsed on its own: requests' JSONDecodeError is also a
+        # RequestException, and a reply whose body is not JSON is the
+        # vendor's answer for this ticker, not a request failure the stop
+        # counts (spec C r2 Design 2).
         raise SplitsUnavailable(f'reply_not_json: {exc}'[:160]) from exc
     if not isinstance(data, dict):
         raise SplitsUnavailable('reply_not_an_object')

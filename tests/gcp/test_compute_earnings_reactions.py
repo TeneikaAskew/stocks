@@ -1992,3 +1992,31 @@ def test_every_vendor_request_goes_through_the_budget():
         '#2083: every module function that sends a vendor request needs its _STOP_CASES '
         f'row, so its brownout is tested end to end; rows {sorted(_STOP_CASES)}, '
         f'request functions {sorted(requesters)}')
+
+
+def test_a_reply_that_is_not_json_is_not_a_request_failure(monkeypatch):
+    """requests' JSONDecodeError subclasses both RequestException and
+    ValueError, so a 200 reply whose body is not JSON was named
+    request_failed: JSONDecodeError and counted toward the stop. It is the
+    vendor's answer for that ticker, reply_not_json, and counts nothing
+    (spec C r2 Design 2; reviewer's M1). Through the real fetch_splits and a
+    real requests.Response."""
+    from gcp.fetchers import compute_earnings_reactions as module
+
+    def html(url, params=None, timeout=None):
+        resp = requests.Response()
+        resp.status_code = 200
+        resp._content = b'<html>'
+        resp.url = url
+        return resp
+
+    monkeypatch.setattr(module.requests, 'get', html)
+    monkeypatch.setattr(module.time, 'sleep', lambda seconds: None)
+    budget = module.VendorRequestBudget(0.0)
+    reasons = []
+    for _ in range(3):
+        with pytest.raises(module.SplitsUnavailable) as excinfo:
+            budget.call('fetch_splits', module.fetch_splits, 'SPY', 'k')
+        reasons.append(excinfo.value.reason)
+    assert [r.split(':', 1)[0] for r in reasons] == ['reply_not_json'] * 3, reasons
+    assert (budget.requests, budget.total, budget.consecutive['fetch_splits'], budget.spent) == (3, 0, 0, False)
