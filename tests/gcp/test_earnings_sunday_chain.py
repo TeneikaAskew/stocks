@@ -41,7 +41,7 @@ def _fake_run_v2(clock, reaction, modes, delays, seconds):
     rec = SimpleNamespace(started=[], names=[], completed={})
 
     def execution(name, mode):
-        failed = 1 if mode in ('failed_counts', 'failed_raises') else 0
+        failed = 1 if mode in ('failed_counts', 'failed_raises', 'failed_lost') else 0
         return SimpleNamespace(name=name, succeeded_count=1 - failed, failed_count=failed,
                                cancelled_count=0)
 
@@ -54,7 +54,15 @@ def _fake_run_v2(clock, reaction, modes, delays, seconds):
             self.completes = None if self.mode in ('never', 'poll_raises') else at + run
             if self.completes is not None:
                 rec.completed[job] = self.completes
-            self.metadata = execution(self.name, self.mode)
+            self._metadata = execution(self.name, self.mode)
+
+        @property
+        def metadata(self):
+            # 'failed_lost': once the operation is done its refreshed
+            # metadata no longer holds the execution.
+            if self.mode == 'failed_lost' and self.completes is not None and clock.now() >= self.completes:
+                return None
+            return self._metadata
 
         def done(self):
             if self.mode == 'poll_raises':
@@ -63,7 +71,7 @@ def _fake_run_v2(clock, reaction, modes, delays, seconds):
 
         def result(self):
             assert self.done()
-            if self.mode == 'failed_raises':
+            if self.mode in ('failed_raises', 'failed_lost'):
                 raise RuntimeError('execution failed')
             return execution(self.name, self.mode)
 
@@ -247,3 +255,15 @@ def test_the_chain_brief_is_a_scheduled_run(monkeypatch):
     for name, value in brief.env:
         monkeypatch.setenv(name, value)
     assert premarket_brief._resolve_run_kind_and_update(False) == (False, 'scheduled')
+
+
+def test_a_failed_execution_keeps_the_name_it_started_with(monkeypatch, caplog):
+    """A step whose execution failed is named in its step line by the
+    execution it started, even when the finished operation no longer carries
+    it (reviewer's L3 on spec C). Before the fix the line read execution=-."""
+    caplog.set_level('INFO', logger=chain.log.name)
+    clock, run_v2 = chain_fakes(monkeypatch, SUNDAY, reaction=timedelta(minutes=8),
+                                modes={'earnings-sweep': 'failed_lost'})
+    assert chain.main([], run_v2=run_v2, now=clock.now, sleep=clock.sleep) == 1
+    line = next(s for s in _steps(caplog.text) if s.startswith('step=earnings-sweep '))
+    assert 'execution=earnings-sweep-x3 ' in line and line.endswith('outcome=failed'), line

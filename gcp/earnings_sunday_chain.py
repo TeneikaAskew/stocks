@@ -173,6 +173,9 @@ def _run_step(run_v2, client, step: Step, *, project: str, region: str, run_date
                   step.job, _et(not_before), type(exc).__name__)
         return result
     result.started = now()
+    # The execution run_job started, named once here: a finished operation
+    # need not carry it any more (reviewer's L3 on spec C).
+    result.execution = _execution_name(op.metadata)
     wait_end = (localize_assuming_eastern(datetime.combine(run_date, REACTION_WAIT_ENDS))
                 if step.wait_seconds is None
                 else as_utc_instant(result.started) + timedelta(seconds=step.wait_seconds))
@@ -183,10 +186,8 @@ def _run_step(run_v2, client, step: Step, *, project: str, region: str, run_date
         except Exception as exc:  # a failed execution may raise; its counts decide
             log.warning('result_error=%s job=%s', type(exc).__name__, step.job)
             execution = op.metadata
-        result.execution = _execution_name(execution) or _execution_name(op.metadata)
         result.outcome = 'succeeded' if _succeeded(execution) else 'failed'
     else:
-        result.execution = _execution_name(op.metadata)
         result.outcome = 'unfinished'
         if step.wait_seconds is None:
             log.error('reactions_unfinished execution=%s', result.execution or '-')
