@@ -22,6 +22,11 @@ from typing import List, Optional, Sequence
 
 import pandas as pd
 
+from gcp.replay_store import (
+    ReplayConfigError, ReplayWriteRefused, check_statement, check_table, current_run,
+    fence, is_fenced,
+)
+
 logger = logging.getLogger(__name__)
 
 # ── lazy imports so the module loads even without the cloud packages installed ──
@@ -116,6 +121,10 @@ def _build_engine():
     """Construct the engine. Callers MUST hold `_engine_lock`."""
     global _engine
 
+    # FEAT-REPLAY-001: with a replay run set when the engine is built, every
+    # connection it makes is wrapped by the write fence (gcp/replay_store.py)
+    # and keeps that run id. With none, the drivers' own objects are handed out.
+    run = current_run()
     direct_url = _direct_db_url()
     if direct_url:
         import sqlalchemy
@@ -123,14 +132,37 @@ def _build_engine():
         # guards dropped connections on long local-dev sessions (same
         # failure mode as the 2026-05-14 Cloud SQL TLS postmortem), and
         # tests/gcp/test_database_pool_pre_ping.py pins all of these args.
-        _engine = sqlalchemy.create_engine(
-            direct_url,
-            pool_size=5,
-            max_overflow=2,
-            pool_timeout=30,
-            pool_recycle=1800,
-            pool_pre_ping=True,
-        )
+        if run is None:
+            _engine = sqlalchemy.create_engine(
+                direct_url,
+                pool_size=5,
+                max_overflow=2,
+                pool_timeout=30,
+                pool_recycle=1800,
+                pool_pre_ping=True,
+            )
+        else:
+            def _fenced_direct():
+                import pg8000.dbapi
+                return fence(pg8000.dbapi.connect(
+                    user=os.environ.get('DB_USER', ''),
+                    password=os.environ.get('DB_PASS', ''),
+                    host=os.environ['DB_HOST'],
+                    port=int(os.environ.get('DB_PORT', '5432')),
+                    database=os.environ.get('DB_NAME', ''),
+                ), run)
+
+            _engine = sqlalchemy.create_engine(
+                "postgresql+pg8000://",
+                creator=_fenced_direct,
+                pool_size=5,
+                max_overflow=2,
+                pool_timeout=30,
+                pool_recycle=1800,
+                pool_pre_ping=True,
+            )
+        _engine._replay_run_id = run
+        _refuse_unfenced_checkouts(_engine)
         logger.info(
             "Direct DB engine created: %s:%s/%s",
             os.environ.get('DB_HOST'),
@@ -160,13 +192,14 @@ def _build_engine():
         _connector = connector
 
         def _getconn():
-            return connector.connect(
+            conn = connector.connect(
                 _connection_name(),
                 "pg8000",
                 user=os.environ['DB_USER'],
                 password=os.environ['DB_PASS'],
                 db=os.environ['DB_NAME'],
             )
+            return conn if run is None else fence(conn, run)
 
         _engine = sqlalchemy.create_engine(
             "postgresql+pg8000://",
@@ -185,6 +218,8 @@ def _build_engine():
             # per checkout (~5 ms on Cloud SQL).
             pool_pre_ping=True,
         )
+        _engine._replay_run_id = run
+        _refuse_unfenced_checkouts(_engine)
         logger.info("Cloud SQL engine created: %s", _connection_name())
         return _engine
 
@@ -193,6 +228,22 @@ def _build_engine():
             "Install cloud-sql-python-connector: "
             "pip install 'cloud-sql-python-connector[pg8000]' sqlalchemy"
         ) from e
+
+
+def _refuse_unfenced_checkouts(engine) -> None:
+    """Refuse to hand out, while a replay run is set, a pooled connection
+    that was made without the fence (an engine built before the run began).
+    With no run set the check is one lookup and changes nothing."""
+    import sqlalchemy
+
+    def _checkout(dbapi_connection, connection_record, connection_proxy):
+        run = current_run()
+        if run is not None and not is_fenced(dbapi_connection):
+            raise ReplayConfigError(
+                f"replay run {run!r} is set but the database engine was built "
+                "without it, so its connections are not fenced")
+
+    sqlalchemy.event.listen(engine, "checkout", _checkout)
 
 
 @atexit.register
@@ -376,9 +427,30 @@ def _na_to_none_records(records: list[dict]) -> list[dict]:
 
 
 # Per-process cache of reflected Table objects for upsert_dataframe.
-# Keyed by table name; populated lazily on first upsert against a table.
-# See the comment at the use site for why this is safe.
+# Keyed by table name as given (a schema-qualified name keeps its schema);
+# populated lazily on first upsert against a table. See the comment at the
+# use site for why this is safe.
 _REFLECTED_TABLES: dict = {}
+
+
+def _split_table(table: str) -> tuple[Optional[str], str]:
+    """(schema, name) of a table argument: `replay.premarket_analysis` is
+    ('replay', 'premarket_analysis'), a bare name has no schema. Each part
+    must be a plain lower-case identifier."""
+    parts = table.split('.')
+    if len(parts) > 2 or not all(_IDENT.match(p) for p in parts):
+        raise ValueError(f"bad table name {table!r}")
+    return (parts[0], parts[1]) if len(parts) == 2 else (None, parts[0])
+
+
+def _reflect_table(engine, table: str):
+    """The reflected Table of `table`, schema-qualified names included."""
+    import sqlalchemy
+
+    schema, name = _split_table(table)
+    meta = sqlalchemy.MetaData()
+    meta.reflect(bind=engine, schema=schema, only=[name])
+    return meta.tables[table]
 
 
 # Tables whose timestamp columns must arrive as tz-aware instants. A naive
@@ -390,6 +462,7 @@ _REFLECTED_TABLES: dict = {}
 # lib.eastern_time.eastern_index_to_utc.
 _UTC_TS_COLUMNS: dict[str, tuple[str, ...]] = {
     "market_data_intraday": ("ts",),
+    "replay.intraday_bars": ("ts",),
 }
 
 
@@ -433,11 +506,11 @@ def upsert_dataframe(
 
     Returns the total number of rows upserted.
     """
+    check_table('upsert_dataframe', table)
     _require_utc_ts(df, table)
     if df.empty:
         return 0
 
-    import sqlalchemy
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     engine = get_engine()
@@ -450,9 +523,7 @@ def upsert_dataframe(
     # harmlessly overwrites the other with an equivalent Table.
     tbl = _REFLECTED_TABLES.get(table)
     if tbl is None:
-        meta = sqlalchemy.MetaData()
-        meta.reflect(bind=engine, only=[table])
-        tbl = meta.tables[table]
+        tbl = _reflect_table(engine, table)
         _REFLECTED_TABLES[table] = tbl
 
     # Only keep DataFrame columns that actually exist in the table schema.
@@ -623,6 +694,7 @@ def replace_rows_in_window(
     before the transaction opens. A lock not granted within the timeout
     raises inside the transaction and nothing commits.
     """
+    check_table('replace_rows_in_window', table)
     import sqlalchemy
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -672,9 +744,7 @@ def replace_rows_in_window(
     engine = get_engine()
     tbl = _REFLECTED_TABLES.get(table)
     if tbl is None:
-        meta = sqlalchemy.MetaData()
-        meta.reflect(bind=engine, only=[table])
-        tbl = meta.tables[table]
+        tbl = _reflect_table(engine, table)
         _REFLECTED_TABLES[table] = tbl
 
     # Identifiers are interpolated, so they must be real columns of the table.
@@ -692,9 +762,9 @@ def replace_rows_in_window(
     if spare:
         own += f" AND {ts_col} NOT IN :w_spare"
         own_params["w_spare"] = [k.to_pydatetime() for k in spare]
-    delete_sql = sqlalchemy.text(f"DELETE FROM {tbl.name} WHERE {own}")
+    delete_sql = sqlalchemy.text(f"DELETE FROM {tbl.fullname} WHERE {own}")
     lock_sql = sqlalchemy.text(
-        f"SELECT count(*) FROM (SELECT 1 FROM {tbl.name} WHERE {own} FOR UPDATE) locked")
+        f"SELECT count(*) FROM (SELECT 1 FROM {tbl.fullname} WHERE {own} FOR UPDATE) locked")
     if spare:
         expanding = sqlalchemy.bindparam("w_spare", expanding=True)
         delete_sql = delete_sql.bindparams(expanding)
@@ -799,18 +869,19 @@ def bulk_copy_upsert(
     ~890 rows per round-trip. With a ~1M row 1-min bar table that's
     1,124 round-trips × 1-2s each = 20-40 min per upsert. COPY does the
     same volume in ~30s.
+
+    Under a replay run (FEAT-REPLAY-001) a ReplayWriteRefused is raised, never
+    answered by the fallback.
     """
+    check_table('bulk_copy_upsert', table)
     _require_utc_ts(df, table)
     if df.empty:
         return 0
 
     # Reflect target columns first so we drop extra DataFrame cols (same
     # safety check as upsert_dataframe) before COPY.
-    import sqlalchemy
     engine = get_engine()
-    meta = sqlalchemy.MetaData()
-    meta.reflect(bind=engine, only=[table])
-    tbl = meta.tables[table]
+    tbl = _reflect_table(engine, table)
     table_col_names = {col.name for col in tbl.columns}
     dropped = [c for c in df.columns if c not in table_col_names]
     if dropped:
@@ -829,13 +900,15 @@ def bulk_copy_upsert(
     try:
         engine = get_engine()
         raw_conn = engine.raw_connection()
+    except (ReplayWriteRefused, ReplayConfigError):
+        raise
     except Exception as e:
         logger.warning("bulk_copy_upsert(%s): raw_connection failed (%s); fallback", table, e)
         return upsert_dataframe(df, table, conflict_cols, update_cols)
 
     try:
         import uuid, io
-        temp_name = f"tmp_upsert_{table}_{uuid.uuid4().hex[:8]}"
+        temp_name = f"tmp_upsert_{_split_table(table)[1]}_{uuid.uuid4().hex[:8]}"
 
         # pg8000 has NO psycopg2-style cur.copy_from(); its native COPY is
         # cur.execute("COPY ... FROM STDIN WITH (FORMAT CSV ...)", stream=sio).
@@ -881,6 +954,10 @@ def bulk_copy_upsert(
         logger.info("bulk_copy_upsert(%s): COPY'd %d rows, upserted %d",
                      table, copied, upserted)
         return upserted
+    except (ReplayWriteRefused, ReplayConfigError):
+        try: raw_conn.rollback()
+        except Exception: pass  # cleanup — original error already propagated
+        raise
     except Exception as e:
         try: raw_conn.rollback()
         except Exception: pass
@@ -908,6 +985,7 @@ def bulk_copy_update(
     and fail). Rows present in `df` but absent in `target` are silently ignored
     (no insert). Idempotent. Falls back to a pg8000 per-row UPDATE on COPY error.
     """
+    check_table('bulk_copy_update', table)
     df = df[[c for c in df.columns if c in (set(key_cols) | set(update_cols))]].copy()
     cols = list(df.columns)
     try:
@@ -919,7 +997,7 @@ def bulk_copy_update(
 
     try:
         import uuid, io
-        temp_name = f"tmp_update_{table}_{uuid.uuid4().hex[:8]}"
+        temp_name = f"tmp_update_{_split_table(table)[1]}_{uuid.uuid4().hex[:8]}"
         sio = io.StringIO()
         df.to_csv(sio, index=False, header=False, na_rep='\\N')
         sio.seek(0)
@@ -981,16 +1059,13 @@ def bulk_insert_dataframe(
 
     Use for initial data loads where duplicates won't exist.
     """
+    check_table('bulk_insert_dataframe', table)
     _require_utc_ts(df, table)
     if df.empty:
         return 0
 
-    import sqlalchemy
-
     engine = get_engine()
-    meta = sqlalchemy.MetaData()
-    meta.reflect(bind=engine, only=[table])
-    tbl = meta.tables[table]
+    tbl = _reflect_table(engine, table)
 
     # Only keep DataFrame columns that exist in the table schema.
     table_col_names = {col.name for col in tbl.columns}
@@ -1080,7 +1155,12 @@ def execute_sql(sql: str, params: Optional[dict] = None) -> int:
     instead of assuming success. DDL and some multi-statement forms report
     -1 (driver doesn't know); callers doing DDL should ignore the return
     value.
+
+    Under a replay run (FEAT-REPLAY-001) a statement writing outside schema
+    replay is refused here, naming this helper, before any connection.
     """
+    if current_run() is not None:
+        check_statement(sql, where='execute_sql')
     engine = get_engine()
     import sqlalchemy
     with engine.begin() as conn:
@@ -1112,6 +1192,8 @@ def execute_returning_scalar(sql: str, params: Optional[dict] = None,
 
     Returns the first column of the first returned row.
     """
+    if current_run() is not None:
+        check_statement(sql, where='execute_returning_scalar')
     engine = get_engine()
     import sqlalchemy
     with engine.begin() as conn:

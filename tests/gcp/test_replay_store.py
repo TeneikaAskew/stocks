@@ -371,3 +371,354 @@ def test_the_table_map():
     with pytest.raises(KeyError):
         replay_store.replay_table('market_data_daily')
     assert set(replay_store.REPLAY_TABLES) == REPLAY_TABLES
+
+
+# -- the fence on every write path (Task 4, D2) --------------------------------
+
+class _DriverCursor:
+    """A DBAPI cursor that records every statement reaching the driver."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self.description = None
+        self.rowcount = 0
+        self._rows = []
+
+    def execute(self, sql, params=None, **kwargs):
+        self.conn.log.append(sql)
+        if 'RETURNING' in sql.upper():
+            self.description = [('id', 23, None, None, None, None, None)]
+            self._rows = [(7,)]
+        else:
+            self.description, self._rows = None, []
+        self.rowcount = 0
+        return self
+
+    def executemany(self, sql, rows):
+        self.conn.log.append(sql)
+        self.description, self._rows = None, []
+
+    def copy_expert(self, sql, file):
+        self.conn.log.append(sql)
+
+    def copy_from(self, file, table, **kwargs):
+        self.conn.log.append(f'copy_from {table}')
+
+    def fetchone(self):
+        return self._rows.pop(0) if self._rows else None
+
+    def fetchall(self):
+        rows, self._rows = self._rows, []
+        return rows
+
+    def fetchmany(self, size=None):
+        return self.fetchall()
+
+    def close(self):
+        pass
+
+
+class _DriverConnection:
+    def __init__(self, log):
+        self.log = log
+        self.py_types = {str: 'text'}
+        self.autocommit = False
+
+    def cursor(self):
+        return _DriverCursor(self)
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+    def close(self):
+        pass
+
+
+LIVE = 'premarket_analysis'
+REPLAY = 'replay.premarket_analysis'
+TEMP = 'tmp_replay_probe'
+
+STATEMENTS = {
+    'insert': 'INSERT INTO {t} (ticker) VALUES (\'SPY\')',
+    'update': "UPDATE {t} SET ticker = 'QQQ' WHERE ticker = 'SPY'",
+    'delete': "DELETE FROM {t} WHERE ticker = 'SPY'",
+    'merge': 'MERGE INTO {t} p USING (SELECT 1 AS a) s ON TRUE WHEN MATCHED THEN DELETE',
+    'truncate': 'TRUNCATE TABLE {t}',
+    'copy_from': 'COPY {t} (ticker) FROM STDIN',
+    'select_into': 'SELECT * INTO {t} FROM market_data_daily',
+    'ddl': 'ALTER TABLE {t} ADD COLUMN probe INT',
+}
+
+
+@pytest.fixture
+def fenced_db(monkeypatch):
+    """REPLAY_RUN_ID set, gcp.database._engine a pg8000-dialect engine whose
+    creator hands out the fenced recording connection, reflection answered
+    from a column list, and model_routing.connect()'s psycopg2 path faked."""
+    import sqlalchemy
+
+    import gcp.database as database
+    from gcp import replay_store
+    import lib.agents.model_routing as routing
+
+    monkeypatch.setenv('REPLAY_RUN_ID', 'wk-test')
+    for var in ('CLOUD_SQL_URL', 'CLOUD_SQL_CONNECTION_NAME'):
+        monkeypatch.delenv(var, raising=False)
+    log: list[str] = []
+
+    def creator():
+        return replay_store.fence(_DriverConnection(log), replay_store.current_run())
+
+    engine = sqlalchemy.create_engine('postgresql+pg8000://', creator=creator)
+    monkeypatch.setattr(engine.dialect, 'initialize', lambda conn: None)
+    monkeypatch.setattr(database, '_engine', engine)
+    monkeypatch.setattr(database, '_REFLECTED_TABLES', {})
+
+    def reflect(self, bind=None, schema=None, only=None, **kw):
+        for name in only or ():
+            sqlalchemy.Table(
+                name, self,
+                sqlalchemy.Column('replay_run_id', sqlalchemy.Text),
+                sqlalchemy.Column('ticker', sqlalchemy.String(10)),
+                sqlalchemy.Column('ts', sqlalchemy.DateTime(timezone=True)),
+                sqlalchemy.Column('price', sqlalchemy.Float),
+                schema=schema)
+    monkeypatch.setattr(sqlalchemy.MetaData, 'reflect', reflect)
+    monkeypatch.setattr(routing.psycopg2, 'connect', lambda *a, **k: _DriverConnection(log))
+    yield log
+    engine.dispose()
+
+
+def _frame():
+    import pandas as pd
+
+    return pd.DataFrame({'replay_run_id': ['wk-test'], 'ticker': ['SPY'],
+                         'ts': [pd.Timestamp('2026-11-16 14:00', tz='UTC')], 'price': [1.0]})
+
+
+def _helper_call(path: str, table: str):
+    from datetime import datetime, timezone
+
+    import gcp.database as database
+
+    df = _frame()
+    if path == 'upsert_dataframe':
+        return database.upsert_dataframe(df, table, ['replay_run_id', 'ticker', 'ts'])
+    if path == 'bulk_insert_dataframe':
+        return database.bulk_insert_dataframe(df, table)
+    if path == 'bulk_copy_upsert':
+        return database.bulk_copy_upsert(df, table, ['replay_run_id', 'ticker', 'ts'])
+    if path == 'bulk_copy_update':
+        return database.bulk_copy_update(df, table, ['replay_run_id', 'ticker', 'ts'], ['price'])
+    if path == 'replace_rows_in_window':
+        return database.replace_rows_in_window(
+            df, table, {'replay_run_id': 'wk-test', 'ticker': 'SPY'}, 'ts',
+            datetime(2026, 11, 16, tzinfo=timezone.utc), datetime(2026, 11, 17, tzinfo=timezone.utc))
+    raise AssertionError(path)
+
+
+HELPERS = ('upsert_dataframe', 'bulk_insert_dataframe', 'bulk_copy_upsert',
+           'bulk_copy_update', 'replace_rows_in_window')
+
+
+@pytest.mark.parametrize('path', HELPERS)
+def test_a_run_writes_nothing_outside_the_replay_schema_helpers(fenced_db, path):
+    from gcp.replay_store import ReplayWriteRefused
+
+    with pytest.raises(ReplayWriteRefused) as caught:
+        _helper_call(path, LIVE)
+    assert caught.value.where == path
+    assert fenced_db == []
+    _helper_call(path, REPLAY)
+    from gcp.replay_store import write_targets
+
+    writes = [s for s in fenced_db if REPLAY in s]
+    assert writes, fenced_db
+    targets = {t for s in fenced_db for t in write_targets(s)}
+    assert targets and all(t == REPLAY or t.startswith('tmp_') for t in targets), targets
+
+
+def _run_sql(path: str, sql: str, *, temp: bool = False):
+    import sqlalchemy
+
+    import gcp.database as database
+    import lib.agents.model_routing as routing
+
+    create = f'CREATE TEMP TABLE {TEMP} (ticker TEXT)'
+    if path == 'execute_sql':
+        return database.execute_sql(sql)
+    if path == 'engine_begin':      # the calibration writer's shape
+        with database.get_engine().begin() as conn:
+            if temp:
+                conn.execute(sqlalchemy.text(create))
+            conn.execute(sqlalchemy.text(sql))
+        return None
+    if path == 'raw_cursor':        # persist_level_map's shape
+        raw = database.get_engine().connect().connection
+        cur = raw.cursor()
+        if temp:
+            cur.execute(create)
+        cur.execute(sql)
+        return None
+    if path == 'model_routing':     # the insight writer's shape
+        conn = routing.connect()
+        cur = conn.cursor()
+        if temp:
+            cur.execute(create)
+        cur.execute(sql)
+        return None
+    raise AssertionError(path)
+
+
+SQL_PATHS = ('execute_sql', 'engine_begin', 'raw_cursor', 'model_routing')
+
+
+@pytest.mark.parametrize('kind', sorted(STATEMENTS))
+@pytest.mark.parametrize('path', SQL_PATHS)
+def test_a_run_writes_nothing_outside_the_replay_schema(fenced_db, path, kind):
+    from gcp.replay_store import ReplayWriteRefused
+
+    statement = STATEMENTS[kind]
+    with pytest.raises(ReplayWriteRefused):
+        _run_sql(path, statement.format(t=LIVE))
+    assert fenced_db == []
+    _run_sql(path, statement.format(t=REPLAY))
+    assert fenced_db.count(statement.format(t=REPLAY)) == 1
+    fenced_db.clear()
+    temp_name = TEMP if path != 'execute_sql' else f'pg_temp.{TEMP}'
+    _run_sql(path, statement.format(t=temp_name), temp=path != 'execute_sql')
+    assert fenced_db.count(statement.format(t=temp_name)) == 1
+
+
+def test_the_calibration_and_level_writers_are_fenced(fenced_db):
+    import sqlalchemy
+
+    import gcp.database as database
+    from gcp.calibrate_level_params import UPSERT_SQL
+    from gcp.replay_store import ReplayWriteRefused
+
+    params = {name: None for name in re.findall(r'(?<!:):(\w+)', UPSERT_SQL)}
+    with pytest.raises(ReplayWriteRefused):
+        with database.get_engine().begin() as conn:
+            conn.execute(sqlalchemy.text(UPSERT_SQL), [params])
+    level_sql = ('INSERT INTO strat_levels (ticker, as_of, level_name, price) '
+                 'VALUES (%s, %s, %s, %s) ON CONFLICT (ticker, as_of, level_name) '
+                 'DO UPDATE SET price = EXCLUDED.price')
+    with pytest.raises(ReplayWriteRefused):
+        database.get_engine().connect().connection.cursor().executemany(level_sql, [()])
+    assert fenced_db == []
+
+
+def test_execute_returning_scalar_is_fenced(fenced_db):
+    import gcp.database as database
+    from gcp.replay_store import ReplayWriteRefused
+
+    with pytest.raises(ReplayWriteRefused):
+        database.execute_returning_scalar(
+            "INSERT INTO premarket_analysis (ticker) VALUES ('SPY') RETURNING id")
+    assert fenced_db == []
+    got = database.execute_returning_scalar(
+        "INSERT INTO replay.premarket_analysis (ticker) VALUES ('SPY') RETURNING id")
+    assert got == 7
+    assert len(fenced_db) == 1
+
+
+def test_bulk_copy_upsert_does_not_fall_back_on_a_refusal(fenced_db, monkeypatch):
+    import gcp.database as database
+    from gcp.replay_store import ReplayWriteRefused
+
+    called = []
+    monkeypatch.setattr(database, 'upsert_dataframe', lambda *a, **k: called.append(a))
+    with pytest.raises(ReplayWriteRefused):
+        database.bulk_copy_upsert(_frame(), 'premarket_analysis', ['ticker'])
+    assert called == [] and fenced_db == []
+
+    # a refusal at the driver inside the COPY path is not swallowed either
+    from gcp import replay_store
+
+    real = replay_store.check_table
+    monkeypatch.setattr(replay_store, 'check_table', lambda helper, table: None)
+    monkeypatch.setattr(database, 'check_table', lambda helper, table: None, raising=False)
+    with pytest.raises(ReplayWriteRefused):
+        database.bulk_copy_upsert(_frame(), 'premarket_analysis', ['ticker'])
+    assert called == []
+    monkeypatch.setattr(replay_store, 'check_table', real)
+
+
+def test_no_run_hands_out_the_drivers_objects(monkeypatch):
+    import gcp.database as database
+    import lib.agents.model_routing as routing
+    from gcp import replay_store
+
+    monkeypatch.delenv('REPLAY_RUN_ID', raising=False)
+    for var in ('CLOUD_SQL_URL', 'CLOUD_SQL_CONNECTION_NAME'):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv('DB_HOST', 'localhost')
+    monkeypatch.setenv('DB_USER', 'u')
+    monkeypatch.setenv('DB_PASS', 'p')
+    monkeypatch.setenv('DB_NAME', 'd')
+    monkeypatch.setattr(database, '_engine', None)
+    engine = database.get_engine()
+    try:
+        assert getattr(engine, '_replay_run_id', None) is None
+        assert engine.url.host == 'localhost'
+    finally:
+        engine.dispose()
+        monkeypatch.setattr(database, '_engine', None)
+
+    driver = _DriverConnection([])
+    monkeypatch.setattr(routing.psycopg2, 'connect', lambda *a, **k: driver)
+    got = routing.connect()
+    assert got is driver and type(got) is _DriverConnection
+    assert not replay_store.is_fenced(got)
+
+
+def test_a_run_builds_a_fenced_direct_engine(monkeypatch):
+    import gcp.database as database
+    from gcp import replay_store
+
+    monkeypatch.setenv('REPLAY_RUN_ID', 'wk-test')
+    monkeypatch.delenv('CLOUD_SQL_CONNECTION_NAME', raising=False)
+    monkeypatch.setenv('DB_HOST', 'localhost')
+    monkeypatch.setenv('DB_USER', 'u')
+    monkeypatch.setenv('DB_PASS', 'p')
+    monkeypatch.setenv('DB_NAME', 'd')
+    monkeypatch.setattr(database, '_engine', None)
+    made = []
+    import pg8000.dbapi
+
+    monkeypatch.setattr(pg8000.dbapi, 'connect',
+                        lambda **kw: made.append(kw) or _DriverConnection([]))
+    engine = database.get_engine()
+    try:
+        assert engine._replay_run_id == 'wk-test'
+        raw = engine.pool._creator()
+        assert replay_store.is_fenced(raw) and raw.replay_run_id == 'wk-test'
+        assert made and made[0]['host'] == 'localhost' and made[0]['database'] == 'd'
+    finally:
+        engine.dispose()
+        monkeypatch.setattr(database, '_engine', None)
+
+
+def test_an_engine_built_before_the_run_refuses_its_connections(monkeypatch):
+    """A connection made outside the run is never handed out inside it."""
+    import sqlalchemy
+
+    import gcp.database as database
+    from gcp import replay_store
+
+    monkeypatch.delenv('REPLAY_RUN_ID', raising=False)
+    engine = sqlalchemy.create_engine(
+        'postgresql+pg8000://', creator=lambda: _DriverConnection([]))
+    monkeypatch.setattr(engine.dialect, 'initialize', lambda conn: None)
+    database._refuse_unfenced_checkouts(engine)
+    with engine.connect():
+        pass
+    with replay_store.run_context('wk-test'):
+        with pytest.raises(replay_store.ReplayConfigError):
+            with engine.connect():
+                pass
+    engine.dispose()

@@ -74,6 +74,17 @@ def _get_connector():
 
 
 def connect():
+    """A DBAPI connection to the trading database. While a replay run is set
+    (FEAT-REPLAY-001) it is wrapped by the replay store's write fence, so a
+    write outside schema replay is refused before it reaches the driver."""
+    from gcp.replay_store import current_run, fence  # noqa: PLC0415
+
+    run = current_run()
+    conn = _connect_driver()
+    return conn if run is None else fence(conn, run)
+
+
+def _connect_driver():
     url = os.environ.get("CLOUD_SQL_URL")
     if url:
         return psycopg2.connect(url)
