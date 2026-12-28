@@ -253,9 +253,10 @@ def pull(run_id: str, tickers: Sequence[str], first: date, last: date, *,
     into the run's replay.intraday_bars; the exit code.
 
     Refused before any vendor call (exit 1): a ticker outside SPY, QQQ and
-    IWM, `last` after today, `first` after `last`, the database not
-    configured, no API key, no bucket, a run id already in replay.runs with
-    other parameters. A month already recorded `success` for the run is not
+    IWM, `last` after today, `first` after `last`, a window that holds no
+    exchange session (before any read, so no run row is written), the
+    database not configured, no API key, no bucket, a run id already in
+    replay.runs with other parameters. A month already recorded `success` for the run is not
     asked for again. A month the vendor did not answer with bars is recorded
     with its FETCH_* reason at once and nothing else is written for it. A
     month that did is written in this order (Choice 19): the body as a
@@ -272,6 +273,9 @@ def pull(run_id: str, tickers: Sequence[str], first: date, last: date, *,
             return 1
         if first > last:
             log.error('pull refused: --from %s is after --to %s', first, last)
+            return 1
+        if not sessions_between(first, last):
+            log.error('pull refused: %s to %s holds no exchange session', first, last)
             return 1
         if last > today:
             log.error('pull refused: --to %s is after the current Eastern date %s', last, today)
@@ -685,6 +689,10 @@ def fix(run_id: str) -> int:
             return 1
         first, last = run['first_session'], run['last_session']
         requested = sessions_between(first, last)
+        if not requested:
+            log.error('fix refused: run %s (%s to %s) holds no exchange session',
+                      run_id, first, last)
+            return 1
         months = target_months(first, last)
         bucket = replay_store.replay_bucket()
         now = utc_now()

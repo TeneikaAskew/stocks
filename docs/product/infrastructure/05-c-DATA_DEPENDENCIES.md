@@ -409,7 +409,7 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 - [`gcp/backfill_ticker.py`](../../../gcp/backfill_ticker.py) — line [299](../../../gcp/backfill_ticker.py#L299)
 - [`gcp/insight_pipeline_job.py`](../../../gcp/insight_pipeline_job.py) — line [217](../../../gcp/insight_pipeline_job.py#L217), [220](../../../gcp/insight_pipeline_job.py#L220), [266](../../../gcp/insight_pipeline_job.py#L266), [268](../../../gcp/insight_pipeline_job.py#L268), [276](../../../gcp/insight_pipeline_job.py#L276), [285](../../../gcp/insight_pipeline_job.py#L285), [378](../../../gcp/insight_pipeline_job.py#L378), [466](../../../gcp/insight_pipeline_job.py#L466)
 - [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [518](../../../gcp/replay_compare.py#L518)
-- [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [59](../../../gcp/replay_full_pull.py#L59), [67](../../../gcp/replay_full_pull.py#L67), [75](../../../gcp/replay_full_pull.py#L75), [102](../../../gcp/replay_full_pull.py#L102), [106](../../../gcp/replay_full_pull.py#L106), [113](../../../gcp/replay_full_pull.py#L113), [124](../../../gcp/replay_full_pull.py#L124), [621](../../../gcp/replay_full_pull.py#L621) (+14 more)
+- [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [59](../../../gcp/replay_full_pull.py#L59), [67](../../../gcp/replay_full_pull.py#L67), [75](../../../gcp/replay_full_pull.py#L75), [102](../../../gcp/replay_full_pull.py#L102), [106](../../../gcp/replay_full_pull.py#L106), [113](../../../gcp/replay_full_pull.py#L113), [124](../../../gcp/replay_full_pull.py#L124), [625](../../../gcp/replay_full_pull.py#L625) (+14 more)
 - [`lib/strat_levels.py`](../../../lib/strat_levels.py) — line [3678](../../../lib/strat_levels.py#L3678)
 
 ### `schema_apply_history`
@@ -728,7 +728,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`gcp/premarket_playbook_resolver.py`](../../../gcp/premarket_playbook_resolver.py) — line [232](../../../gcp/premarket_playbook_resolver.py#L232)
 - [`gcp/refresh_earnings_views.py`](../../../gcp/refresh_earnings_views.py) — line [150](../../../gcp/refresh_earnings_views.py#L150)
 - [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [511](../../../gcp/replay_compare.py#L511)
-- [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [613](../../../gcp/replay_full_pull.py#L613)
+- [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [617](../../../gcp/replay_full_pull.py#L617)
 - [`gcp/research/p2_outcomes_grid.py`](../../../gcp/research/p2_outcomes_grid.py) — line [145](../../../gcp/research/p2_outcomes_grid.py#L145), [150](../../../gcp/research/p2_outcomes_grid.py#L150)
 - [`gcp/research/p45_deep_ds_job.py`](../../../gcp/research/p45_deep_ds_job.py) — line [110](../../../gcp/research/p45_deep_ds_job.py#L110), [111](../../../gcp/research/p45_deep_ds_job.py#L111)
 - [`gcp/research/p7_build_multi_tf_features.py`](../../../gcp/research/p7_build_multi_tf_features.py) — line [114](../../../gcp/research/p7_build_multi_tf_features.py#L114)
@@ -848,7 +848,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 
 ### `premarket_analysis_history`
 - [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [505](../../../gcp/replay_compare.py#L505), [508](../../../gcp/replay_compare.py#L508)
-- [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [608](../../../gcp/replay_full_pull.py#L608)
+- [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [612](../../../gcp/replay_full_pull.py#L612)
 - [`scripts/backfill_history_tables.py`](../../../scripts/backfill_history_tables.py) — line [109](../../../scripts/backfill_history_tables.py#L109)
 
 ### `ranker_runs`

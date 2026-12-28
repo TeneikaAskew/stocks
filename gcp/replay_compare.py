@@ -568,6 +568,10 @@ def compare(run_id: str) -> int:
         first = pd.Timestamp(run['first_session']).date()
         last = pd.Timestamp(run['last_session']).date()
         sessions = sessions_between(first, last)
+        if not sessions:
+            log.error('compare refused: run %s (%s to %s) holds no exchange session',
+                      run_id, first, last)
+            return 1
         months = target_months(first, last)
         bucket = replay_store.replay_bucket()
         rows: list[CompareRow] = []

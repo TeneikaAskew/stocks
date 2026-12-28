@@ -224,13 +224,18 @@ def _no_key_anywhere(db, storage, caplog):
         assert KEY.encode() not in gzip.decompress(data)
 
 
-@pytest.mark.parametrize('case', ['ticker', 'future', 'other_params', 'no_database'])
+@pytest.mark.parametrize('case', ['ticker', 'future', 'other_params', 'no_database',
+                                  'sunday', 'weekend'])
 def test_pull_refuses_before_any_vendor_call(pull_env, monkeypatch, case):
     from gcp.replay_full_pull import pull
 
     db, storage, install_vendor = pull_env
     vendor = install_vendor({})
-    tickers, last, today = ['SPY'], date(2026, 11, 16), date(2026, 11, 17)
+    tickers, first, last, today = ['SPY'], date(2026, 11, 16), date(2026, 11, 16), date(2026, 11, 17)
+    if case == 'sunday':        # a window with no exchange session
+        first = last = date(2026, 11, 15)
+    elif case == 'weekend':
+        first, last = date(2026, 11, 14), date(2026, 11, 15)
     if case == 'ticker':
         tickers = ['AAPL']
     elif case == 'future':
@@ -241,9 +246,32 @@ def test_pull_refuses_before_any_vendor_call(pull_env, monkeypatch, case):
     elif case == 'no_database':
         for var in ('DB_HOST', 'CLOUD_SQL_CONNECTION_NAME'):
             monkeypatch.delenv(var, raising=False)
-    assert pull(RUN, tickers, date(2026, 11, 16), last, today=today, sleep=lambda s: None) == 1
+    assert pull(RUN, tickers, first, last, today=today, sleep=lambda s: None) == 1
     assert vendor.calls == []
     assert db.writes() == []
+    if case in ('sunday', 'weekend'):   # refused before the run row is read
+        assert db.statements == []
+
+
+@pytest.mark.parametrize('step', ['fix', 'compare'])
+def test_a_run_with_no_session_is_refused(monkeypatch, caplog, step):
+    """A run whose window holds no exchange session (one recorded before
+    pull refused such a window) is refused by fix and compare in so many
+    words, before any other read and any write."""
+    from gcp import replay_compare, replay_full_pull
+
+    sunday = date(2026, 11, 15)
+    db = _fix_db(monkeypatch, run=_run_row(first=sunday, last=sunday))
+    _fix_routes(db, monkeypatch)
+    storage = fx.install_bucket(monkeypatch, fx.FakeStorage())
+    caplog.set_level('ERROR')
+    run = replay_full_pull.fix if step == 'fix' else replay_compare.compare
+    assert run(RUN) == 1
+    assert 'holds no exchange session' in caplog.text
+    reads = [t for t, _ in db.statements
+             if not fx._CATALOG_LOOKUP.fullmatch(' '.join(t.split()))]   # pandas' table lookup
+    assert reads and all('FROM replay.runs' in t for t in reads), reads
+    assert db.writes() == [] and storage.objects == {}
 
 
 def test_pull_refuses_without_a_key_or_a_bucket(pull_env, monkeypatch):
