@@ -2,7 +2,7 @@
 feat_id: FEAT-OPTION-001
 spec: docs/superpowers/specs/2026-11-05-feat-option-001-chain-collector-recovery.md
 branch: feature/feat-option-001-chain-collector-recovery
-pr: null
+pr: 2274
 status: ready
 ---
 
