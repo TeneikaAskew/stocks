@@ -62,21 +62,23 @@ SNAPSHOT_TOLERANCE_SECONDS = 300
 _SNAPSHOT_KEY = ("ticker", "snapshot_ts", "option_type", "expiration", "strike")
 
 
-def _unavailable_dates(conn, ticker: str, loaded: set[date], start: str,
-                       end: str, as_of: datetime) -> dict[date, str]:
+def _unavailable_dates(conn, loaded: set[date], params: Mapping,
+                       as_of: datetime) -> dict[date, str]:
     """Why each date that an as-of reader may not use is unavailable.
 
     Only a repaired date can be, and one query finds those, so a fold does not
     cost a ledger query per date. A repaired date without loaded rows is
-    checked too: they may be missing because someone removed them.
+    checked too: they may be missing because someone removed them. *params* are
+    those the rows were loaded with.
     """
     from sqlalchemy import text
+    ticker = params["tkr"]
     try:
         repaired = conn.execute(
             text("SELECT DISTINCT snapshot_date FROM options_partition_revisions "
                  "WHERE ticker = :tkr AND snapshot_date >= :s "
                  "AND snapshot_date <= :e ORDER BY snapshot_date"),
-            {"tkr": ticker, "s": start, "e": end}).scalars().all()
+            {name: params[name] for name in ("tkr", "s", "e")}).scalars().all()
     except Exception:  # any failure to read hides every date, never shows one
         log.error("IVLookup.preload: ledger unreadable for %s", ticker)
         return dict.fromkeys(loaded, "ledger_unreadable")
@@ -89,6 +91,18 @@ def _unavailable_dates(conn, ticker: str, loaded: set[date], start: str,
             return dict.fromkeys(loaded.union(repaired), "ledger_unreadable")
         if not visibility.visible:
             unavailable[day] = visibility.reason
+    if len(unavailable) < len(repaired):
+        # The load takes EOD rows of any source; a repair records only its own,
+        # so the validation above cannot see the others.
+        unrecorded = conn.execute(
+            text("SELECT DISTINCT snapshot_date FROM etf_options_snapshots "
+                 "WHERE ticker = :tkr AND market_session = 'EOD' "
+                 "AND data_source IS DISTINCT FROM 'alphavantage' "
+                 "AND snapshot_date >= :s AND snapshot_date <= :e "
+                 "AND (expiration - snapshot_date) BETWEEN 1 AND :hor_plus_one"),
+            dict(params)).scalars().all()
+        for day in set(repaired).intersection(unrecorded).difference(unavailable):
+            unavailable[day] = "unrecorded_mutation"
     return unavailable
 
 
@@ -157,8 +171,9 @@ class IVLookup:
 
         With `as_of`, a timezone-aware clock, a repaired date is kept only if
         its repair was published by then and its stored rows are still the
-        recorded ones, checked in the snapshot the rows are loaded from. The
-        others are dropped and named in `unavailable_dates`. Without it this
+        recorded ones, with no EOD row of another source among those loaded,
+        checked in the snapshot the rows are loaded from. The others are
+        dropped and named in `unavailable_dates`. Without it this
         is the current read, which consults no ledger.
         """
         from sqlalchemy import text
@@ -190,14 +205,15 @@ class IVLookup:
         unavailable: dict[date, str] = {}
         with engine.connect() as conn:
             one_snapshot = as_of is not None and hold_one_snapshot(conn)
-            df = pd.read_sql(sql, conn, params={
+            params = {
                 "tkr": ticker, "s": preload_start, "e": end,
                 "hor_plus_one": expiry_horizon_days + 1,
-            })
+            }
+            df = pd.read_sql(sql, conn, params=params)
             if as_of is not None:
                 loaded = set(df["snapshot_date"])
                 unavailable = (
-                    _unavailable_dates(conn, ticker, loaded, preload_start, end, as_of)
+                    _unavailable_dates(conn, loaded, params, as_of)
                     if one_snapshot
                     else dict.fromkeys(loaded, "unrecorded_mutation"))
         if unavailable:

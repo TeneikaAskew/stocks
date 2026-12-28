@@ -361,8 +361,15 @@ def read_partition_as_of(engine, *, ticker: str, snapshot_date: date,
     """What *select_sql* returns, if the partition may be used at *as_of*.
 
     The visibility check, the validation and the select share one snapshot, so
-    the data is exactly what was validated: *select_sql* must select from the
-    partition's rows of *table* only. *snapshot_date* is the source date, for
+    the data is what was validated only if *select_sql* selects within the
+    partition, which is not checked. Its filter must imply, by table:
+
+    - ``etf_options_snapshots``: ``ticker``, ``snapshot_date``,
+      ``data_source = 'alphavantage'`` and ``market_session = 'EOD'``
+    - ``strat_features_*``: ``ticker`` and ``bar_date`` = the dependent date
+    - the other tables: ``ticker`` and ``snapshot_date``
+
+    *snapshot_date* is the source date, for
     the feature tables too. *pk_cols* is the key the recovery records the table
     by, in its order. A malformed ticker, a naive *as_of* and a table no
     recovery writes raise ValueError before the database is reached.

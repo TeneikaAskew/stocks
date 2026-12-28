@@ -345,16 +345,13 @@ def published_db(recovery_db):
 
 def _read(engine, table: str = SNAPSHOTS, *, ticker: str = "SPY", as_of=None):
     """An as-of read of every row of the partition."""
-    condition = ("bar_date = :dependent" if table.startswith("strat_features_")
-                 else "snapshot_date = :source")
+    condition, params = recovery._partition(
+        table, recovery.RunScope((ticker,), SOURCE_DATE, DEPENDENT_DATE))
     return read_partition_as_of(
         engine, ticker=ticker, snapshot_date=SOURCE_DATE,
         as_of=as_of or _wall_time(engine), table=table,
         pk_cols=recovery._KEY_COLS[table],
-        select_sql=f"SELECT * FROM {table} WHERE ticker = :ticker AND {condition}",
-        params={"ticker": ticker} | (
-            {"dependent": DEPENDENT_DATE} if "dependent" in condition
-            else {"source": SOURCE_DATE}))
+        select_sql=f"SELECT * FROM {table} WHERE {condition}", params=params)
 
 
 def _assert_hidden(read, visibility=MUTATED) -> None:
@@ -620,6 +617,47 @@ def test_iv_lookup_preload_drops_unavailable_dates_when_as_of_given(recovery_db)
     assert published.unavailable_dates == {}
     assert _loaded_dates(published) == {EARLIER_DATE, SOURCE_DATE}
     assert published.find(TRIGGER, 665.0, "long").snapshot_ts.date() == SOURCE_DATE
+
+
+def _insert_unscoped_contract(engine, day: date, source: str | None,
+                              expiration: str = "2026-10-09") -> None:
+    """An EOD contract that is not part of a recorded partition."""
+    _execute(
+        engine,
+        f"INSERT INTO {SNAPSHOTS} (ticker, snapshot_ts, snapshot_date, "
+        " market_session, option_type, expiration, strike, implied_volatility, "
+        " underlying_price, data_source) "
+        "VALUES ('SPY', '2026-10-08T20:00:00Z', :d, 'EOD', 'calls', "
+        " :x, 666, 0.99, 665, :s)", d=day, x=expiration, s=source)
+
+
+@pytest.mark.parametrize("source", [None, "yahooquery"])
+def test_iv_lookup_hides_a_repaired_date_with_a_row_outside_its_scope(
+        published_db, source):
+    _insert_earlier_chain(published_db)
+    _insert_unscoped_contract(published_db, SOURCE_DATE, source)
+
+    lookup = _preload(published_db, as_of=_wall_time(published_db))
+
+    assert lookup.unavailable_dates == {SOURCE_DATE: "unrecorded_mutation"}
+    assert _loaded_dates(lookup) == {EARLIER_DATE}
+    assert lookup.find(TRIGGER, 666.0, "long") is None
+    # The current read still serves the row, and a read of the exact partition
+    # never selects it.
+    assert _preload(published_db).find(TRIGGER, 666.0, "long").iv == 0.99
+    read = _read(published_db)
+    assert (read.visibility, len(read.frame)) == (Visibility.ok(), 8)
+
+
+def test_iv_lookup_ignores_unscoped_rows_it_does_not_serve_as_repaired(published_db):
+    """On a date never repaired, or outside the loaded expirations."""
+    _insert_unscoped_contract(published_db, EARLIER_DATE, None)
+    _insert_unscoped_contract(published_db, SOURCE_DATE, None, "2026-12-18")
+
+    lookup = _preload(published_db, as_of=_wall_time(published_db))
+
+    assert lookup.unavailable_dates == {}
+    assert _loaded_dates(lookup) == {EARLIER_DATE, SOURCE_DATE}
 
 
 def test_iv_lookup_records_a_repaired_date_whose_rows_are_gone(published_db):
