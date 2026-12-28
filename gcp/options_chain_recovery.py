@@ -11,7 +11,9 @@ one connection it is given and leaves the transaction to that connection's
 owner, so the write set persists or vanishes as a whole.
 
 The run: ``run_recovery`` archives the rows it is about to replace, then
-validates, writes and records the whole set in one transaction.
+validates, writes and records the whole set in one transaction. Its ledger rows
+stay unpublished until ``publish_revision``, called after that commit returned,
+stamps them: only then may an as-of reader use the recovered rows.
 
 Spec: docs/superpowers/specs/2026-11-05-feat-option-001-chain-collector-recovery.md
 (Design 5 and "Bounded operational recovery and capacity").
@@ -1028,3 +1030,32 @@ def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
     log.info("recovery: run %s committed=%s rows=%d", run_id, result.committed,
              sum(result.rows_written.values()))
     return result
+
+
+def publish_revision(engine, *, ticker: str, snapshot_date: date,
+                     run_id: str) -> datetime:
+    """Publish one ticker's recorded revision; return its ``published_at``.
+
+    Call it once ``run_recovery`` has returned: the stamp is the server's clock
+    in a transaction of its own, so it is never before the recovery's commit.
+    A published revision keeps its stamp, which a retry returns. Without a
+    ledger row the step is a ``no_ledger_row`` Refusal.
+    """
+    key = "ticker = :t AND snapshot_date = :d AND run_id = :r"
+    params = {"t": ticker, "d": snapshot_date, "r": run_id}
+    with engine.begin() as conn:
+        published = conn.execute(
+            sqlalchemy.text(
+                "UPDATE options_partition_revisions "
+                f"SET published_at = clock_timestamp() WHERE {key} "
+                "AND published_at IS NULL RETURNING published_at"),
+            params).scalar_one_or_none()
+        if published is None:
+            published = conn.execute(
+                sqlalchemy.text("SELECT published_at "
+                                f"FROM options_partition_revisions WHERE {key}"),
+                params).scalar_one_or_none()
+    if published is None:
+        raise Refusal("no_ledger_row")
+    log.info("recovery: published %s %s run %s", ticker, snapshot_date, run_id)
+    return as_utc_instant(published)

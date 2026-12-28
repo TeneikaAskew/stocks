@@ -1,23 +1,32 @@
-"""Canonical JSON, content hashes and run identity of the options revision ledger.
+"""Canonical JSON, content hashes, run identity and as-of visibility of the
+options revision ledger.
 
 The canonical form is RFC 8785 style: UTF-8, keys sorted bytewise, no
 insignificant whitespace, NULL and NaN as ``null``, floats as their shortest
 round-trip ``repr``, a time as RFC 3339 UTC with microseconds (a naive one is
 UTC), a date as ``YYYY-MM-DD`` and bytes as lowercase hex. A value with no such
 form raises rather than being coerced.
+
+``revision_visible`` tells an as-of reader whether a partition's stored rows
+were published by its clock. Current reads consult no ledger.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
+import sqlalchemy
 
 from lib.eastern_time import as_utc_instant, localize_assuming_utc
+
+log = logging.getLogger(__name__)
 
 #: What ``run_id`` leaves out of the run header: the run's own outputs, so that
 #: a retry with the same inputs is the same run.
@@ -167,3 +176,58 @@ def content_hash_for_row(row: Mapping[str, Any], pk_cols: Sequence[str],
     content = {col: value for col, value in typed_row(row, sqltypes).items()
                if col not in HASH_EXCLUDED_COLUMNS}
     return row_content_sha256(content, pk_cols)
+
+
+# ── as-of visibility ──────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Visibility:
+    """Whether an as-of reader may use a partition, and why not when it may not.
+
+    Read ``visible``: the object itself is always truthy.
+    """
+
+    visible: bool
+    reason: str | None
+
+    @classmethod
+    def ok(cls) -> Visibility:
+        return cls(True, None)
+
+    @classmethod
+    def unavailable(cls, reason: str) -> Visibility:
+        return cls(False, reason)
+
+
+def revision_visible(conn, ticker: str, snapshot_date: date,
+                     as_of: datetime) -> Visibility:
+    """Whether the partition's stored rows were published at *as_of*.
+
+    The ledger records repairs only, so a partition without a row is visible.
+    A repaired one is visible from its ``published_at`` on. A ledger that
+    cannot be read makes the partition unavailable; on a real connection the
+    failed statement has then also aborted the caller's transaction. A naive
+    *as_of* raises ValueError.
+    """
+    as_of = as_utc_instant(as_of)
+    try:
+        rows = conn.execute(
+            sqlalchemy.text(
+                "SELECT run_id, published_at FROM options_partition_revisions "
+                "WHERE ticker = :t AND snapshot_date = :d"),
+            {"t": ticker, "d": snapshot_date}).all()
+    except Exception:  # any failure to read hides the partition, never shows it
+        log.error("options_revisions: ledger unreadable for %s %s",
+                  ticker, snapshot_date)
+        return Visibility.unavailable("ledger_unreadable")
+    if not rows:
+        return Visibility.ok()
+    published = [published_at for _, published_at in rows]
+    if None in published:
+        return Visibility.unavailable("unpublished")
+    if len(published) > 1:
+        return Visibility.unavailable("conflicting_ledger")
+    if as_of < as_utc_instant(published[0]):
+        return Visibility.unavailable("before_publication")
+    return Visibility.ok()

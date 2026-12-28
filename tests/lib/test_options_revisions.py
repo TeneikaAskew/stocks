@@ -10,11 +10,13 @@ import pytest
 from lib.options_revisions import (
     HASH_EXCLUDED_COLUMNS,
     RUN_HEADER_EXCLUDED,
+    Visibility,
     canonical_json,
     content_hash_for_row,
     manifest_sha256,
     partition_content_sha256,
     pk_json,
+    revision_visible,
     row_content_sha256,
     run_id_for,
     sha256_hex,
@@ -223,3 +225,19 @@ def test_content_hash_ignores_keys_and_bookkeeping_but_no_other_column():
     assert content_hash({"id": 2, "inserted_at": later, "updated_at": None}) == (
         content_hash({}))
     assert content_hash({"total_vex": 6}) != content_hash({})
+
+
+def test_revision_visible_rejects_naive_as_of():
+    class Untouched:
+        def execute(self, *args):
+            raise AssertionError("the clock must be checked before the ledger")
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        revision_visible(Untouched(), "SPY", date(2026, 10, 8),
+                         datetime(2026, 12, 28, 12, 0))
+
+
+def test_visibility_carries_its_reason():
+    assert Visibility.ok() == Visibility(True, None)
+    hidden = Visibility.unavailable("unpublished")
+    assert (hidden.visible, hidden.reason) == (False, "unpublished")
