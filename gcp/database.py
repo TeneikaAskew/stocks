@@ -956,7 +956,7 @@ def bulk_copy_upsert(
         return upserted
     except (ReplayWriteRefused, ReplayConfigError):
         try: raw_conn.rollback()
-        except Exception: pass  # cleanup — original error already propagated
+        except Exception: pass  # cleanup: the original error already propagated
         raise
     except Exception as e:
         try: raw_conn.rollback()
