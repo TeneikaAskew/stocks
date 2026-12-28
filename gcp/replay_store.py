@@ -219,6 +219,10 @@ _CREATE_MODIFIERS = frozenset({
     'unique', 'recursive', 'trusted', 'procedural', 'default', 'constraint',
 })
 _TEMP_WORDS = frozenset({'temp', 'temporary'})
+# The transaction control a statement's first keyword makes (ROLLBACK TO
+# SAVEPOINT counted as a rollback: the fence then forgets more, never less).
+_TRANSACTION_EVENTS = {'begin': 'begin', 'start': 'begin', 'commit': 'commit', 'end': 'commit',
+                       'rollback': 'rollback', 'abort': 'rollback'}
 
 
 def _tokens(sql: str) -> list[tuple[str, str]]:
@@ -308,12 +312,16 @@ class _Unclassifiable(Exception):
 
 
 class _Classified:
-    __slots__ = ('targets', 'temp_created', 'temp_dropped')
+    __slots__ = ('targets', 'temp_created', 'temp_dropped', 'temp_commit_drop', 'events')
 
     def __init__(self):
         self.targets: list[str] = []
         self.temp_created: set[str] = set()
         self.temp_dropped: set[str] = set()
+        # Temporary tables created ON COMMIT DROP, gone at their commit.
+        self.temp_commit_drop: set[str] = set()
+        # Transaction control in statement order: 'begin', 'commit', 'rollback'.
+        self.events: list[str] = []
 
 
 def _name_at(toks, i) -> tuple[str, int]:
@@ -392,8 +400,15 @@ def _classify(sql: str) -> _Classified:
             raise _Unclassifiable
         if lead not in _READ_LEADS and lead not in _WRITE_LEADS:
             raise _Unclassifiable
+        if lead in _TRANSACTION_EVENTS:
+            result.events.append(_TRANSACTION_EVENTS[lead])
         _scan(stmt, result)
     return result
+
+
+def _on_commit_drop(toks, i) -> bool:
+    return any(_word(toks, k) == 'on' and _word(toks, k + 1) == 'commit'
+               and _word(toks, k + 2) == 'drop' for k in range(i, len(toks)))
 
 
 def _scan(t, result: _Classified) -> None:
@@ -484,6 +499,8 @@ def _scan(t, result: _Classified) -> None:
             result.targets.append(name)
             if obj == 'table' and words & _TEMP_WORDS:
                 result.temp_created.add(name)
+                if _on_commit_drop(t, j):
+                    result.temp_commit_drop.add(name)
         elif text in ('alter', 'drop') and prev is None:
             j = i + 1
             obj = _word(t, j)
@@ -528,6 +545,11 @@ def _check(sql: str, temp_tables, where: str) -> _Classified:
         found = _classify(sql)
     except _Unclassifiable:
         raise ReplayWriteRefused(sql, None, where) from None
+    if found.events and (found.temp_created
+                         or any(not _allowed(t, frozenset()) for t in found.targets)):
+        # One text that ends or opens a transaction and creates or writes a
+        # temporary table: which name exists when is not known here.
+        raise ReplayWriteRefused(sql, None, where)
     temps = set(temp_tables) | found.temp_created
     refused = tuple(t for t in found.targets if not _allowed(t, temps))
     if refused:
@@ -566,20 +588,26 @@ class _FencedCursor:
         object.__setattr__(self, '_replay_owner', owner)
 
     def execute(self, operation, *args, **kwargs):
-        self._replay_owner._replay_check(operation)
-        return self._replay_cursor.execute(operation, *args, **kwargs)
+        found = self._replay_owner._replay_check(operation)
+        out = self._replay_cursor.execute(operation, *args, **kwargs)
+        self._replay_owner._replay_ran(found)
+        return out
 
     def executemany(self, operation, *args, **kwargs):
-        self._replay_owner._replay_check(operation)
-        return self._replay_cursor.executemany(operation, *args, **kwargs)
+        found = self._replay_owner._replay_check(operation)
+        out = self._replay_cursor.executemany(operation, *args, **kwargs)
+        self._replay_owner._replay_ran(found)
+        return out
 
     def copy_from(self, file, table, *args, **kwargs):
         self._replay_owner._replay_check_target(str(table).lower(), 'copy_from')
         return self._replay_cursor.copy_from(file, table, *args, **kwargs)
 
     def copy_expert(self, sql, file, *args, **kwargs):
-        self._replay_owner._replay_check(sql)
-        return self._replay_cursor.copy_expert(sql, file, *args, **kwargs)
+        found = self._replay_owner._replay_check(sql)
+        out = self._replay_cursor.copy_expert(sql, file, *args, **kwargs)
+        self._replay_owner._replay_ran(found)
+        return out
 
     def __getattr__(self, name):
         return getattr(self._replay_cursor, name)
@@ -598,22 +626,78 @@ class _FencedCursor:
         return self._replay_cursor.__exit__(*exc)
 
 
+# Driver connection methods that run SQL, or end a transaction, without a
+# cursor (pg8000.dbapi.Connection's, pg8000.native's run, the two-phase
+# commit calls): refused on a fenced connection, whatever the statement.
+_CURSORLESS = frozenset({
+    'execute_simple', 'execute_unnamed', 'execute_named', 'prepare_statement',
+    'send_QUERY', 'send_PARSE', 'run',
+    'tpc_begin', 'tpc_prepare', 'tpc_commit', 'tpc_rollback', 'tpc_recover',
+})
+
+
+def _refuse_cursorless(name: str, *args, **kwargs):
+    statement = args[0] if args and isinstance(args[0], str) else ''
+    raise ReplayWriteRefused(f'{name}({statement!r})', None, 'driver')
+
+
 class _FencedConnection:
     """A driver connection whose cursors are fenced for `replay_run_id`. It
-    keeps the run id it was made with and tracks the temporary tables
-    created on it. Every other attribute reads and writes through to the
-    driver's object (pg8000's py_types and autocommit included)."""
+    keeps the run id it was made with and tracks the temporary tables that
+    exist on it: a name is allowed from the statement that creates it until
+    it is dropped, its transaction rolls back, or (ON COMMIT DROP) its
+    transaction commits. The driver's own ways of running SQL without a
+    cursor are refused. Every other attribute reads and writes through to
+    the driver's object (pg8000's py_types and autocommit included)."""
 
     def __init__(self, conn, run_id: str):
         object.__setattr__(self, '_replay_conn', conn)
         object.__setattr__(self, 'replay_run_id', run_id)
         object.__setattr__(self, '_replay_temp', set())
+        object.__setattr__(self, '_replay_txn_created', set())
+        object.__setattr__(self, '_replay_txn_commit_drop', set())
+        object.__setattr__(self, '_replay_block', False)
 
-    def _replay_check(self, operation) -> None:
+    def _replay_check(self, operation) -> _Classified:
         sql = operation if isinstance(operation, str) else str(operation)
-        found = _check(sql, frozenset(self._replay_temp), 'driver')
+        return _check(sql, frozenset(self._replay_temp), 'driver')
+
+    def _replay_ran(self, found: _Classified) -> None:
+        """The driver ran a checked statement: its temporary tables exist
+        now, and its transaction control takes effect."""
         self._replay_temp.update(found.temp_created)
         self._replay_temp.difference_update(found.temp_dropped - found.temp_created)
+        self._replay_txn_created.update(found.temp_created)
+        self._replay_txn_commit_drop.update(found.temp_commit_drop)
+        for event in found.events:
+            if event == 'begin':
+                object.__setattr__(self, '_replay_block', True)
+            else:
+                self._replay_end(committed=event == 'commit')
+        if getattr(self._replay_conn, 'autocommit', False) is True and not self._replay_block:
+            self._replay_end(committed=True)   # the statement was its own transaction
+
+    def _replay_end(self, committed: bool) -> None:
+        gone = self._replay_txn_commit_drop if committed else self._replay_txn_created
+        self._replay_temp.difference_update(gone)
+        self._replay_txn_created.clear()
+        self._replay_txn_commit_drop.clear()
+        object.__setattr__(self, '_replay_block', False)
+
+    def commit(self):
+        try:
+            out = self._replay_conn.commit()
+        except BaseException:
+            self._replay_end(committed=False)   # a failed commit rolls back
+            raise
+        self._replay_end(committed=True)
+        return out
+
+    def rollback(self):
+        try:
+            return self._replay_conn.rollback()
+        finally:
+            self._replay_end(committed=False)
 
     def _replay_check_target(self, target: str, statement: str) -> None:
         if not _allowed(target, frozenset(self._replay_temp)):
@@ -623,7 +707,10 @@ class _FencedConnection:
         return _FencedCursor(self._replay_conn.cursor(*args, **kwargs), self)
 
     def __getattr__(self, name):
-        return getattr(self._replay_conn, name)
+        found = getattr(self._replay_conn, name)
+        if name in _CURSORLESS:
+            return lambda *args, **kwargs: _refuse_cursorless(name, *args, **kwargs)
+        return found
 
     def __setattr__(self, name, value):
         setattr(self._replay_conn, name, value)

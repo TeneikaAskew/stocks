@@ -274,6 +274,127 @@ class _RecordingConnection:
     def commit(self):
         self.log.append(('commit', None))
 
+    def rollback(self):
+        self.log.append(('rollback', None))
+
+    # pg8000.dbapi.Connection runs a statement without a cursor too
+    def execute_simple(self, sql):
+        self.log.append(('execute_simple', sql))
+
+    def execute_unnamed(self, sql, vals=(), oids=(), stream=None):
+        self.log.append(('execute_unnamed', sql))
+
+    def execute_named(self, sql, *a, **k):
+        self.log.append(('execute_named', sql))
+
+    def prepare_statement(self, sql, *a, **k):
+        self.log.append(('prepare_statement', sql))
+
+    def send_QUERY(self, sql):
+        self.log.append(('send_QUERY', sql))
+
+    def send_PARSE(self, sql, *a, **k):
+        self.log.append(('send_PARSE', sql))
+
+    def run(self, sql, *a, **k):   # pg8000.native.Connection
+        self.log.append(('run', sql))
+
+    def tpc_commit(self, *a):
+        self.log.append(('tpc_commit', None))
+
+    def tpc_rollback(self, *a):
+        self.log.append(('tpc_rollback', None))
+
+
+LIVE_TEMP_ROW = "INSERT INTO strat_levels (ticker, as_of, level_name, price) VALUES ('SPY', now(), 'X', 1)"
+
+
+@pytest.mark.parametrize('end', ['commit', 'rollback', 'sql_commit', 'sql_rollback', 'autocommit'])
+def test_an_on_commit_drop_temp_name_is_not_held_past_its_transaction(end):
+    """A temporary table of a live name created ON COMMIT DROP is gone at
+    the end of its transaction, so the live name must not stay allowed
+    (the next INSERT INTO strat_levels would reach public.strat_levels)."""
+    from gcp.replay_store import ReplayWriteRefused, fence
+
+    raw = _RecordingConnection()
+    conn = fence(raw, 'wk-test')
+    if end == 'autocommit':
+        conn.autocommit = True
+    cur = conn.cursor()
+    cur.execute('CREATE TEMPORARY TABLE strat_levels (LIKE public.strat_levels) ON COMMIT DROP')
+    if end != 'autocommit':
+        cur.execute(LIVE_TEMP_ROW)   # the temporary table, inside its transaction
+    if end in ('commit', 'rollback'):
+        getattr(conn, end)()
+    elif end == 'sql_commit':
+        cur.execute('COMMIT')
+    elif end == 'sql_rollback':
+        cur.execute('ROLLBACK')
+    sent = len(raw.log)
+    with pytest.raises(ReplayWriteRefused) as caught:
+        cur.execute(LIVE_TEMP_ROW)
+    assert caught.value.targets == ('strat_levels',)
+    assert len(raw.log) == sent
+
+
+def test_a_temp_table_lives_with_its_session_and_dies_with_a_rollback():
+    from gcp.replay_store import ReplayWriteRefused, fence
+
+    raw = _RecordingConnection()
+    conn = fence(raw, 'wk-test')
+    cur = conn.cursor()
+    cur.execute('CREATE TEMP TABLE tmp_kept (a int)')
+    conn.commit()
+    cur.execute('INSERT INTO tmp_kept VALUES (1)')   # committed: the session keeps it
+    conn.rollback()
+    cur.execute('INSERT INTO tmp_kept VALUES (2)')   # created in an earlier transaction
+    cur.execute('CREATE TEMP TABLE tmp_undone (a int)')
+    conn.rollback()                                   # its creation is rolled back
+    with pytest.raises(ReplayWriteRefused):
+        cur.execute('INSERT INTO tmp_undone VALUES (1)')
+    cur.execute('CREATE TEMP TABLE tmp_kept_too (a int) ON COMMIT PRESERVE ROWS')
+    conn.commit()
+    cur.execute('INSERT INTO tmp_kept_too VALUES (1)')
+
+
+@pytest.mark.parametrize('method', ['execute_simple', 'execute_unnamed', 'execute_named',
+                                    'prepare_statement', 'send_QUERY', 'send_PARSE', 'run',
+                                    'tpc_commit', 'tpc_rollback'])
+def test_a_fenced_connection_refuses_the_drivers_cursorless_statements(method):
+    """pg8000's Connection runs SQL without a cursor (execute_simple,
+    execute_unnamed and the rest); on a fenced connection they are refused,
+    whatever the statement, before the driver sees it."""
+    from gcp.replay_store import ReplayWriteRefused, fence
+
+    raw = _RecordingConnection()
+    conn = fence(raw, 'wk-test')
+    with pytest.raises(ReplayWriteRefused) as caught:
+        getattr(conn, method)('DELETE FROM strat_levels')
+    assert caught.value.targets == () and method in caught.value.statement
+    assert raw.log == []
+    assert hasattr(conn, method)
+    raw.execute_simple('SELECT 1')   # the driver's own object is untouched
+    assert raw.log == [('execute_simple', 'SELECT 1')]
+    # A method the driver does not have is still missing behind the fence.
+    assert not hasattr(fence(_DriverConnection([]), 'wk-test'), method)
+
+
+def test_one_text_that_ends_a_transaction_and_writes_a_temp_name_is_refused():
+    from gcp.replay_store import ReplayWriteRefused, check_statement, fence
+
+    conn = fence(_RecordingConnection(), 'wk-test')
+    cur = conn.cursor()
+    cur.execute('CREATE TEMP TABLE tmp_x (a int) ON COMMIT DROP')
+    for sql in ('CREATE TEMP TABLE strat_levels (a int) ON COMMIT DROP; COMMIT; '
+                + LIVE_TEMP_ROW,
+                'INSERT INTO tmp_x VALUES (1); COMMIT; INSERT INTO tmp_x VALUES (2)',
+                'BEGIN; CREATE TEMP TABLE tmp_y (a int)'):
+        with pytest.raises(ReplayWriteRefused) as caught:
+            cur.execute(sql)
+        assert caught.value.targets == ()
+    # Transaction control beside writes into schema replay is not refused.
+    check_statement('INSERT INTO replay.strat_levels (ticker) VALUES (1); COMMIT')
+
 
 def test_fenced_cursor_refuses_before_the_driver():
     from gcp.replay_store import ReplayWriteRefused, fence

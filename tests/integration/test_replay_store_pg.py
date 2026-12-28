@@ -346,3 +346,44 @@ def test_drop_deletes_only_the_run(db_engine, monkeypatch):
             for run_id in runs:
                 for statement in replay_full_pull.DROP_STATEMENTS:
                     conn.execute(sqlalchemy.text(statement), {'r': run_id})
+
+
+def test_the_fence_on_a_real_driver_connection(db_engine):
+    """The fence on a pg8000 connection to the database: a temporary table
+    of a live name created ON COMMIT DROP is gone after the commit and the
+    live name is refused again, and the driver's cursorless execute is
+    refused; the live table is untouched."""
+    import pg8000.dbapi
+
+    from gcp.replay_store import ReplayWriteRefused, fence
+
+    row = ("INSERT INTO strat_levels (ticker, as_of, level_name, price) "
+           "VALUES ('SPY', now(), 'FENCE_TEST', 1)")
+    live = sqlalchemy.text("SELECT count(*) FROM public.strat_levels WHERE level_name = 'FENCE_TEST'")
+    with db_engine.connect() as c:
+        before = c.execute(live).scalar()
+    raw = pg8000.dbapi.connect(
+        user=os.environ['DB_USER'], password=os.environ['DB_PASS'], host=os.environ['DB_HOST'],
+        port=int(os.environ.get('DB_PORT', '5432')), database=os.environ['DB_NAME'])
+    conn = fence(raw, 'it-fence')
+    try:
+        cur = conn.cursor()
+        cur.execute('CREATE TEMPORARY TABLE strat_levels (LIKE public.strat_levels '
+                    'INCLUDING DEFAULTS) ON COMMIT DROP')
+        cur.execute(row)   # the temporary table, inside its transaction
+        cur.execute("SELECT count(*) FROM strat_levels WHERE level_name = 'FENCE_TEST'")
+        assert cur.fetchone()[0] == 1
+        conn.commit()
+        with pytest.raises(ReplayWriteRefused) as caught:
+            cur.execute(row)
+        assert caught.value.targets == ('strat_levels',)
+        conn.rollback()
+        with pytest.raises(ReplayWriteRefused):
+            conn.execute_simple("DELETE FROM strat_levels WHERE level_name = 'FENCE_TEST'")
+        with pytest.raises(ReplayWriteRefused):
+            conn.execute_unnamed(row)
+    finally:
+        conn.rollback()
+        conn.close()
+    with db_engine.connect() as c:
+        assert c.execute(live).scalar() == before
