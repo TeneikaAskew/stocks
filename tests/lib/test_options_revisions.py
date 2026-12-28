@@ -16,6 +16,7 @@ from lib.options_revisions import (
     row_content_sha256,
     run_id_for,
     sha256_hex,
+    typed_row,
 )
 
 
@@ -132,3 +133,68 @@ def test_run_id_is_stable_across_key_order():
     two = {"scope": {"tables": ["t"], "tickers": ["SPY"]}, "a": 1}
     assert run_id_for(one) == run_id_for(two) == sha256_hex(canonical_json(one))
     assert run_id_for(one) != run_id_for({**one, "a": 2})
+
+
+def test_typed_row_hashes_a_value_alike_whatever_type_carried_it():
+    sqltypes = {
+        "strike": "DOUBLE PRECISION", "level_strike": "NUMERIC(12, 4)",
+        "volume": "BIGINT", "expiration": "DATE", "snapshot_ts": "TIMESTAMP",
+        "is_inside": "BOOLEAN", "ticker": "VARCHAR(10)", "iv": "REAL",
+    }
+    read = {
+        "strike": 665.0, "level_strike": Decimal("665.0000"), "volume": 250,
+        "expiration": date(2026, 10, 9),
+        "snapshot_ts": datetime(2026, 10, 8, 23, 0, tzinfo=timezone.utc),
+        "is_inside": True, "ticker": "SPY", "iv": None,
+    }
+    produced = {
+        "strike": 665, "level_strike": 665.0, "volume": np.float64(250.0),
+        "expiration": "2026-10-09",
+        "snapshot_ts": pd.Timestamp("2026-10-08T19:00:00-04:00"),
+        "is_inside": np.bool_(True), "ticker": np.str_("SPY"),
+        "iv": float("nan"),
+    }
+
+    assert typed_row(read, sqltypes) == typed_row(produced, sqltypes) == {
+        "strike": 665.0, "level_strike": 665.0, "volume": 250,
+        "expiration": date(2026, 10, 9),
+        "snapshot_ts": datetime(2026, 10, 8, 23, 0, tzinfo=timezone.utc),
+        "is_inside": True, "ticker": "SPY", "iv": None,
+    }
+    assert row_content_sha256(typed_row(read, sqltypes), ["ticker"]) == (
+        row_content_sha256(typed_row(produced, sqltypes), ["ticker"]))
+    # Without the types an int and a float of one value hash apart.
+    assert row_content_sha256({"strike": 665}, []) != (
+        row_content_sha256({"strike": 665.0}, []))
+
+
+@pytest.mark.parametrize("missing", [
+    None, float("nan"), np.float64("nan"), pd.NaT, pd.NA, Decimal("NaN")])
+@pytest.mark.parametrize("sqltype", [
+    "DOUBLE PRECISION", "INTEGER", "TIMESTAMP", "DATE", "BOOLEAN", "TEXT"])
+def test_typed_row_missing_values_are_none(sqltype, missing):
+    assert typed_row({"c": missing}, {"c": sqltype}) == {"c": None}
+
+
+def test_typed_row_reads_a_naive_timestamp_as_utc():
+    typed = typed_row({"ts": datetime(2026, 10, 9, 13, 30)},
+                      {"ts": "TIMESTAMP WITH TIME ZONE"})
+
+    assert typed["ts"].utcoffset() == timedelta(0)
+    assert typed["ts"] == datetime(2026, 10, 9, 13, 30, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("value, sqltype", [
+    (1.5, "INTEGER"),
+    ("yes", "BOOLEAN"),
+    (datetime(2026, 10, 9, 13, 30), "DATE"),
+    ("n/a", "DOUBLE PRECISION"),
+])
+def test_typed_row_refuses_a_value_its_column_cannot_hold(value, sqltype):
+    with pytest.raises(ValueError):
+        typed_row({"c": value}, {"c": sqltype})
+
+
+def test_typed_row_refuses_a_column_without_a_type():
+    with pytest.raises(KeyError):
+        typed_row({"surprise": 1}, {"strike": "DOUBLE PRECISION"})

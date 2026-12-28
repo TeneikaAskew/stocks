@@ -112,3 +112,44 @@ def run_id_for(header: Mapping[str, Any]) -> str:
 def pk_json(row: Mapping[str, Any], pk_cols: Sequence[str]) -> str:
     """The key of a row as ``[name, value]`` pairs, in the order given."""
     return canonical_json([[col, row[col]] for col in pk_cols]).decode("utf-8")
+
+
+_FLOAT_TYPES = frozenset({"DOUBLE PRECISION", "NUMERIC", "REAL", "FLOAT"})
+_INTEGER_TYPES = frozenset({"INTEGER", "BIGINT", "SMALLINT"})
+
+
+def _typed(value: Any, sqltype: str) -> Any:
+    if value is None or (pd.api.types.is_scalar(value) and pd.isna(value)):
+        return None
+    base = sqltype.split("(")[0].strip()
+    if base in _FLOAT_TYPES:
+        return float(value)
+    if base in _INTEGER_TYPES:
+        if int(value) != value:
+            raise ValueError(f"not a whole number for {sqltype}")
+        return int(value)
+    if base == "BOOLEAN":
+        if value not in (True, False):
+            raise ValueError(f"not a truth value for {sqltype}")
+        return bool(value)
+    if base.startswith("TIMESTAMP"):
+        instant = pd.Timestamp(value).to_pydatetime()
+        return (localize_assuming_utc(instant) if instant.tzinfo is None
+                else as_utc_instant(instant))
+    if base == "DATE":
+        day = pd.Timestamp(value)
+        if day.tzinfo is not None or day != day.normalize():
+            raise ValueError(f"not a calendar date for {sqltype}")
+        return day.date()
+    return str(value)
+
+
+def typed_row(row: Mapping[str, Any], sqltypes: Mapping[str, str]) -> dict:
+    """*row* with each value as the one Python type its SQL column stands for.
+
+    *sqltypes* maps each column to its type's upper-case SQL name. Every row
+    that is hashed goes through here first: the same value arrives as an int, a
+    float, a Decimal or a string depending on who read it, and those hash apart.
+    A missing value is None, and a naive timestamp is UTC.
+    """
+    return {col: _typed(value, sqltypes[col]) for col, value in row.items()}
