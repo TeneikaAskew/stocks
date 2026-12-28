@@ -532,7 +532,9 @@ async def run_insight_pipeline(
     similar: list[JournalRef] = []
     if query_embedding:
         try:
-            similar = retrieve_similar_journal(ticker, query_embedding, k=5)
+            # A replay instant bounds the memory (FEAT-REPLAY-001 D8).
+            similar = retrieve_similar_journal(ticker, query_embedding, k=5, as_of=(
+                as_of if isinstance(as_of, datetime) else None))
         except Exception as e:
             logger.warning("similar-journal lookup failed: %s", e)
 

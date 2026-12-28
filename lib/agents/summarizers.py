@@ -1691,7 +1691,15 @@ def summarize_catalysts(
 
     All four merged, deduped by (kind, date, name), sorted by date,
     capped at 8 entries (was 5 — news + SEC need more headroom).
+
+    When `as_of` is an instant (a datetime; FEAT-REPLAY-001 D8), the news
+    window ends at the instant itself, not the instant plus 23 hours 59
+    minutes, and an 8-K dated the instant's Eastern session day is left out
+    (sec_filings holds a date and no time, so it cannot be placed before or
+    after the instant). With `as_of` None or a date, every statement and
+    parameter is as before.
     """
+    instant = as_of if isinstance(as_of, datetime) else None
     today = as_of or datetime.now(timezone.utc).date()
     end = today + timedelta(days=lookahead_days)
     news_start = today - timedelta(days=news_lookback_days)
@@ -1720,36 +1728,49 @@ def summarize_catalysts(
 
     # Catalyst-tagged news. Topics are stored as TEXT[] of AV's
     # snake_case slugs. Filter to high-conviction articles only.
+    news_end = (
+        "  AND published_ts < CAST(:as_of AS timestamptz) " if instant is not None
+        else "  AND published_ts <= CAST(:end AS timestamptz) + INTERVAL '23 hours 59 minutes' "
+    )
     news_sql = (
         "SELECT published_ts, title, topics, relevance_score, "
         "       overall_sentiment_score, overall_sentiment_label "
         "FROM news_sentiment "
         "WHERE ticker = :ticker "
         "  AND published_ts >= CAST(:start AS timestamptz) "
-        "  AND published_ts <= CAST(:end AS timestamptz) + INTERVAL '23 hours 59 minutes' "
+        + news_end +
         "  AND relevance_score >= 0.7 "
         "  AND topics && ARRAY['mergers_and_acquisitions','earnings','ipo','economy_monetary']::TEXT[] "
         "ORDER BY published_ts DESC LIMIT 6"
     )
-    news_df = _query(
-        news_sql,
-        {"ticker": ticker.upper(), "start": str(news_start), "end": str(today)},
-    )
+    news_params = {"ticker": ticker.upper(), "start": str(news_start)}
+    if instant is not None:
+        news_params["as_of"] = instant
+    else:
+        news_params["end"] = str(today)
+    news_df = _query(news_sql, news_params)
 
+    sec_end = (
+        "  AND filing_date < CAST(:session AS date) " if instant is not None
+        else "  AND filing_date <= CAST(:end AS date) "
+    )
     sec_sql = (
         "SELECT filing_date, form, items "
         "FROM sec_filings "
         "WHERE ticker = :ticker "
         "  AND form = '8-K' "
         "  AND filing_date >= CAST(:start AS date) "
-        "  AND filing_date <= CAST(:end AS date) "
+        + sec_end +
         "  AND items && ARRAY['1.01','2.01','5.02','7.01','8.01']::TEXT[] "
         "ORDER BY filing_date DESC LIMIT 5"
     )
-    sec_df = _query(
-        sec_sql,
-        {"ticker": ticker.upper(), "start": str(sec_start), "end": str(today)},
-    )
+    sec_params = {"ticker": ticker.upper(), "start": str(sec_start)}
+    if instant is not None:
+        from lib.eastern_time import market_date  # noqa: PLC0415
+        sec_params["session"] = str(market_date(instant))
+    else:
+        sec_params["end"] = str(today)
+    sec_df = _query(sec_sql, sec_params)
 
     out: list[dict] = []
     if econ_df is not None and not econ_df.empty:
@@ -1973,12 +1994,18 @@ def summarize_news_sentiment(
 
 
 def retrieve_similar_journal(
-    ticker: str, query_embedding: list[float], k: int = 5
+    ticker: str, query_embedding: list[float], k: int = 5, *,
+    as_of: Optional[datetime] = None,
 ) -> list[JournalRef]:
     """Find journal entries whose embedding is closest to the query.
 
     Uses pgvector cosine distance (`<=>`). Returns `JournalRef` objects
     (not raw rows) so downstream agents receive typed data.
+
+    With `as_of` (an instant; FEAT-REPLAY-001 D8) only entries whose exit_ts
+    and created_at are before it are read: a replay of a morning must not
+    learn the return_pct of a trade closed after it. Without it the statement
+    is as before.
     """
     if not query_embedding or len(query_embedding) == 0:
         return []
@@ -1998,10 +2025,15 @@ def retrieve_similar_journal(
         # the GLOBAL insights reflection — only owner-less (legacy/system) rows
         # feed the cross-user memory. Per-user insights are a separate follow-up.
         "WHERE embedding IS NOT NULL AND ticker = :ticker AND user_email IS NULL "
-        "ORDER BY embedding <=> CAST(:vec AS vector) ASC "
+        + ("AND exit_ts < CAST(:as_of AS timestamptz) "
+           "AND created_at < CAST(:as_of AS timestamptz) " if as_of is not None else "")
+        + "ORDER BY embedding <=> CAST(:vec AS vector) ASC "
         "LIMIT :k"
     )
-    df = _query_strict(sql, {"vec": vec_literal, "ticker": ticker.upper(), "k": k})
+    params = {"vec": vec_literal, "ticker": ticker.upper(), "k": k}
+    if as_of is not None:
+        params["as_of"] = as_of
+    df = _query_strict(sql, params)
     if df.empty:
         return []
     out: list[JournalRef] = []
