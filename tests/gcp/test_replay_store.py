@@ -306,6 +306,36 @@ def test_copy_from_names_one_quoted_table():
     assert [e for e in raw.log if e[0] == 'copy_from'] == [('copy_from', 'tmp_x'), ('copy_from', 'TMP_Y')]
 
 
+def test_each_statement_of_a_text_sees_only_the_temp_tables_that_exist_then():
+    """The statements of one text run in order: a temporary table exists from
+    the statement that creates it until the one that drops it."""
+    from gcp.replay_store import ReplayWriteRefused, check_statement, fence
+
+    for sql, temps in (
+            ('DELETE FROM market_data_intraday; CREATE TEMP TABLE market_data_intraday (id int)', ()),
+            ('CREATE TEMP TABLE x (id int); DROP TABLE x; INSERT INTO x VALUES (1)', ()),
+            ('DROP TABLE x; INSERT INTO x VALUES (1)', ('x',)),
+            ('INSERT INTO y VALUES (1); CREATE TEMP TABLE y AS SELECT 1 AS a', ()),
+    ):
+        with pytest.raises(ReplayWriteRefused) as caught:
+            check_statement(sql, temp_tables=frozenset(temps))
+        assert caught.value.targets and set(caught.value.targets) <= {'market_data_intraday', 'x', 'y'}
+    assert check_statement('CREATE TEMP TABLE x (id int); INSERT INTO x VALUES (1)') == {'x'}
+    assert check_statement('DROP TABLE x; CREATE TEMP TABLE x (a int); INSERT INTO x VALUES (1)',
+                           temp_tables=frozenset({'x'})) == {'x'}
+    assert check_statement('DROP TABLE x', temp_tables=frozenset({'x'})) == frozenset()
+
+    raw = _RecordingConnection()
+    conn = fence(raw, 'wk-test')
+    conn.cursor().execute('CREATE TEMP TABLE a (i int); CREATE TEMP TABLE b (i int); DROP TABLE a')
+    with pytest.raises(ReplayWriteRefused):
+        conn.cursor().execute('INSERT INTO a VALUES (1)')
+    conn.cursor().execute('INSERT INTO b VALUES (1)')
+    # a text that opens or ends a transaction and touches a temporary name stays refused
+    with pytest.raises(ReplayWriteRefused):
+        conn.cursor().execute('INSERT INTO b VALUES (2); COMMIT')
+
+
 def test_check_statement():
     from gcp.replay_store import ReplayWriteRefused, check_statement
 

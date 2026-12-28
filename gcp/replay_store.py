@@ -409,18 +409,32 @@ def _lead(stmt) -> Optional[str]:
     return None
 
 
-def _classify(sql: str) -> _Classified:
-    toks = _tokens(sql)
-    result = _Classified()
-    for stmt in _statements(toks):
+def _classify_each(sql: str) -> list[_Classified]:
+    """One _Classified for each statement of the text, in order."""
+    out = []
+    for stmt in _statements(_tokens(sql)):
         lead = _lead(stmt)
         if lead is None or lead in _UNCLASSIFIABLE_LEADS:
             raise _Unclassifiable
         if lead not in _READ_LEADS and lead not in _WRITE_LEADS:
             raise _Unclassifiable
+        result = _Classified()
         if lead in _TRANSACTION_EVENTS:
             result.events.append(_TRANSACTION_EVENTS[lead])
         _scan(stmt, result)
+        out.append(result)
+    return out
+
+
+def _classify(sql: str) -> _Classified:
+    """Every statement of the text taken together (write_targets)."""
+    result = _Classified()
+    for part in _classify_each(sql):
+        result.targets.extend(part.targets)
+        result.temp_created |= part.temp_created
+        result.temp_dropped |= part.temp_dropped
+        result.temp_commit_drop |= part.temp_commit_drop
+        result.events.extend(part.events)
     return result
 
 
@@ -559,19 +573,40 @@ def _allowed(target: str, temp_tables) -> bool:
 
 
 def _check(sql: str, temp_tables, where: str) -> _Classified:
+    """Refuse the text unless every statement, in order, writes only
+    replay.<name>, pg_temp.<name> or a temporary table that exists when it
+    runs: one created by an earlier statement (or the statement itself)
+    and not dropped since. Returns the text's net effect: the temporary
+    tables it leaves created (those of them ON COMMIT DROP) and dropped."""
     try:
-        found = _classify(sql)
+        parts = _classify_each(sql)
     except _Unclassifiable:
         raise ReplayWriteRefused(sql, None, where) from None
-    if found.events and (found.temp_created
-                         or any(not _allowed(t, frozenset()) for t in found.targets)):
+    targets = [t for part in parts for t in part.targets]
+    events = [e for part in parts for e in part.events]
+    if events and (any(part.temp_created for part in parts)
+                   or any(not _allowed(t, frozenset()) for t in targets)):
         # One text that ends or opens a transaction and creates or writes a
         # temporary table: which name exists when is not known here.
         raise ReplayWriteRefused(sql, None, where)
-    temps = set(temp_tables) | found.temp_created
-    refused = tuple(t for t in found.targets if not _allowed(t, temps))
+    before = set(temp_tables)
+    temps, created, commit_drop = set(before), set(), set()
+    refused: list[str] = []
+    for part in parts:
+        here = temps | part.temp_created
+        refused.extend(t for t in part.targets if not _allowed(t, here) and t not in refused)
+        gone = part.temp_dropped - part.temp_created
+        temps = (temps | part.temp_created) - gone
+        created = (created | part.temp_created) - gone
+        commit_drop = ((commit_drop - part.temp_created) | part.temp_commit_drop) - gone
     if refused:
-        raise ReplayWriteRefused(sql, refused, where)
+        raise ReplayWriteRefused(sql, tuple(refused), where)
+    found = _Classified()
+    found.targets = targets
+    found.events = events
+    found.temp_created = created & temps
+    found.temp_dropped = before - temps
+    found.temp_commit_drop = commit_drop & temps
     return found
 
 
