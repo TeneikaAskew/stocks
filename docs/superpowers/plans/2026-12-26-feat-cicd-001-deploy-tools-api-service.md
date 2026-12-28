@@ -2,7 +2,7 @@
 feat_id: FEAT-CICD-001
 spec: docs/superpowers/specs/2026-12-26-feat-cicd-001-deploy-tools-api-service.md
 branch: fix/feat-cicd-001-deploy-tools-api-service
-pr: null
+pr: 2275
 status: ready
 ---
 
