@@ -18,6 +18,11 @@ validates, writes and records the whole set in one transaction. Its ledger rows
 stay unpublished until ``publish_revision``, called after that commit returned,
 stamps them: only then may an as-of reader use the recovered rows.
 
+The marker: with ``mark_unavailable`` the run is for a source date whose capture
+holds one side only. It writes one valueless ``gamma_levels_eod`` row, so the
+feature builders find the date without context instead of taking an older one,
+and nothing else but the ledger. The next both-sided recovery deletes it.
+
 The evidence: ``export_manifest`` uploads a run's header and manifest, and
 ``verify_ledger_row`` checks a recorded partition from the database and the
 archived bytes alone, whichever process ran it.
@@ -53,6 +58,7 @@ from gcp.database import _REFLECTED_TABLES, upsert_dataframe_on
 from gcp.fetchers.fetch_av_historical_options import (
     AV_BASE_URL,
     CollectorRefusal,
+    IncompleteChainError,
     _normalize_av_response,
     refuse_differing_duplicates,
     require_both_sides,
@@ -76,7 +82,7 @@ from lib.api_client import request_failure_reason
 from lib.eastern_time import as_utc_instant, utc_now
 from lib.features.experimental.options_derived import build_materialized
 from lib.features.flow_direction import compute_daily_greeks_frame
-from lib.gamma import SIDES_EMPTY, total_vex
+from lib.gamma import SIDES_CALLS_ONLY, SIDES_EMPTY, SIDES_PUTS_ONLY, total_vex
 from lib.options_greeks import get_rate_and_yield
 from lib.options_revisions import (
     HASH_EXCLUDED_COLUMNS,
@@ -126,6 +132,18 @@ MODEL_RULES = {
     **{f"strat_features_{label}": "strat_data_builder._add_context"
        for label, _ in TF_LIST},
 }
+
+#: The ``level_kind`` of an unavailable date marker. The nightly builder never
+#: writes it, so a rebuild cannot overwrite a marker.
+MARKER_LEVEL_KIND = "unavailable"
+
+#: ``MODEL_RULES`` for a marker, which no builder computes.
+MARKER_RULE = "options_chain_recovery.marker_rows"
+
+#: The value columns of ``gamma_levels_eod``, all NULL in a marker.
+_LEVEL_CONTEXT = (
+    "gex", "net_gamma", "score", "regime", "total_gex", "gamma_balance_price",
+    "gamma_flip", "spot_estimate", "spot_method", "n_strikes_in_window")
 
 #: The stored rows a capture replaces. The date's REALTIME rows, and those of
 #: another source, are not its own.
@@ -361,7 +379,17 @@ def _require_lossless(raw: pd.DataFrame, frame: pd.DataFrame) -> None:
             raise Refusal("lossy_normalisation")
 
 
-def _chain_frame(capture: SourceCapture) -> pd.DataFrame:
+def _one_sided(frame: pd.DataFrame) -> bool:
+    """Whether the chain holds only calls or only puts."""
+    try:
+        require_both_sides(frame)
+    except IncompleteChainError as exc:
+        return exc.sides in (SIDES_CALLS_ONLY, SIDES_PUTS_ONLY)
+    return False
+
+
+def _chain_frame(capture: SourceCapture, *,
+                 allow_one_sided: bool = False) -> pd.DataFrame:
     """One capture as the rows of ``etf_options_snapshots``."""
     if sha256_hex(capture.body) != capture.body_sha256:
         raise Refusal("source_hash_mismatch")
@@ -382,15 +410,22 @@ def _chain_frame(capture: SourceCapture) -> pd.DataFrame:
     try:
         frame = refuse_differing_duplicates(
             frame, _KEY_COLS["etf_options_snapshots"])
-        require_both_sides(frame)
+        if not (allow_one_sided and _one_sided(frame)):
+            require_both_sides(frame)
     except CollectorRefusal as exc:
         raise Refusal(exc.reason, sides=getattr(exc, "sides", None)) from exc
     return frame
 
 
-def validate_captures(captures: Sequence[SourceCapture]) -> list[pd.DataFrame]:
-    """Each capture's chain, in the order given; any defect is a Refusal."""
-    return [_chain_frame(capture) for capture in captures]
+def validate_captures(captures: Sequence[SourceCapture], *,
+                      allow_one_sided: bool = False) -> list[pd.DataFrame]:
+    """Each capture's chain, in the order given; any defect is a Refusal.
+
+    With *allow_one_sided* a chain of only calls or only puts is no defect. One
+    without any contract still is: it has no strike to key a marker by.
+    """
+    return [_chain_frame(capture, allow_one_sided=allow_one_sided)
+            for capture in captures]
 
 
 def _require_plausible_rates(rates: tuple[float, float]) -> None:
@@ -548,10 +583,56 @@ def _write_snapshots(conn: Connection, scope: RunScope,
                for chain in chains.values())
 
 
+def marker_rows(ticker: str, snapshot_date: date,
+                frames: Sequence[pd.DataFrame]) -> list[dict]:
+    """The ``gamma_levels_eod`` row that marks the date unavailable, keyed to
+    the lowest strike of the ticker's *frames*. Every value is None, never 0."""
+    return [{
+        "ticker": ticker,
+        "snapshot_date": snapshot_date,
+        "level_kind": MARKER_LEVEL_KIND,
+        "level_strike": min(float(frame["strike"].min()) for frame in frames),
+        "tags": "unavailable_marker",
+        **dict.fromkeys(_LEVEL_CONTEXT),
+    }]
+
+
+def _delete_markers(conn: Connection, scope: RunScope) -> None:
+    condition, params = _partition("gamma_levels_eod", scope)
+    conn.execute(
+        sqlalchemy.text(f"DELETE FROM gamma_levels_eod WHERE {condition} "
+                        "AND level_kind = :kind"),
+        {**params, "kind": MARKER_LEVEL_KIND})
+
+
+def _write_markers(conn: Connection, scope: RunScope,
+                   chains: Mapping[str, pd.DataFrame]) -> int:
+    """Mark the scope's partitions, an earlier marker replaced.
+
+    A partition with any other level row is refused: the loaders take a date's
+    context from whichever of its rows comes first, so a marker beside a level
+    might not block the date.
+    """
+    _delete_markers(conn, scope)
+    condition, params = _partition("gamma_levels_eod", scope)
+    if conn.execute(
+            sqlalchemy.text("SELECT EXISTS (SELECT 1 FROM gamma_levels_eod "
+                            f"WHERE {condition})"), params).scalar_one():
+        raise Refusal("marker_beside_levels")
+    rows = [row for ticker, chain in chains.items()
+            for row in marker_rows(ticker, scope.source_date, [chain])]
+    return _upsert_known_columns(conn, pd.DataFrame(rows), "gamma_levels_eod")
+
+
 def _write_gamma_levels(conn: Connection, scope: RunScope,
                         levels: Mapping[str, pd.DataFrame]) -> int:
     """Replace the builder's level rows: a level that moved is a new key, so
-    an upsert alone would leave the old one behind."""
+    an upsert alone would leave the old one behind.
+
+    A marker goes first. The feature writers read these rows next, and would
+    take the date's context from it if it were still there.
+    """
+    _delete_markers(conn, scope)
     written = 0
     for ticker, frame in levels.items():
         conn.execute(
@@ -723,6 +804,28 @@ def plan_write_set(conn: Connection, scope: RunScope,
             _write_features, scope=scope, tf_label=label, tf_arg=arg,
             load_inputs=load_inputs) for label, arg in TF_LIST},
     }
+    return _table_writes(scope, writers)
+
+
+def plan_markers(scope: RunScope,
+                 frames: Sequence[pd.DataFrame]) -> list[TableWrite]:
+    """The write set of a run that only marks its partitions unavailable.
+
+    Every table stays in the plan, so the manifest records its rows as
+    ``no_op``; only the ``gamma_levels_eod`` writer writes. No rate is needed,
+    as nothing is computed.
+    """
+    chains = _frames_by_ticker(scope, frames)
+    writers: dict[str, Callable[[Connection], int]] = {
+        **dict.fromkeys(WRITE_SET, lambda c: 0),
+        "gamma_levels_eod": lambda c: _write_markers(c, scope, chains),
+    }
+    return _table_writes(scope, writers)
+
+
+def _table_writes(scope: RunScope,
+                  writers: Mapping[str, Callable[[Connection], int]]
+                  ) -> list[TableWrite]:
     plan = []
     for table in WRITE_SET:
         scope_sql, params = _scope_select(table, scope)
@@ -866,6 +969,12 @@ def _ticker_of(key: str) -> str:
     return dict(json.loads(key))["ticker"]
 
 
+def _model_rule(table: str, key: str) -> str:
+    if dict(json.loads(key)).get("level_kind") == MARKER_LEVEL_KIND:
+        return MARKER_RULE
+    return MODEL_RULES[table]
+
+
 def _build_manifest(run_id: str, header: Mapping[str, Any],
                     before: _Hashes, after: _Hashes) -> list[dict]:
     """One entry per key that was or is stored, by table and key."""
@@ -888,7 +997,7 @@ def _build_manifest(run_id: str, header: Mapping[str, Any],
                 "source_identity": source,
                 "pipeline": f"{pipeline['module_path']}@{pipeline['git_commit']}",
                 "configuration_sha256": header["configuration_sha256"],
-                "model_rule": MODEL_RULES[table],
+                "model_rule": _model_rule(table, key),
                 "artifact_sha256": source["body_sha256"],
                 "code_identity": header["code_identity"],
             })
@@ -1025,6 +1134,7 @@ def _sqlstate(exc: sqlalchemy.exc.StatementError) -> str | None:
 
 def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
                  header: Mapping[str, Any], commit: bool,
+                 mark_unavailable: bool = False,
                  after_validate: Callable[[], None] | None = None,
                  archive: Callable[[str, str], object] = _archive_to_gcs,
                  clock: Callable[[], datetime] = utc_now) -> RecoveryResult:
@@ -1034,19 +1144,31 @@ def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
     Without *commit* the same transaction runs and is rolled back. A run the
     ledger already holds writes nothing: while its rows are the stored ones it
     returns ``committed=False`` with no ``rows_written``, else it is a Refusal.
-    *after_validate* runs between the validation and the writes. A failed
-    statement is a ``database_error`` Refusal, without the driver's text.
+    *after_validate* runs between the validation and the writes.
+
+    With *mark_unavailable* the captures are one-sided chains, and the run
+    writes their dates' unavailable markers and the ledger, nothing else. A
+    both-sided chain is then a Refusal: a marker must not shadow a usable one.
+
+    A failed statement is a ``database_error`` Refusal, without the driver's
+    text.
     """
     inputs = _header_inputs(scope, captures)
     if inputs != {name: header[name] for name in inputs}:
         raise Refusal("header_mismatch")
     run_id = run_id_for(header)
-    frames = validate_captures(captures)
-    rates = validate_rates(scope.source_date)
+    if mark_unavailable:
+        frames = validate_captures(captures, allow_one_sided=True)
+        if not all(map(_one_sided, frames)):
+            raise Refusal("marker_for_complete_chain")
+    else:
+        frames = validate_captures(captures)
+        rates = validate_rates(scope.source_date)
     database_error = None
     try:
         with engine.connect() as conn:
-            plan = plan_write_set(conn, scope, frames, rates)
+            plan = (plan_markers(scope, frames) if mark_unavailable
+                    else plan_write_set(conn, scope, frames, rates))
             backup = _archive_pre_write(conn, scope, plan, run_id, archive)
             transaction = conn.begin()
             try:
@@ -1159,7 +1281,8 @@ class VerifyReport:
     - ``live_rows_match``: the rows stored now, in every table of the write set,
       are the recorded ones. A later writer makes it False.
     - ``source_rows_ok``: the recorded option snapshots are those of the
-      archived bytes.
+      archived bytes; for a one-sided archive, the recorded gamma levels are the
+      marker of those bytes.
 
     The sorted lists name what is wrong by table and key or column, never by
     value. They read from the manifest's side:
@@ -1241,18 +1364,24 @@ def _header_covers(header: Mapping[str, Any], run_id: str, ticker: str,
 
 
 def _archived_hashes(conn: Connection, source: Mapping[str, Any], ticker: str,
-                     snapshot_date: date, body: bytes) -> dict[str, str]:
-    """The snapshot rows of the archived body, hashed as stored rows are."""
-    table = "etf_options_snapshots"
+                     snapshot_date: date, body: bytes
+                     ) -> tuple[str, dict[str, str]]:
+    """The table a run fills from the archived body alone, and its rows hashed
+    as stored rows are: the snapshots, or the marker of a one-sided chain."""
     frame = _chain_frame(SourceCapture(
         ticker=ticker, snapshot_date=snapshot_date, endpoint=source["endpoint"],
         parameters=source["parameters"], body=body,
         body_sha256=source["body_sha256"],
-        captured_at=datetime.fromisoformat(source["captured_at"])))
-    # A stored row has every column; the ones no vendor field fills are NULL.
+        captured_at=datetime.fromisoformat(source["captured_at"])),
+        allow_one_sided=True)
+    if _one_sided(frame):
+        table, rows = "gamma_levels_eod", marker_rows(
+            ticker, snapshot_date, [frame])
+    else:
+        table, rows = "etf_options_snapshots", frame.to_dict("records")
+    # A stored row has every column; the ones the run does not fill are NULL.
     unfilled = dict.fromkeys(_sqltypes(conn, table))
-    return _row_hashes(
-        conn, table, [{**unfilled, **row} for row in frame.to_dict("records")])
+    return table, _row_hashes(conn, table, [{**unfilled, **row} for row in rows])
 
 
 def verify_ledger_row(conn: Connection, *, ticker: str, snapshot_date: date,
@@ -1331,8 +1460,7 @@ def verify_ledger_row(conn: Connection, *, ticker: str, snapshot_date: date,
     elif sha256_hex(archived_bodies[ticker]) != source["body_sha256"]:
         found.mismatched.add(body_name)
     else:
-        table = "etf_options_snapshots"
-        archived = _archived_hashes(
+        table, archived = _archived_hashes(
             conn, source, ticker, snapshot_date, archived_bodies[ticker])
         source_rows_ok = found.compare(
             table, recorded[table], archived, unmatched=found.extra)

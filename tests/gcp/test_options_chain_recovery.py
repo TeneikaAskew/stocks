@@ -371,6 +371,29 @@ def test_validate_captures_refuses_a_chain_without_contracts(body):
         "incomplete_chain", "empty")
 
 
+def test_validate_captures_accepts_one_side_only_when_allowed():
+    (calls,) = recovery.validate_captures(
+        [_fixture_capture("spy_2026-10-08_calls_only")], allow_one_sided=True)
+    (both,) = recovery.validate_captures(
+        [_fixture_capture("spy_2026-10-08_both")], allow_one_sided=True)
+
+    assert set(calls["option_type"]) == {"calls"}
+    assert set(both["option_type"]) == {"calls", "puts"}
+
+
+@pytest.mark.parametrize("capture, reason", [
+    # No contract at all: there is no source strike to key a marker by.
+    (lambda: _records_capture([]), "incomplete_chain"),
+    (lambda: _fixture_capture("spy_2026-10-08_dup_differing"),
+     "duplicate_contracts"),
+], ids=["empty", "dup_differing"])
+def test_allowing_one_side_keeps_the_other_refusals(capture, reason):
+    with pytest.raises(recovery.Refusal) as refused:
+        recovery.validate_captures([capture()], allow_one_sided=True)
+
+    assert refused.value.reason == reason
+
+
 @pytest.mark.parametrize("change", [
     {"symbol": "IWM"}, {"date": "2026-10-07"}, {"date": None}])
 def test_validate_captures_refuses_records_of_another_chain(change):
@@ -608,6 +631,23 @@ def test_checked_upsert_refuses_an_unknown_column_before_writing(monkeypatch):
     assert conn.calls == []
 
 
+def test_marker_rows_carry_null_context_and_a_source_strike():
+    frames = recovery.validate_captures(
+        [_fixture_capture("spy_2026-10-08_calls_only")], allow_one_sided=True)
+
+    (row,) = recovery.marker_rows("SPY", DAY, frames)
+
+    # Every column the nightly builder writes is there, and none holds a 0.
+    context = ("gex", "net_gamma", "score", "regime", "total_gex",
+               "gamma_balance_price", "gamma_flip", "spot_estimate",
+               "spot_method", "n_strikes_in_window")
+    assert row == {
+        "ticker": "SPY", "snapshot_date": DAY, "level_kind": "unavailable",
+        "level_strike": 660.0, "tags": "unavailable_marker",
+        **dict.fromkeys(context)}
+    assert row["level_strike"] in set(frames[0]["strike"])
+
+
 # ── the recovery run ──────────────────────────────────────────────────
 
 
@@ -634,6 +674,20 @@ def test_run_recovery_refuses_bad_captures_before_connecting(captures, reason):
             captures=captures, header=_header(captures), commit=True)
 
     assert refused.value.reason == reason
+
+
+def test_run_recovery_refuses_a_marker_for_a_complete_chain():
+    """One complete chain is enough, whatever the scope's other tickers hold."""
+    captures = [_fixture_capture("spy_2026-10-08_calls_only"),
+                _fixture_capture("iwm_2026-10-08_both", "IWM")]
+
+    with pytest.raises(recovery.Refusal) as refused:
+        recovery.run_recovery(
+            UntouchedEngine(), scope=SCOPE, captures=captures,
+            header=_header(captures, SCOPE.tickers), commit=True,
+            mark_unavailable=True)
+
+    assert refused.value.reason == "marker_for_complete_chain"
 
 
 def test_run_recovery_refuses_a_header_of_other_inputs():

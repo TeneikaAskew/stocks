@@ -18,7 +18,9 @@ import sqlalchemy
 
 from gcp import options_chain_recovery as recovery
 from gcp.database import upsert_dataframe_on
+from gcp.research import p7_build_multi_tf_features as p7
 from gcp.research.p2_build_gamma_levels import CREATE_TABLE_SQL, _process_one_day
+from gcp.research.strat_engine import strat_data_builder as strat
 from gcp.research.strat_engine.strat_data_builder import FOUR_H_DDL
 from lib.eastern_time import eastern_index_to_utc
 from lib.features.flow_direction import compute_daily_greeks_frame
@@ -267,7 +269,8 @@ def _seed_marker(seed) -> None:
          "level_kind": "unavailable", "level_strike": 665.0}])
 
 
-def test_gamma_level_writer_keeps_a_marker(recovery_db, seed):
+def test_gamma_level_writer_deletes_the_marker(recovery_db, seed):
+    """Before the feature writers read the levels, not at the end of the run."""
     _seed_marker(seed)
 
     with recovery_db.connect() as conn:
@@ -279,7 +282,7 @@ def test_gamma_level_writer_keeps_a_marker(recovery_db, seed):
             {"d": SOURCE_DATE}).scalars().all()
         transaction.rollback()
 
-    assert kinds.count("unavailable") == 1 and len(kinds) > 1
+    assert kinds and recovery.MARKER_LEVEL_KIND not in kinds
 
 
 def test_stored_source_rows_hash_as_the_capture_does(recovery_db):
@@ -727,8 +730,10 @@ def test_a_row_of_another_source_on_a_captured_key_refuses(recovery_db):
 
 def test_missing_gamma_context_refuses_with_zero_writes(recovery_db, seed):
     """The feature builder takes the date's context from its first level row,
-    here the marker, which carries none."""
-    _seed_marker(seed)
+    here one of a kind the recovery does not own, which carries none."""
+    seed("gamma_levels_eod", [
+        {"ticker": "SPY", "snapshot_date": SOURCE_DATE,
+         "level_kind": "foreign", "level_strike": 665.0}])
     untouched = _stored(recovery_db)
 
     with pytest.raises(recovery.Refusal) as refused:
@@ -1317,3 +1322,162 @@ def test_manifest_completeness_over_dispositions(recovery_db):
     assert set(keys["deleted"]) == before - after
     assert {*keys["rewritten"], *keys["no_op"]} == after
     assert _verify(recovery_db, run_id) == _report()
+
+
+# ── unavailable markers ───────────────────────────────────────────────
+
+
+def _mark(engine, **kwargs):
+    kwargs.setdefault("captures", _captures("SPY", kind="calls_only"))
+    return _run(engine, mark_unavailable=True, **kwargs)
+
+
+def _source_date_levels(engine) -> list[dict]:
+    with engine.connect() as conn:
+        return [dict(row) for row in conn.execute(sqlalchemy.text(
+            "SELECT * FROM gamma_levels_eod WHERE snapshot_date = :d"),
+            {"d": SOURCE_DATE}).mappings()]
+
+
+def test_mark_unavailable_writes_only_a_marker_and_ledger(recovery_db):
+    _insert_contract(recovery_db, 1.0)  # the stored one-sided chain stays
+    before = _stored(recovery_db)
+
+    result = _mark(recovery_db)
+
+    assert result.committed
+    assert result.rows_written == {
+        **dict.fromkeys(recovery.WRITE_SET, 0), "gamma_levels_eod": 1}
+    (marker,) = _source_date_levels(recovery_db)
+    assert marker.pop("computed_at") is not None
+    assert {k: v for k, v in marker.items() if v is not None} == {
+        "ticker": "SPY", "snapshot_date": SOURCE_DATE,
+        "level_kind": "unavailable", "level_strike": 660,
+        "tags": "unavailable_marker"}
+    assert "total_gex" in marker and "regime" in marker
+
+    after = _stored(recovery_db)
+    changed = {table for table in after if after[table] != before[table]}
+    assert changed == {"gamma_levels_eod", *LEDGER_TABLES}
+    assert len(after["options_partition_revisions"]) == 1
+    assert {(e["table_name"], e["disposition"], e["model_rule"])
+            for e in result.manifest} == {
+        ("etf_options_snapshots", "no_op",
+         recovery.MODEL_RULES["etf_options_snapshots"]),
+        ("gamma_levels_eod", "rewritten", recovery.MARKER_RULE)}
+
+
+def test_mark_unavailable_dry_run_writes_nothing(recovery_db):
+    untouched = _stored(recovery_db)
+
+    assert not _mark(recovery_db, commit=False).committed
+
+    assert _stored(recovery_db) == untouched
+
+
+def test_mark_unavailable_needs_no_rate(recovery_db):
+    """No value of a marker is computed from one."""
+    _execute(recovery_db, "TRUNCATE TABLE daily_rates")
+
+    assert _mark(recovery_db).committed
+
+
+def test_mark_unavailable_retry_is_a_no_op(recovery_db):
+    _mark(recovery_db)
+    stored = _stored(recovery_db)
+
+    retry = _mark(recovery_db)
+
+    assert (retry.committed, retry.rows_written) == (False, {})
+    assert _stored(recovery_db) == stored
+
+
+def test_a_later_marker_replaces_the_earlier_one(recovery_db, seed):
+    _seed_marker(seed)  # at another strike
+
+    result = _mark(recovery_db)
+
+    (marker,) = _source_date_levels(recovery_db)
+    assert marker["level_strike"] == 660
+    assert sorted(e["disposition"] for e in result.manifest) == [
+        "deleted", "rewritten"]
+
+
+def test_mark_unavailable_refuses_a_partition_with_levels(recovery_db, seed):
+    """The loaders take a date's context from any one of its rows, so a marker
+    beside a level would not reliably block the date."""
+    seed("gamma_levels_eod", [
+        {"ticker": "SPY", "snapshot_date": SOURCE_DATE, "level_kind": "king",
+         "level_strike": 670.0, "total_gex": 1.0}])
+    untouched = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _mark(recovery_db)
+
+    assert refused.value.reason == "marker_beside_levels"
+    assert _stored(recovery_db) == untouched
+
+
+@pytest.mark.parametrize("builder", [strat, p7], ids=["strat", "p7"])
+def test_marker_blocks_older_snapshot_for_both_builders(recovery_db, builder):
+    older = date(2026, 10, 6)
+
+    def context():
+        """The dependent session's rows as the builder's own loaders and
+        context step give them."""
+        bars = pd.DataFrame({"bar_date": [DEPENDENT_DATE] * 2,
+                             "close": [670.0, 671.0]})
+        return builder._add_context(
+            bars, "SPY", builder._load_vix_per_date(recovery_db),
+            builder._load_gamma_levels(recovery_db, "SPY"), pd.DataFrame(),
+            (1e8, 2e8), (-2e8, -1e8))
+
+    # The older snapshot is complete, and the newest one before the mark.
+    _execute(recovery_db, "DELETE FROM gamma_levels_eod WHERE snapshot_date > :d",
+             d=older)
+    _execute(recovery_db, "UPDATE gamma_levels_eod SET total_gex = 5e8, "
+             "gamma_balance_price = 661, gamma_flip = 662 "
+             "WHERE snapshot_date = :d", d=older)
+    unmarked = context()
+    assert (unmarked["total_gex"] == 5e8).all()
+    assert (unmarked["gamma_regime"] == "positive_gamma").all()
+
+    _mark(recovery_db)
+
+    marked = context()
+    assert len(marked) == 2
+    for column in ("total_gex", "gamma_balance_price", "gamma_flip",
+                   "distance_to_king_pct", "distance_to_gate_pct"):
+        assert marked[column].isna().all(), column
+    assert (marked["gamma_regime"] == "unknown").all()
+
+
+def test_successful_recovery_removes_the_marker(recovery_db):
+    _mark(recovery_db)
+
+    result = _run(recovery_db)
+
+    assert result.committed
+    kinds = [row["level_kind"] for row in _source_date_levels(recovery_db)]
+    assert kinds and recovery.MARKER_LEVEL_KIND not in kinds
+    (marker,) = [e for key, e in _entries(result, "gamma_levels_eod").items()
+                 if f'"{recovery.MARKER_LEVEL_KIND}"' in key]
+    assert (marker["disposition"], marker["content_sha256_after"]) == ("deleted", None)
+    assert marker["content_sha256_before"] is not None
+    assert _verify(recovery_db, result.run_id) == _report()
+
+
+def test_verify_checks_a_marker_run_against_its_archived_bytes(recovery_db):
+    _insert_contract(recovery_db, 1.0)  # recorded, but not from this capture
+    run_id = _mark(recovery_db).run_id
+    recovery.publish_revision(recovery_db, ticker="SPY",
+                              snapshot_date=SOURCE_DATE, run_id=run_id)
+    bodies = {"SPY": _captures("SPY", kind="calls_only")[0].body}
+
+    assert _verify(recovery_db, run_id, bodies=bodies) == _report()
+
+    _execute(recovery_db, "UPDATE options_recovery_manifest "
+             "SET content_sha256_after = repeat('0', 64) "
+             "WHERE table_name = 'gamma_levels_eod'")
+    assert _flags(_verify(recovery_db, run_id, bodies=bodies)) == (
+        True, False, False, False)

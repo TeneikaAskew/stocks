@@ -221,9 +221,10 @@ def _long_symbol():
     (dict, "TRUNCATE TABLE market_data_daily", "no_vix"),
     (dict, "DELETE FROM gamma_levels_eod WHERE snapshot_date < '2026-10-08'",
      "insufficient_history"),
+    # A kind the recovery does not own: it deletes markers and its own levels first.
     (dict, "INSERT INTO gamma_levels_eod "
            "(ticker, snapshot_date, level_kind, level_strike) "
-           "VALUES ('SPY', '2026-10-08', 'unavailable', 665)",
+           "VALUES ('SPY', '2026-10-08', 'foreign', 665)",
      "missing_gamma_context"),
     (_long_symbol, None, "database_error"),
 ])
