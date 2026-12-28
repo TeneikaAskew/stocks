@@ -289,9 +289,10 @@ def _target_columns(a: dict, b: dict) -> list[str]:
     return names
 
 
-def _compare_level(family, ticker, session, item, a, b) -> CompareRow:
-    name_a, name_b = a.get(f'{item}_name'), b.get(f'{item}_name')
-    price_a, price_b = a.get(f'{item}_price'), b.get(f'{item}_price')
+def _compare_named(family, ticker, session, item, a, name_a, name_b, price_a, price_b) -> CompareRow:
+    """A level on both sides (Design 7): a different name is level_pick; a
+    PMK_H or PMK_L on both sides takes its cause from the filter-only value
+    of the replay's read; any other difference is value."""
     view_a, view_b = {'name': name_a, 'price': price_a}, {'name': name_b, 'price': price_b}
     if name_a != name_b:
         return _row(family, ticker, session, item, 'differs', view_a, view_b, 'level_pick')
@@ -305,11 +306,31 @@ def _compare_level(family, ticker, session, item, a, b) -> CompareRow:
     return _row(family, ticker, session, item, 'differs', price_a, price_b, 'value')
 
 
+def _compare_level(family, ticker, session, item, a, b) -> CompareRow:
+    return _compare_named(family, ticker, session, item, a, a.get(f'{item}_name'),
+                          b.get(f'{item}_name'), a.get(f'{item}_price'), b.get(f'{item}_price'))
+
+
+def _target_name(row: dict, column: str) -> Optional[str]:
+    """The level a target column holds, from the row's level_basis: t1..t4
+    are the side's gate_targets, plan_t1..plan_t4 its targets (the spaced
+    plan), calls the long side and puts the short (lib.strat_levels
+    _legacy_trigger_dict and premarket_brief.structured_playbook_columns).
+    None when the basis records no such target."""
+    side, rest = column.split('_', 1)
+    plan = rest.startswith('plan_t')
+    k = int(rest[len('plan_t') if plan else len('t'):].split('_')[0])
+    levels = ((_basis(row).get('long' if side == 'calls' else 'short') or {})
+              .get('targets' if plan else 'gate_targets') or [])
+    return levels[k - 1].get('name') if len(levels) >= k else None
+
+
 def compare_brief(replay_rows: Sequence[dict], published_rows: Sequence[dict],
                   session: date) -> list[CompareRow]:
     """Decision 8's published row against the run's replay history row of the
     same slot (pure): triggers and stops by name and price, targets by every
-    t and plan_t column both rows hold (Decision 9). A session with no brief
+    t and plan_t column both rows hold (Decision 9), each named from its row's
+    level basis and attributed as a trigger is. A session with no brief
     on either side is a difference in each family: one row not_replayed and
     one not_published."""
     rows = []
@@ -340,10 +361,15 @@ def compare_brief(replay_rows: Sequence[dict], published_rows: Sequence[dict],
                 rows.append(_compare_level(family, ticker, session, item, a, b))
         for column in _target_columns(a, b):
             pa, pb = a.get(column), b.get(column)
-            if _same_price(pa, pb):
-                rows.append(_row('targets', ticker, session, column, 'equal', pa, pb))
+            name_a, name_b = _target_name(a, column), _target_name(b, column)
+            if name_a is None or name_b is None:
+                # The names are not recorded on both sides: only the value can differ.
+                cause_ = None if _same_price(pa, pb) else 'value'
+                rows.append(_row('targets', ticker, session, column,
+                                 'equal' if cause_ is None else 'differs', pa, pb, cause_))
             else:
-                rows.append(_row('targets', ticker, session, column, 'differs', pa, pb, 'value'))
+                rows.append(_compare_named('targets', ticker, session, column, a,
+                                           name_a, name_b, pa, pb))
     return rows
 
 

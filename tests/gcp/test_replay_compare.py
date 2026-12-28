@@ -232,6 +232,70 @@ def test_a_plan_target_one_cent_apart():
     _only(summarize(rows, []), 'targets')
 
 
+def _targets_basis(raw_high, raw_low, gate=(), plan=()):
+    """A level basis whose long side names its gating targets (t1..t3) and
+    plan targets (plan_t1..), as lib.strat_levels.SideLevels records them."""
+    def levels(names):
+        return [{'name': name, 'price': price} for name, price in names]
+    return {'premarket': {'fetched_at': '2026-11-16T13:20:58+00:00',
+                          'pre_filter_params': {'confirmed': {'raw_high': raw_high,
+                                                              'raw_low': raw_low}}},
+            'long': {'gate_targets': levels(gate), 'targets': levels(plan)},
+            'short': {'gate_targets': [], 'targets': []}}
+
+
+def test_a_premarket_target_takes_its_cause_from_the_filter_only_value():
+    """Design 7: a target that is PMK_H or PMK_L on both sides takes its
+    cause from the filter-only value of the same read, like a trigger or a
+    stop; the names are the level basis's (gate_targets for t1..t3,
+    targets for plan_t1..)."""
+    from gcp.replay_compare import compare_brief, summarize
+
+    published = _brief_row(calls_t1_price=754.3772, calls_plan_t1_price=754.3772,
+                           level_basis=_targets_basis(754.3772, 747.95,
+                                                      gate=[('PMK_H', 754.3772)],
+                                                      plan=[('PMK_H', 754.3772)]))
+    replay = _brief_row(calls_t1_price=752.90, calls_plan_t1_price=752.90,
+                        level_basis=_targets_basis(754.3772, 747.95,
+                                                   gate=[('PMK_H', 752.90)],
+                                                   plan=[('PMK_H', 752.90)]))
+    rows = compare_brief([replay], [published], SESSION)
+    bad = [r for r in rows if r.status != 'equal']
+    assert [(r.family, r.item, r.cause) for r in bad] == [
+        ('targets', 'calls_t1_price', 'rule_change'),
+        ('targets', 'calls_plan_t1_price', 'rule_change')]
+    _only(summarize(rows, []), 'targets', n=2)
+
+
+@pytest.mark.parametrize('replay_name, price, raw, expected', [
+    ('PDH', 755.42, 754.3772, 'level_pick'),      # another level
+    ('PMK_H', 752.90, 752.90, 'data_revision'),   # the filter-only value is the replay's
+    ('PMK_H', 751.00, 753.50, 'both'),            # it is neither side's
+])
+def test_each_target_cause(replay_name, price, raw, expected):
+    from gcp.replay_compare import compare_brief
+
+    published = _brief_row(calls_t2_price=754.3772,
+                           level_basis=_targets_basis(raw, 747.95,
+                                                      gate=[('PDH', 756.0), ('PMK_H', 754.3772)]))
+    replay = _brief_row(calls_t2_price=price,
+                        level_basis=_targets_basis(raw, 747.95,
+                                                   gate=[('PDH', 756.0), (replay_name, price)]))
+    bad = [r for r in compare_brief([replay], [published], SESSION) if r.status != 'equal']
+    assert [(r.item, r.cause) for r in bad] == [('calls_t2_price', expected)]
+
+
+def test_a_target_whose_names_are_not_recorded_is_a_value_difference():
+    """Without the names on both sides (a basis that records no targets)
+    a target's difference can only be its value."""
+    from gcp.replay_compare import compare_brief
+
+    published = _brief_row(level_basis=_targets_basis(754.3772, 747.95))
+    replay = _brief_row(calls_t1_price=756.01, level_basis=_targets_basis(754.3772, 747.95))
+    bad = [r for r in compare_brief([replay], [published], SESSION) if r.status != 'equal']
+    assert [(r.item, r.cause) for r in bad] == [('calls_t1_price', 'value')]
+
+
 # -- the insight plan ----------------------------------------------------------
 
 def _report(**over):
