@@ -1583,3 +1583,144 @@ def test_every_splits_request_failing_fails_the_run(monkeypatch, caplog):
     module, rec = _two_ticker_run(monkeypatch, aaa_only)
     assert module.main() == 1
     assert rec['history'] == 0 and rec['splits'] == []
+
+
+# ────────────────────────────────────────────────────────────
+# FEAT-DEPLOY-001 spec C r2: lazy SPLITS, the vendor request budget and the
+# stop. requests.get is stubbed, so the real fetch_splits and
+# _request_failure run.
+# ────────────────────────────────────────────────────────────
+
+import ast
+import functools
+import logging
+import sys
+
+import requests
+
+
+@functools.lru_cache(maxsize=1)
+def _session_days():
+    from lib.earnings_reactions import earnings_session_schedule
+    return tuple(x.date() for x in earnings_session_schedule(date(2025, 6, 1),
+                                                             date(2026, 3, 1)).index)
+
+
+def _window(reported):
+    """The D-12 to D+5 as-traded window _two_ticker_run builds."""
+    days = list(_session_days())
+    d = days.index(reported)
+    return pd.DataFrame([dict(date=day, open=100. + i, high=102. + i, low=99. + i,
+                              close=101. + i, volume=1000, atr_14=1.5,
+                              data_source='alphavantage_daily')
+                         for i, day in enumerate(days[d - 12:d + 6])])
+
+
+def _bmo(ticker, reported, report_time='BMO'):
+    """An earnings_history row of fiscal 2025-12-31."""
+    return dict(_eps(reported, ticker=ticker), fiscal_date_ending=date(2025, 12, 31),
+                report_time=report_time)
+
+
+def _reaction_run(monkeypatch, events, windows, reply):
+    """populate_for_tickers over `events` (earnings_history rows), with
+    `windows(ticker, reported)` answering the daily windows and
+    `reply(symbol, n)` answering the n-th SPLITS request (from 1) with a
+    _SplitsReply or an exception. Returns the module and the recorders:
+    `requests` (symbols in order), `windows` (tickers whose windows were
+    read, in order), `upserts`, `pages`, `sleeps` and `history`."""
+    import gcp.fetchers.compute_earnings_reactions as module
+
+    eps = pd.DataFrame(events)
+    rec = {'requests': [], 'windows': [], 'upserts': [], 'pages': [], 'sleeps': [], 'history': 0}
+
+    def history(tickers):
+        rec['history'] += 1
+        return eps[eps['ticker'].isin(tickers)].reset_index(drop=True)
+
+    def daily_windows(ticker, dates):
+        rec['windows'].append(ticker)
+        return {d: windows(ticker, d) for d in dates}
+
+    def get(url, params=None, timeout=None):
+        rec['requests'].append(params['symbol'])
+        return reply(params['symbol'], len(rec['requests']))
+
+    monkeypatch.setattr(module, 'fetch_earnings_history_for_tickers', history)
+    monkeypatch.setattr(module, 'fetch_calendar_timing_map', lambda *a: {})
+    monkeypatch.setattr(module, 'fetch_daily_windows_for_ticker_dates', daily_windows)
+    monkeypatch.setattr(module.requests, 'get', get)
+    monkeypatch.setattr(module, '_emit_event_receipts',
+                        lambda items, receipt_sink=None: rec['pages'].append({'events': list(items)}))
+    monkeypatch.setattr(module, 'is_cloud_sql_configured', lambda: True)
+    monkeypatch.setattr(module, '_upsert_reaction_frame',
+                        lambda f, *a, **k: (rec['upserts'].extend(f.to_dict('records')) or len(f)))
+    monkeypatch.setattr(module.time, 'sleep', rec['sleeps'].append)
+    return module, rec
+
+
+def _main_argv(monkeypatch, tickers):
+    monkeypatch.setattr(sys, 'argv', ['compute_earnings_reactions', '--tickers',
+                                      ','.join(tickers), '--force'])
+    monkeypatch.setenv('ALPHA_VANTAGE_API_KEY', 'k')
+
+
+def test_splits_requested_only_for_a_checkable_window(monkeypatch, caplog):
+    """A ticker's SPLITS is requested at the first of its events that reaches
+    the split check (spec C r2 Design 1). On main it was requested for all
+    four tickers before any event was looked at."""
+    events = [_bmo('AAA', date(2026, 2, 2)), _bmo('NOB', date(2026, 2, 2)),
+              _bmo('UNK', date(2026, 2, 2), report_time=None), _bmo('SES', date(2026, 2, 1))]
+    module, rec = _reaction_run(monkeypatch, events,
+                                lambda t, d: _window(d) if t == 'AAA' else pd.DataFrame(),
+                                lambda s, n: _SplitsReply({'symbol': s, 'data': []}))
+    counts = {}
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        written = module.populate_for_tickers(['AAA', 'NOB', 'UNK', 'SES'],
+                                              observation_ts='2026-02-20T21:01:00Z',
+                                              api_key='k', counts=counts)
+    assert rec['requests'] == ['AAA'] and rec['sleeps'] == []
+    assert rec['windows'] == ['AAA', 'NOB', 'UNK', 'SES']  # one window query a ticker, as on main (CLAUDE.md 0.3)
+    assert written == 1 and {r['ticker'] for r in rec['upserts']} == {'AAA'}
+    assert _skips(rec['pages']) == {('NOB:2025-12-31:2026-02-02', 'insufficient_surrounding_daily_bars'),
+                                    ('UNK:2025-12-31:2026-02-02', 'unknown_event_timing'),
+                                    ('SES:2025-12-31:2026-02-01', 'report_date_is_not_exchange_session')}
+    assert (counts['split_tickers'], counts['splits_unavailable']) == (1, 0)
+    assert 'splits_unavailable=0 of 1 tickers' in caplog.text
+    assert 'ticker=NOB splits=not_requested' in caplog.text
+
+
+def test_a_failed_splits_request_is_held_for_the_tickers_later_events(monkeypatch, caplog):
+    """One request a ticker: a failed SPLITS refuses every later event of the
+    ticker that reaches the split check, never a second request, while an
+    event refused earlier keeps its own reason (plan Review Focus 1). On main
+    all three events were refused split_status_unavailable."""
+    events = [dict(_bmo('BBB', date(2025, 11, 3)), fiscal_date_ending=date(2025, 9, 30)),
+              _bmo('BBB', date(2026, 2, 2)),
+              dict(_bmo('BBB', date(2025, 8, 4), report_time=None),
+                   fiscal_date_ending=date(2025, 6, 30))]
+    module, rec = _reaction_run(monkeypatch, events, lambda t, d: _window(d),
+                                lambda s, n: _SplitsReply({'Information': 'x'}))
+    counts = {}
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        written = module.populate_for_tickers(['BBB'], observation_ts='2026-02-20T21:01:00Z',
+                                              api_key='k', counts=counts)
+    assert rec['requests'] == ['BBB']
+    assert written == 0 and rec['upserts'] == []
+    assert _skips(rec['pages']) == {('BBB:2025-09-30:2025-11-03', 'split_status_unavailable'),
+                                    ('BBB:2025-12-31:2026-02-02', 'split_status_unavailable'),
+                                    ('BBB:2025-06-30:2025-08-04', 'unknown_event_timing')}
+    assert (counts['split_tickers'], counts['splits_unavailable']) == (1, 1)
+    assert 'ticker=BBB splits=unavailable' in caplog.text
+
+
+def test_a_run_needing_no_split_list_exits_0(monkeypatch):
+    """A run none of whose events reaches the split check makes no SPLITS
+    request and is not an all-failed run (spec C r2 Design 1, last bullet).
+    On main both tickers were requested."""
+    events = [_bmo('NOB', date(2026, 2, 2)), _bmo('UNK', date(2026, 2, 2), report_time=None)]
+    module, rec = _reaction_run(monkeypatch, events, lambda t, d: pd.DataFrame(),
+                                lambda s, n: _SplitsReply({'symbol': s, 'data': []}))
+    _main_argv(monkeypatch, ['NOB', 'UNK'])
+    assert module.main() == 0
+    assert rec['requests'] == []

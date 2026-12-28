@@ -771,15 +771,18 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
                          receipt_sink=None, api_key=None, counts: dict | None = None) -> int:
     """Build earnings_reactions rows for the given tickers, upsert.
 
-    Each ticker's splits are read once from AlphaVantage SPLITS (`api_key`,
-    default ALPHA_VANTAGE_API_KEY) and held for the run (FEAT-DATA-001, no
-    adjusted prices). An event whose loaded window holds a split, or whose
-    ticker's split evidence could not be read, is skipped by name and its
-    stored row left as it is; the price gate checks every other window.
+    The splits of each ticker whose event reaches the split check are read
+    once from AlphaVantage SPLITS (`api_key`, default ALPHA_VANTAGE_API_KEY),
+    at the first such event, and held for the ticker's later events
+    (FEAT-DATA-001, no adjusted prices; FEAT-DEPLOY-001 spec C r2 Design 1).
+    A ticker none of whose events reaches the check makes no request. An
+    event whose loaded window holds a split, or whose ticker's split
+    evidence could not be read, is skipped by name and its stored row left
+    as it is; the price gate checks every other window.
 
-    `counts`, when given, is filled with `split_tickers` (tickers whose
-    SPLITS was requested) and `splits_unavailable` (those whose request
-    failed), which the job's entry point turns into its exit code.
+    `counts`, when given, is filled with `split_tickers` (SPLITS requests
+    made) and `splits_unavailable` (tickers whose split evidence is
+    unavailable), which the job's entry point turns into its exit code.
 
     Returns the number of rows produced.
     """
@@ -830,32 +833,20 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
 
     split_delay = AlphaVantageConfig().delay_between_calls
     for ti, (ticker, ticker_eps) in enumerate(ticker_groups, start=1):
-        # The ticker's split evidence, one SPLITS call per ticker per run,
-        # paced like every other AlphaVantage consumer. An outage is named
-        # per event below, never read as "no split" (CLAUDE.md 3.7).
-        if ti > 1:
-            time.sleep(split_delay)
-        counts['split_tickers'] += 1
-        try:
-            splits = fetch_splits(ticker, api_key)
-        except SplitsUnavailable as exc:
-            # Every event of this ticker is refused by name; nothing is
-            # written, a stored row stays as it is, and no daily window is
-            # read for it. The other tickers go on.
-            counts['splits_unavailable'] += 1
-            skipped += len(ticker_eps)
-            _emit_event_receipts([_event_receipt(eps.to_dict(), 'price_inputs',
-                'split_status_unavailable', 'write_skipped')
-                for _, eps in ticker_eps.iterrows()], receipt_sink)
-            log.warning("ticker=%s splits=unavailable processed=%d/%d skipped=%d (%s)",
-                        ticker, ti, n_tickers, len(ticker_eps), exc.reason)
-            continue
-
         # Collect every reported_date this ticker has, then bulk-fetch
-        # the daily bars in one query covering the full date span.
+        # the daily bars in one query covering the full date span. The
+        # windows are read before the split list, so the split list is
+        # requested only for an event that can be checked (spec C r2
+        # Design 1).
         dates_for_ticker = ticker_eps['reported_date'].tolist()
         windows = fetch_daily_windows_for_ticker_dates(ticker, dates_for_ticker)
 
+        # The ticker's split evidence: one SPLITS request at the first event
+        # that reaches the split check, paced like every other AlphaVantage
+        # consumer, and held for the ticker's later events. An outage is
+        # named per event below, never read as "no split" (CLAUDE.md 3.7).
+        splits: Splits | None = None
+        splits_failure: SplitsUnavailable | None = None
         ticker_kept = 0
         ticker_skipped = 0
         for _, eps in ticker_eps.iterrows():
@@ -891,6 +882,25 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
                     continue
                 daily = daily[daily['date'].map(lambda day: session_closes[day] <= clock)].copy()
                 daily = daily.reset_index(drop=True)
+            if not daily.empty and splits is None and splits_failure is None:
+                if counts['split_tickers'] > 0:
+                    time.sleep(split_delay)
+                counts['split_tickers'] += 1
+                try:
+                    splits = fetch_splits(ticker, api_key)
+                except SplitsUnavailable as exc:
+                    counts['splits_unavailable'] += 1
+                    splits_failure = exc
+                    log.warning("ticker=%s splits=unavailable processed=%d/%d (%s)",
+                                ticker, ti, n_tickers, exc.reason)
+            if not daily.empty and splits_failure is not None:
+                # This and every later checkable event of the ticker is
+                # refused by name; nothing is written and a stored row stays
+                # as it is. Events refused earlier keep their own reason.
+                ticker_skipped += 1
+                _emit_event_receipts([_event_receipt(eps.to_dict(), 'price_inputs',
+                    'split_status_unavailable', 'write_skipped')], receipt_sink)
+                continue
             if not daily.empty and any(daily['date'].min() < effective <= daily['date'].max()
                                        for effective, _ in splits.events):
                 # A split inside the loaded window: the bars before it are on
@@ -951,9 +961,11 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
         # Per-ticker progress log, every ticker. CLAUDE.md Rule 0.4:
         # "Observable progress: log per-group counts so a 30-minute job is
         # debuggable, not a black box."
-        log.info("ticker=%s splits=%d processed=%d/%d kept=%d skipped=%d (cum rows=%d)",
-                 ticker, len(splits.events), ti, n_tickers,
-                 ticker_kept, ticker_skipped, len(rows))
+        log.info("ticker=%s splits=%s processed=%d/%d kept=%d skipped=%d (cum rows=%d)",
+                 ticker, (len(splits.events) if splits is not None
+                          else 'unavailable' if splits_failure is not None
+                          else 'not_requested'),
+                 ti, n_tickers, ticker_kept, ticker_skipped, len(rows))
 
     (log.warning if counts['splits_unavailable'] else log.info)(
         "splits_unavailable=%d of %d tickers", counts['splits_unavailable'],
@@ -1003,10 +1015,10 @@ def _resolve_tickers(args) -> list[str]:
     the brief showed "no historical analog" for major reporters like
     AMZN/MSFT/META despite us having their data.
 
-    The prices come from the database, but each ticker with events also
-    costs one AlphaVantage SPLITS call per run (fetch_splits, paced), so
-    the run time grows with the number of tickers. Coverage matches
-    earnings_history automatically.
+    The prices come from the database, but each ticker whose event reaches
+    the split check also costs one AlphaVantage SPLITS call per run
+    (fetch_splits, paced), so the run time grows with the number of
+    tickers. Coverage matches earnings_history automatically.
     """
     if args.tickers:
         return [t.strip().upper() for t in args.tickers.split(',') if t.strip()]
