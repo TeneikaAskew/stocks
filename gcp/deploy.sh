@@ -3040,12 +3040,12 @@ deploy_earnings_sunday_chain() {
     # and then earnings-long-watchlist, refresh-earnings-views, earnings-sweep
     # (--options-insights) and premarket-brief, each after the one before has
     # completed and not before its old cron time (gcp/earnings_sunday_chain.py).
-    # Capacity: 5 run_job calls a Sunday and one operation poll every 30 s
-    # while an execution runs; on time it runs 19:30 to about 21:02, mostly
-    # waiting for the not-before times. 18,000 s covers the worst case: the
-    # reaction wait (at most 10,800 s, to 22:30), the four readers' waits
-    # (their task timeouts plus 300 s each, 6,600 s) and five 30 s polls of
-    # slack, 17,550 s. About $0.11 a run at 1 vCPU and 0.5 GiB, $0.46 a month.
+    # Capacity: 5 run_job calls a Sunday (60 s deadline, no retry) and one
+    # get_execution read every 30 s while an execution runs (20 s deadline, no
+    # retry); on time it runs 19:30 to about 21:03. 18,000 s covers the worst
+    # case: the reaction wait (at most 10,800 s, to 22:30) and the four
+    # readers' waits (their task timeouts plus 300 s each, 6,600 s), every
+    # call inside them, 17,400 s. About $0.11 a run, $0.46 a month.
     # It reads no database and no secret: GCP_PROJECT and GCP_REGION only,
     # and trading-runner@ holds roles/run.developer (run.jobs.runWithOverrides,
     # run.executions.get, run.operations.get), so no IAM change.

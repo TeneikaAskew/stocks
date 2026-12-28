@@ -14,9 +14,22 @@ predecessor.
 The waits are bounded so the brief still builds Sunday's weekly brief: the
 reaction wait ends at 22:30 ET (logged `reactions_unfinished`; the execution
 keeps running under its own timeout), and each reader's wait ends at its task
-timeout plus WAIT_MARGIN_SECONDS, because a task's timeout runs from the task's
-own start and not from this chain's request. In the worst case the brief starts
-by 23:45 ET.
+timeout plus WAIT_MARGIN_SECONDS after this chain's start request, because a
+task's timeout runs from the task's own start and not from the request. In the
+worst case the brief starts by 23:45 ET.
+
+Every Cloud Run call is bounded inside those waits, because the client's own
+defaults are not: `run_job` has no default deadline, and refreshing its
+long-running operation retries for up to 600 s a call. So `run_job` is called
+with a RUN_JOB_TIMEOUT_SECONDS deadline and no retry (a retried RunJob could
+start a second execution); the execution it started is named once, from the
+operation's metadata, right after it returns (a step whose operation names
+none is failed, not waited on); and that execution is then read with
+`ExecutionsClient.get_execution` every POLL_SECONDS, each read with a deadline
+of at most POLL_TIMEOUT_SECONDS and never past the wait end, and no retry. The
+step is complete when the execution's `completion_time` is set, and its
+outcome comes from the execution's counts. A read that fails is logged by
+class and read again inside the bound.
 
 A failed or unstarted step does not stop the next one (before the chain, the
 five started independently). Every step logs one line:
@@ -56,6 +69,11 @@ REACTION_WAIT_ENDS = time(22, 30)
 # (spec C r2, change (c)).
 WAIT_MARGIN_SECONDS = 300
 POLL_SECONDS = 30
+# Deadlines on every Cloud Run call (reviewer's B1 on spec C): google-cloud-run
+# sets none on run_job or get_execution, and an operation refresh retries for
+# up to 600 s, so an unanswered call would otherwise hold the chain.
+RUN_JOB_TIMEOUT_SECONDS = 60
+POLL_TIMEOUT_SECONDS = 20
 
 
 @dataclass(frozen=True)
@@ -71,7 +89,9 @@ class Step:
 # The five Sunday steps, in order, each at the time its own scheduler entry
 # used to fire. A reader's wait_seconds is its task timeout in gcp/deploy.sh
 # plus WAIT_MARGIN_SECONDS (earnings-long-watchlist 600 s, refresh-earnings-views
-# 1,200 s, earnings-sweep 1,800 s, premarket-brief 1,800 s).
+# 1,200 s, earnings-sweep 1,800 s, premarket-brief 1,800 s), counted from the
+# chain's start request, so the run_job call and every execution read of the
+# step fall inside it.
 #
 # refresh-earnings-views runs with its job's default --mode=weekly.
 #
@@ -117,10 +137,12 @@ def _et(value: datetime | None) -> str:
     return as_eastern_time(value).isoformat(timespec='seconds') if value is not None else '-'
 
 
-def _execution_name(execution) -> str | None:
-    """The execution's short name (the last part of its resource name)."""
-    name = getattr(execution, 'name', None) if execution is not None else None
-    return str(name).rsplit('/', 1)[-1] if name else None
+def _started_execution(op) -> str | None:
+    """The resource name of the execution run_job started, from the
+    operation's metadata (an Execution; read without a refresh)."""
+    metadata = op.metadata
+    name = str(metadata.name) if metadata is not None else ''
+    return name or None
 
 
 def _request(run_v2, project: str, region: str, step: Step):
@@ -142,55 +164,67 @@ def _succeeded(execution) -> bool:
             and execution.cancelled_count == 0 and execution.succeeded_count >= 1)
 
 
-def _wait(op, job: str, wait_end: datetime, now: Callable[[], datetime],
-          sleep: Callable[[float], None]) -> bool:
-    """Poll the operation every POLL_SECONDS until it is done (True) or the
-    wait ends (False). A poll that raises is logged by class and polled again."""
+def _wait(executions, name: str, job: str, wait_end: datetime,
+          now: Callable[[], datetime], sleep: Callable[[float], None]):
+    """Read the execution every POLL_SECONDS until its completion_time is set
+    (the execution is returned) or the wait ends (None). No read outlasts the
+    wait end; a read that raises is logged by class and read again."""
     while True:
+        left = _seconds_until(now(), wait_end)
+        if left <= 0:
+            return None
         try:
-            if op.done():
-                return True
-        except Exception as exc:  # the next poll retries; the wait stays bounded
+            execution = executions.get_execution(
+                name=name, timeout=min(POLL_TIMEOUT_SECONDS, left), retry=None)
+        except Exception as exc:  # the next read retries; the wait stays bounded
             log.warning('poll_error=%s job=%s', type(exc).__name__, job)
-        current = now()
-        if current >= wait_end:
-            return False
-        sleep(min(POLL_SECONDS, _seconds_until(current, wait_end)))
+        else:
+            if 'completion_time' in execution:
+                return execution
+        left = _seconds_until(now(), wait_end)
+        if left <= 0:
+            return None
+        sleep(min(POLL_SECONDS, left))
 
 
-def _run_step(run_v2, client, step: Step, *, project: str, region: str, run_date: date,
-              now: Callable[[], datetime], sleep: Callable[[float], None]) -> StepResult:
+def _run_step(run_v2, client, executions, step: Step, *, project: str, region: str,
+              run_date: date, now: Callable[[], datetime],
+              sleep: Callable[[float], None]) -> StepResult:
     not_before = localize_assuming_eastern(datetime.combine(run_date, step.not_before))
     current = now()
     while current < not_before:
         sleep(_seconds_until(current, not_before))
         current = now()
     result = StepResult(step.job, None, not_before, None, None, 'not_started')
+    requested = now()
     try:
-        op = client.run_job(request=_request(run_v2, project, region, step))
+        op = client.run_job(request=_request(run_v2, project, region, step),
+                            timeout=RUN_JOB_TIMEOUT_SECONDS, retry=None)
     except Exception as exc:  # named below; the next step still runs
         log.error('step=%s execution=- not_before=%s started=- completed=- outcome=not_started error=%s',
                   step.job, _et(not_before), type(exc).__name__)
         return result
-    result.started = now()
-    # The execution run_job started, named once here: a finished operation
-    # need not carry it any more (reviewer's L3 on spec C).
-    result.execution = _execution_name(op.metadata)
-    wait_end = (localize_assuming_eastern(datetime.combine(run_date, REACTION_WAIT_ENDS))
-                if step.wait_seconds is None
-                else as_utc_instant(result.started) + timedelta(seconds=step.wait_seconds))
-    if _wait(op, step.job, wait_end, now, sleep):
-        result.completed = now()
-        try:
-            execution = op.result()
-        except Exception as exc:  # a failed execution may raise; its counts decide
-            log.warning('result_error=%s job=%s', type(exc).__name__, step.job)
-            execution = op.metadata
-        result.outcome = 'succeeded' if _succeeded(execution) else 'failed'
+    result.started = requested
+    # The execution run_job started, named once here, so a step line names it
+    # whatever a later read returns (reviewer's L3 on spec C).
+    name = _started_execution(op)
+    if name is None:
+        log.error('execution_name_unavailable job=%s: run_job named no execution, '
+                  'so there is nothing to wait on', step.job)
+        result.outcome = 'failed'
     else:
-        result.outcome = 'unfinished'
-        if step.wait_seconds is None:
-            log.error('reactions_unfinished execution=%s', result.execution or '-')
+        result.execution = name.rsplit('/', 1)[-1]
+        wait_end = (localize_assuming_eastern(datetime.combine(run_date, REACTION_WAIT_ENDS))
+                    if step.wait_seconds is None
+                    else as_utc_instant(requested) + timedelta(seconds=step.wait_seconds))
+        execution = _wait(executions, name, step.job, wait_end, now, sleep)
+        if execution is not None:
+            result.completed = execution.completion_time
+            result.outcome = 'succeeded' if _succeeded(execution) else 'failed'
+        else:
+            result.outcome = 'unfinished'
+            if step.wait_seconds is None:
+                log.error('reactions_unfinished execution=%s', result.execution)
     (log.info if result.outcome == 'succeeded' else log.error)(
         'step=%s execution=%s not_before=%s started=%s completed=%s outcome=%s',
         step.job, result.execution or '-', _et(not_before), _et(result.started),
@@ -202,7 +236,8 @@ def run_chain(run_v2, *, project: str, region: str, run_date: date,
               now: Callable[[], datetime], sleep: Callable[[float], None]) -> list[StepResult]:
     """Run the five STEPS in order on `run_date` (an Eastern date)."""
     client = run_v2.JobsClient()
-    return [_run_step(run_v2, client, step, project=project, region=region,
+    executions = run_v2.ExecutionsClient()
+    return [_run_step(run_v2, client, executions, step, project=project, region=region,
                       run_date=run_date, now=now, sleep=sleep) for step in STEPS]
 
 
