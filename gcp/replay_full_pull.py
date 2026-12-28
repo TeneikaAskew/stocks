@@ -29,17 +29,20 @@ from contextlib import contextmanager
 from datetime import date, datetime, time as clock
 from typing import Callable, Optional, Sequence
 
+import numpy as np
 import pandas as pd
 
 from gcp import database, replay_store
-from gcp.bar_recompute import ALLOWED_TICKERS, code_version
+from gcp.bar_recompute import ALLOWED_TICKERS, bars_basis, code_version
 from gcp.fetchers.fetch_alphavantage_intraday import (
     FETCH_OK, _av_cfg, fetch_month, get_api_keys,
 )
 from gcp.fetchers.fetch_market_data import minute_bars_request
-from gcp.fetchers.intraday_bar_flags import read_window
+from gcp.fetchers.intraday_bar_flags import judge_month, read_window, session_digests
+from lib import bar_prints
 from lib.eastern_time import (
-    eastern_bounds_utc, eastern_index_to_utc, market_today, sessions_between, utc_now,
+    eastern_bounds_utc, eastern_index_to_utc, intraday_month_window, market_date,
+    market_today, sessions_between, utc_now,
 )
 
 log = logging.getLogger(__name__)
@@ -76,6 +79,49 @@ PULL_ROW_SQL = (
     "reason = EXCLUDED.reason, rows = EXCLUDED.rows, newest_ts = EXCLUDED.newest_ts, "
     "request = EXCLUDED.request, body_sha256 = EXCLUDED.body_sha256, "
     "object_name = EXCLUDED.object_name"
+)
+
+
+RUN_SQL = (
+    "SELECT tickers, first_session, last_session, status, params, bar_source "
+    "FROM replay.runs WHERE replay_run_id = :r"
+)
+LIVE_COVERAGE_SQL = (
+    "SELECT month, checked_at FROM intraday_bar_flag_coverage "
+    "WHERE ticker = :t AND interval = '1min' AND rule_version = :v "
+    "AND month >= :first AND month <= :last"
+)
+REPLAY_BARS_SQL = (
+    "SELECT ts, open, high, low, close, volume, inserted_at FROM replay.intraday_bars "
+    "WHERE replay_run_id = :r AND ticker = :t AND interval = '1min' "
+    "AND ts >= :start AND ts < :end ORDER BY ts"
+)
+DELETE_FLAGS_SQL = (
+    "DELETE FROM replay.intraday_bar_flags WHERE replay_run_id = :r AND ticker = :t "
+    "AND interval = '1min' AND rule_version = :v AND ts >= :m_start AND ts < :m_end"
+)
+DELETE_COVERAGE_SQL = (
+    "DELETE FROM replay.intraday_bar_flag_coverage WHERE replay_run_id = :r AND ticker = :t "
+    "AND interval = '1min' AND rule_version = :v AND ts = :m_start"
+)
+FLAG_COLUMNS = ('replay_run_id', 'ticker', 'interval', 'ts', 'side', 'rule_version', 'print_kind',
+                'session_part', 'observed', 'reference', 'bound', 'scale', 'excess_bp',
+                'read_start', 'read_end', 'detected_at', 'checked_at', 'run_id', 'judged_with')
+INSERT_FLAGS_SQL = (
+    "INSERT INTO replay.intraday_bar_flags (" + ", ".join(FLAG_COLUMNS) + ") VALUES ("
+    + ", ".join(":" + c for c in FLAG_COLUMNS) + ")"
+)
+COVERAGE_COLUMNS = (
+    'replay_run_id', 'ticker', 'interval', 'ts', 'rule_version', 'month', 'read_start',
+    'read_end', 'params', 'bars_in_month', 'bars_judged', 'first_judged_ts', 'last_judged_ts',
+    'flags_regular_high', 'flags_regular_low', 'flags_extended_high', 'flags_extended_low',
+    'bars_basis', 'session_sha256', 'code_version', 'run_id', 'checked_at', 'cut_at',
+    'cut_source', 'full_pass')
+_JSON_COVERAGE = ('params', 'bars_basis', 'session_sha256', 'code_version')
+INSERT_COVERAGE_SQL = (
+    "INSERT INTO replay.intraday_bar_flag_coverage (" + ", ".join(COVERAGE_COLUMNS) + ") VALUES ("
+    + ", ".join(f"CAST(:{c} AS JSONB)" if c in _JSON_COVERAGE else ":" + c
+                for c in COVERAGE_COLUMNS) + ")"
 )
 
 
@@ -334,6 +380,159 @@ def pull(run_id: str, tickers: Sequence[str], first: date, last: date, *,
                       [f'{t} {y}-{m:02d}' for t, y, m in missing],
                       f' after {type(failure).__name__}' if failure is not None else '')
             return 1
+        return 0
+
+
+# -- fix: the flags ------------------------------------------------------------------
+
+def judge_replay_month(bars: pd.DataFrame, month: tuple[int, int], cut: Optional[datetime],
+                       requested: Sequence[date]) -> tuple[pd.DataFrame, dict]:
+    """The replay's flags of `month` and the cut pass's coverage, from the
+    bars of its read window (pure).
+
+    The cut pass is judge_month over the bars stamped before `cut` (the
+    whole read when `cut` is None), as the live pass read the table when it
+    ran. Where that pass could not judge a bar of a requested session in the
+    month window (a bar at or after the cut, or one of the last two before
+    it: lib.bar_prints judges no bar without two neighbours on each side),
+    and bars beyond the cut exist, the month is judged again over the whole
+    read, and that pass's flags on exactly those bars are kept, chosen by
+    the cut pass's judged mask and not by timestamp (#2077 gap 2). Flags
+    carry judged_with 'cut' or 'full'. The coverage dict is the cut pass's
+    counts plus cut_at, cut_source and full_pass.
+    """
+    bars = bars.sort_values('ts', kind='stable').reset_index(drop=True)
+    cut_read = bars if cut is None else bars[bars['ts'] < cut].reset_index(drop=True)
+    flags, counts = judge_month(cut_read, month)
+    flags = flags.assign(judged_with='cut')
+    _, judged = bar_prints.isolated_prints(cut_read)
+
+    m_start, m_end = intraday_month_window(*month)
+    wanted = set(requested)
+    in_month = (bars['ts'] >= m_start) & (bars['ts'] < m_end)
+    sessions = pd.Series([market_date(t.to_pydatetime()) for t in bars['ts']], index=bars.index)
+    in_request = in_month & sessions.isin(wanted)
+    reach = bar_prints.PARAMS['neighbours']
+    cut_index = len(cut_read)
+    unjudged = np.zeros(len(bars), dtype=bool)
+    unjudged[cut_index:] = True
+    tail = np.arange(len(bars)) >= cut_index - reach
+    unjudged[:cut_index] = ~judged & tail[:cut_index]
+    candidates = bars['ts'][in_request.to_numpy() & unjudged]
+    full_pass = bool(len(candidates)) and len(bars) > cut_index
+    if full_pass:
+        full, _ = judge_month(bars, month)
+        kept = full[full['ts'].isin(set(candidates))].assign(judged_with='full')
+        flags = (pd.concat([flags, kept], ignore_index=True)
+                 .sort_values(['ts', 'side'], kind='stable').reset_index(drop=True))
+    coverage = {**counts, 'cut_at': cut, 'cut_source': 'none' if cut is None else 'live_coverage',
+                'full_pass': full_pass}
+    return flags, coverage
+
+
+def _instant(value):
+    if value is None or (not isinstance(value, datetime) and pd.isna(value)):
+        return None
+    return pd.Timestamp(value).to_pydatetime()
+
+
+def _load_run(run_id: str) -> Optional[dict]:
+    frame = database.query_to_dataframe_strict(RUN_SQL, {'r': run_id})
+    if frame.empty:
+        return None
+    row = frame.iloc[0].to_dict()
+    row['tickers'] = [str(t) for t in row['tickers']]
+    row['first_session'] = pd.Timestamp(row['first_session']).date()
+    row['last_session'] = pd.Timestamp(row['last_session']).date()
+    return row
+
+
+def _read_replay_bars(run_id: str, ticker: str, start: datetime, end: datetime) -> pd.DataFrame:
+    frame = database.query_to_dataframe_strict(
+        REPLAY_BARS_SQL, {'r': run_id, 't': ticker, 'start': start, 'end': end})
+    cols = ['ts', 'open', 'high', 'low', 'close', 'volume', 'inserted_at']
+    if frame.empty:
+        empty = pd.DataFrame({c: pd.Series(dtype='float64') for c in cols})
+        return empty.assign(ts=pd.DatetimeIndex([], tz='UTC'),
+                            inserted_at=pd.DatetimeIndex([], tz='UTC'))
+    for name in ('ts', 'inserted_at'):
+        instants = pd.DatetimeIndex(frame[name])
+        if instants.tz is None:
+            raise ValueError(f'replay.intraday_bars.{name} came back without a zone for {ticker}')
+        frame[name] = instants
+    for name in ('open', 'high', 'low', 'close'):
+        frame[name] = frame[name].astype(float)
+    return frame[cols]
+
+
+def fix_flags(run_id: str) -> int:
+    """The flags half of `fix`: for each ticker of the run, one strict read
+    of the live coverage rows of RULE_VERSION over the target months, then
+    for each target month one strict read of the run's bars over its read
+    window and one transaction replacing the run's flag and coverage rows of
+    that ticker-month."""
+    import sqlalchemy  # noqa: PLC0415
+
+    with replay_store.run_context(run_id):
+        run = _load_run(run_id)
+        if run is None:
+            log.error('fix refused: no run %s in replay.runs', run_id)
+            return 1
+        requested = sessions_between(run['first_session'], run['last_session'])
+        months = target_months(run['first_session'], run['last_session'])
+        now = utc_now()
+        code = code_version()
+        engine = database.get_engine()
+        for ticker in run['tickers']:
+            live = database.query_to_dataframe_strict(LIVE_COVERAGE_SQL, {
+                't': ticker, 'v': bar_prints.RULE_VERSION,
+                'first': date(*months[0], 1), 'last': date(*months[-1], 1)})
+            checked = {(pd.Timestamp(r.month).year, pd.Timestamp(r.month).month): _instant(r.checked_at)
+                       for r in live.itertuples(index=False)}
+            for month in months:
+                start, end = read_window(month)
+                m_start, m_end = intraday_month_window(*month)
+                bars = _read_replay_bars(run_id, ticker, start, end)
+                cut = checked.get(month)
+                flags, coverage = judge_replay_month(bars, month, cut, requested)
+                key = {'r': run_id, 't': ticker, 'v': bar_prints.RULE_VERSION,
+                       'm_start': m_start, 'm_end': m_end}
+                rows = [{
+                    'replay_run_id': run_id, 'ticker': ticker, 'interval': '1min',
+                    'ts': f.ts.to_pydatetime(), 'side': f.side,
+                    'rule_version': bar_prints.RULE_VERSION, 'print_kind': f.print_kind,
+                    'session_part': f.session_part, 'observed': float(f.observed),
+                    'reference': float(f.reference), 'bound': float(f.bound),
+                    'scale': float(f.scale), 'excess_bp': float(f.excess_bp),
+                    'read_start': start, 'read_end': end, 'detected_at': now, 'checked_at': now,
+                    'run_id': run_id, 'judged_with': f.judged_with,
+                } for f in flags.itertuples(index=False)]
+                read = bars if cut is None else bars[bars['ts'] < cut]
+                cover = {
+                    'replay_run_id': run_id, 'ticker': ticker, 'interval': '1min',
+                    'ts': m_start, 'rule_version': bar_prints.RULE_VERSION,
+                    'month': date(month[0], month[1], 1), 'read_start': start, 'read_end': end,
+                    'params': json.dumps(dict(bar_prints.PARAMS), sort_keys=True),
+                    'bars_in_month': coverage['bars_in_month'],
+                    'bars_judged': coverage['bars_judged'],
+                    'first_judged_ts': _instant(coverage['first_judged_ts']),
+                    'last_judged_ts': _instant(coverage['last_judged_ts']),
+                    **{k: coverage[k] for k in coverage if k.startswith('flags_')},
+                    'bars_basis': json.dumps(bars_basis(read), sort_keys=True, default=str),
+                    'session_sha256': json.dumps(session_digests(read), sort_keys=True),
+                    'code_version': json.dumps(code, sort_keys=True),
+                    'run_id': run_id, 'checked_at': now, 'cut_at': coverage['cut_at'],
+                    'cut_source': coverage['cut_source'], 'full_pass': coverage['full_pass'],
+                }
+                with engine.begin() as conn:
+                    conn.execute(sqlalchemy.text(DELETE_FLAGS_SQL), key)
+                    conn.execute(sqlalchemy.text(DELETE_COVERAGE_SQL), key)
+                    if rows:
+                        conn.execute(sqlalchemy.text(INSERT_FLAGS_SQL), rows)
+                    conn.execute(sqlalchemy.text(INSERT_COVERAGE_SQL), cover)
+                log.info('fix flags run=%s ticker=%s month=%04d-%02d flags=%d full_pass=%s cut=%s',
+                         run_id, ticker, month[0], month[1], len(rows), coverage['full_pass'],
+                         coverage['cut_source'])
         return 0
 
 

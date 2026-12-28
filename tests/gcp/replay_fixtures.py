@@ -279,11 +279,12 @@ class RecordingDb:
             compiled = clause.compile(dialect=engine.dialect)
             bound = dict(compiled.params)
             if multiparams:
-                first = multiparams[0]
-                if isinstance(first, dict):
-                    bound.update(first)
-                elif isinstance(first, (list, tuple)) and first and isinstance(first[0], dict):
-                    bound = {'_rows': list(first)}
+                rows = list(multiparams)
+                if len(rows) == 1 and isinstance(rows[0], (list, tuple)):
+                    rows = list(rows[0])
+                if rows and all(isinstance(m, dict) for m in rows):
+                    bound = ({'_rows': [dict(m) for m in rows]} if len(rows) > 1
+                             else {**bound, **rows[0]})
             if params:
                 bound.update(params)
             db.statements.append((str(compiled), bound))
@@ -319,6 +320,8 @@ class RecordingDb:
                     rows.setdefault(int(m.group(2)), {})[m.group(1)] = value
             if rows:
                 out.extend(rows[i] for i in sorted(rows))
+            elif '_rows' in params:
+                out.extend(dict(r) for r in params['_rows'])
             else:
                 out.append(dict(params))
         return out

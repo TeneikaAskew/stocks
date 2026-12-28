@@ -6,7 +6,7 @@ Plan: docs/superpowers/plans/2026-11-17-feat-replay-001-full-pull-replay.md
 from __future__ import annotations
 
 import hashlib
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 import pandas as pd
 import pytest
@@ -476,3 +476,140 @@ def test_the_cli_fences_its_connections(monkeypatch, pull_env, argv_tail):
     monkeypatch.setenv('REPLAY_RUN_ID', 'other-run')
     assert replay_full_pull.main([sub, '--run-id', RUN, *rest]) == 2
     assert made == []
+
+
+# -- the flags, over the live read windows (Task 6: D5, #2077 gap 2) -------------
+
+def _flat_bars(first_day: date, last_day: date, spike_at=None, price=100.0):
+    """Every minute 04:00 to 20:00 ET of each session in [first_day,
+    last_day], flat, with one isolated high at `spike_at` (Eastern naive)."""
+    from lib.eastern_time import sessions_between
+
+    stamps = []
+    for d in sessions_between(first_day, last_day):
+        stamps.append(pd.date_range(f'{d} 04:00', f'{d} 20:00', freq='min'))
+    eastern = pd.DatetimeIndex(np.concatenate([s.values for s in stamps]))
+    bars = pd.DataFrame({'ts': eastern, 'open': price, 'high': price, 'low': price,
+                         'close': price, 'volume': 1})
+    if spike_at is not None:
+        bars.loc[bars['ts'] == pd.Timestamp(spike_at), 'high'] = price * 1.02
+    from lib.eastern_time import eastern_index_to_utc
+    bars['ts'] = eastern_index_to_utc(pd.DatetimeIndex(bars['ts']))
+    return bars
+
+
+import numpy as np  # noqa: E402
+
+
+def test_flags_are_judged_over_the_live_read_window():
+    from gcp.fetchers.intraday_bar_flags import judge_month, read_window
+    from gcp.replay_full_pull import judge_replay_month
+    from lib.eastern_time import intraday_month_window
+
+    bars = _flat_bars(date(2026, 9, 24), date(2026, 11, 8), spike_at='2026-10-30 20:00')
+    start, end = read_window((2026, 10))
+    read = bars[(bars['ts'] >= start) & (bars['ts'] < end)].reset_index(drop=True)
+    cut = datetime(2026, 11, 8, 2, tzinfo=timezone.utc)
+    flags, coverage = judge_replay_month(read, (2026, 10), cut, [date(2026, 10, 30)])
+    expected, counts = judge_month(read[read['ts'] < cut].reset_index(drop=True), (2026, 10))
+    assert list(flags['ts']) == list(expected['ts'])
+    spike = pd.Timestamp('2026-10-31 00:00', tz='UTC')     # 20:00 ET under EDT
+    assert list(flags['ts']) == [spike] and list(flags['side']) == ['high']
+    assert set(flags['judged_with']) == {'cut'}
+    assert coverage['full_pass'] is False and coverage['cut_source'] == 'live_coverage'
+    assert coverage['cut_at'] == cut and coverage['bars_judged'] == counts['bars_judged']
+    m_start, m_end = intraday_month_window(2026, 10)
+    alone, _ = judge_month(bars[(bars['ts'] >= m_start) & (bars['ts'] < m_end)].reset_index(drop=True),
+                           (2026, 10))
+    assert spike not in set(alone['ts'])
+
+
+def _seven_bars():
+    stamps = pd.date_range('2026-11-16 10:00', periods=7, freq='min')
+    bars = pd.DataFrame({'ts': stamps, 'open': 100.0, 'high': 100.0, 'low': 100.0,
+                         'close': 100.0, 'volume': 1})
+    bars.loc[3, 'high'] = 102.0
+    from lib.eastern_time import eastern_index_to_utc
+    bars['ts'] = eastern_index_to_utc(pd.DatetimeIndex(bars['ts']))
+    return bars
+
+
+def test_flags_keep_the_full_pass_where_the_cut_could_not_judge():
+    from gcp.replay_full_pull import judge_replay_month
+
+    bars = _seven_bars()
+    cut = bars['ts'].iloc[5].to_pydatetime()            # before the sixth bar
+    flags, coverage = judge_replay_month(bars, (2026, 11), cut, [date(2026, 11, 16)])
+    assert list(flags['ts']) == [bars['ts'].iloc[3]]
+    assert list(flags['judged_with']) == ['full']
+    assert coverage['full_pass'] is True
+    assert coverage['bars_judged'] == 1               # the cut pass judged the third bar only
+    assert coverage['first_judged_ts'] == bars['ts'].iloc[2]
+
+    after = (bars['ts'].iloc[6] + pd.Timedelta(minutes=1)).to_pydatetime()
+    flags, coverage = judge_replay_month(bars, (2026, 11), after, [date(2026, 11, 16)])
+    assert coverage['full_pass'] is False
+    assert list(flags['judged_with']) == ['cut'] and len(flags) == 1
+
+    flags, coverage = judge_replay_month(bars, (2026, 11), None, [date(2026, 11, 16)])
+    assert coverage['full_pass'] is False and coverage['cut_source'] == 'none'
+    assert coverage['cut_at'] is None
+
+
+def _run_row(tickers=('SPY', 'QQQ', 'IWM'), first=date(2026, 11, 9), last=date(2026, 11, 16),
+             status='pulled'):
+    return {'tickers': list(tickers), 'first_session': first, 'last_session': last,
+            'status': status, 'params': {}, 'bar_source': None}
+
+
+def _fix_db(monkeypatch, run=None, coverage=None, bars=None):
+    run = run or _run_row()
+    db = fx.RecordingDb()
+
+    def runs(sql, params):
+        cols = list(run)
+        return cols, [tuple(run[c] for c in cols)]
+
+    def live_coverage(sql, params):
+        rows = (coverage or {}).get(params[0] if isinstance(params, (list, tuple)) else None, [])
+        return ['month', 'checked_at'], rows
+
+    def replay_bars(sql, params):
+        frame = (bars or {}).get('frame')
+        if frame is None:
+            return ['ts', 'open', 'high', 'low', 'close', 'volume', 'inserted_at'], []
+        cols = ['ts', 'open', 'high', 'low', 'close', 'volume', 'inserted_at']
+        if 'inserted_at' not in frame:
+            frame = frame.assign(inserted_at=pd.Timestamp('2026-11-17 12:20', tz='UTC'))
+        return cols, [tuple(r) for r in frame[cols].itertuples(index=False)]
+
+    db.routes = [('FROM replay.runs', runs),
+                 ('FROM intraday_bar_flag_coverage', live_coverage),
+                 ('FROM replay.intraday_bars', replay_bars)]
+    db.install(monkeypatch)
+    for var, value in (('DB_USER', 'u'), ('DB_PASS', 'p'), ('DB_NAME', 'd'), ('DB_HOST', 'h')):
+        monkeypatch.setenv(var, value)
+    monkeypatch.delenv('REPLAY_RUN_ID', raising=False)
+    return db
+
+
+def test_fix_flags_io_shape(monkeypatch):
+    from gcp import replay_full_pull
+
+    frame = _seven_bars()
+    db = _fix_db(monkeypatch, run=_run_row(first=date(2026, 11, 16), last=date(2026, 11, 16)),
+                 bars={'frame': frame})
+    commits = db.commits
+    assert replay_full_pull.fix_flags(RUN) == 0
+    reads = [t for t, _ in db.statements]
+    assert sum('FROM intraday_bar_flag_coverage' in t for t in reads) == 3
+    assert sum('FROM replay.intraday_bars' in t for t in reads) == 3
+    assert db.commits - commits == 3
+    flag_writes = db.inserted_rows('replay.intraday_bar_flags')
+    assert flag_writes and {r['replay_run_id'] for r in flag_writes} == {RUN}
+    assert {r['judged_with'] for r in flag_writes} == {'cut'}     # no live coverage: no cut
+    coverage = db.inserted_rows('replay.intraday_bar_flag_coverage')
+    assert len(coverage) == 3 and {c['cut_source'] for c in coverage} == {'none'}
+    from gcp.replay_store import write_targets
+    targets = {t for s in db.driver_log for t in (write_targets(s) or ())}
+    assert targets == {'replay.intraday_bar_flags', 'replay.intraday_bar_flag_coverage'}
