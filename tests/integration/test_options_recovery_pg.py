@@ -22,12 +22,14 @@ from gcp.research import p7_build_multi_tf_features as p7
 from gcp.research.p2_build_gamma_levels import CREATE_TABLE_SQL, _process_one_day
 from gcp.research.strat_engine import strat_data_builder as strat
 from gcp.research.strat_engine.strat_data_builder import FOUR_H_DDL
-from lib.eastern_time import eastern_index_to_utc
+from lib.eastern_time import eastern_index_to_utc, utc_now
 from lib.features.flow_direction import compute_daily_greeks_frame
 from lib.options_greeks import get_rate_and_yield
 from lib.options_revisions import (
+    Visibility,
     manifest_sha256,
     partition_content_sha256,
+    revision_visible,
     row_content_sha256,
     run_id_for,
     sha256_hex,
@@ -728,6 +730,64 @@ def test_a_row_of_another_source_on_a_captured_key_refuses(recovery_db):
     assert _stored(recovery_db) == untouched
 
 
+def test_stale_feature_row_of_the_dependent_session_is_deleted(
+        recovery_db, seed):
+    """A bar the recompute does not produce would keep its old context."""
+    table = "strat_features_5m"
+    stray = {"ticker": "SPY", "ts": "2026-10-09T03:07:00+00:00", "tf": "5m"}
+    kept = [{**stray, "ticker": "IWM", "bar_date": DEPENDENT_DATE},
+            {**stray, "ts": "2026-10-08T03:07:00+00:00", "bar_date": SOURCE_DATE}]
+    seed(table, [{**stray, "bar_date": DEPENDENT_DATE}, *kept])
+
+    result = _run(recovery_db)
+
+    with recovery_db.connect() as conn:
+        rows, with_gamma = conn.execute(sqlalchemy.text(
+            f"SELECT count(*), count(total_gex) FROM {table} "
+            "WHERE ticker = 'SPY' AND bar_date = :d"), {"d": DEPENDENT_DATE}).one()
+        assert conn.execute(sqlalchemy.text(
+            f"SELECT count(*) FROM {table}")).scalar_one() == rows + len(kept)
+    assert rows == with_gamma == SESSION_BARS["5m"]
+    (deleted,) = [e for e in result.manifest if e["disposition"] == "deleted"]
+    assert deleted["table_name"] == table
+    assert deleted["pk_json"] == (
+        '[["ticker","SPY"],["ts","2026-10-09T03:07:00.000000Z"]]')
+    assert _verify(recovery_db, result.run_id) == _report()
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["absent", "old_row"])
+@pytest.mark.parametrize("table, writer, nothing", [
+    ("daily_vex", "_write_daily_vex", lambda *args: 0),
+    ("options_daily_features", "build_materialized", lambda *args: 0),
+    ("etf_options_daily_greeks", "upsert_daily_greeks", lambda *args: 0),
+])
+def test_missing_daily_row_refuses_with_zero_writes(
+        recovery_db, seed, monkeypatch, table, writer, nothing, stored):
+    """A builder that found nothing to write must not pass for a rebuilt date,
+    not even when an older row is stored."""
+    if stored:
+        seed(table, [{"ticker": "SPY", "snapshot_date": SOURCE_DATE}])
+    untouched = _stored(recovery_db)
+    monkeypatch.setattr(recovery, writer, nothing)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db)
+
+    assert refused.value.reason == "daily_row_missing"
+    assert _stored(recovery_db) == untouched
+
+
+def test_unparsable_expiration_refuses_before_any_write(recovery_db):
+    untouched = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db, captures=[_altered_capture(
+            lambda records: records[0].update(expiration="S3ntinel"))])
+
+    assert refused.value.reason == "lossy_normalisation"
+    assert _stored(recovery_db) == untouched
+
+
 def test_missing_gamma_context_refuses_with_zero_writes(recovery_db, seed):
     """The feature builder takes the date's context from its first level row,
     here one of a kind the recovery does not own, which carries none."""
@@ -798,6 +858,51 @@ def test_retry_with_equal_content_is_a_no_op_with_zero_writes(recovery_db):
             second.partition_content_sha256) == (
         first.run_id, first.manifest, first.manifest_sha256,
         first.partition_content_sha256)
+
+
+def test_retry_says_whether_its_publication_is_outstanding(recovery_db):
+    scope = recovery.RunScope(("SPY", "IWM"), SOURCE_DATE, DEPENDENT_DATE)
+    run_id = _run(recovery_db, scope=scope).run_id
+
+    for ticker in scope.tickers:
+        assert _run(recovery_db, scope=scope).awaiting_publication is True
+        recovery.publish_revision(recovery_db, ticker=ticker,
+                                  snapshot_date=SOURCE_DATE, run_id=run_id)
+    assert _run(recovery_db, scope=scope).awaiting_publication is False
+
+
+def _later(*tickers: str, kind: str = "both") -> list[recovery.SourceCapture]:
+    """The same bytes captured a minute later: another run."""
+    return [replace(c, captured_at=c.captured_at + timedelta(minutes=1))
+            for c in _captures(*tickers, kind=kind)]
+
+
+@pytest.mark.parametrize("commit", [True, False], ids=["commit", "dry_run"])
+@pytest.mark.parametrize("published", [True, False],
+                         ids=["published", "unpublished"])
+def test_another_run_on_a_recorded_partition_refuses(
+        recovery_db, commit, published):
+    """Two ledger rows would hide the repaired partition from every as-of
+    reader for good."""
+    run_id = _committed_run_id(recovery_db)
+    visibility = Visibility.unavailable("unpublished")
+    if published:
+        recovery.publish_revision(recovery_db, ticker="SPY",
+                                  snapshot_date=SOURCE_DATE, run_id=run_id)
+        visibility = Visibility.ok()
+    stored = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db, captures=_later("SPY"), commit=commit)
+
+    assert refused.value.reason == "partition_already_recorded"
+    assert _stored(recovery_db) == stored
+    assert _visible(recovery_db) == visibility
+
+
+def _visible(engine, as_of=None, ticker="SPY") -> Visibility:
+    with engine.connect() as conn:
+        return revision_visible(conn, ticker, SOURCE_DATE, as_of or utc_now())
 
 
 def _uneven(records: list[dict]) -> None:
@@ -1293,7 +1398,10 @@ def test_verify_flags_an_archive_that_is_not_the_recorded_one(
 
 
 def test_manifest_completeness_over_dispositions(recovery_db):
+    # A partition a builder wrote: the rows of a run without its records.
     _run(recovery_db)
+    for table in LEDGER_TABLES:
+        _execute(recovery_db, f"DELETE FROM {table}")
     _insert_contract(recovery_db, 1.0)
     _execute(recovery_db, "UPDATE daily_vex SET total_vex = -1 "
                           "WHERE snapshot_date = :d", d=SOURCE_DATE)
@@ -1304,10 +1412,7 @@ def test_manifest_completeness_over_dispositions(recovery_db):
                     for key in recovery.scope_keys(conn, tw)}
 
     before = live_keys()
-    # The same body captured a minute later is another run.
-    captures = [replace(c, captured_at=c.captured_at + timedelta(minutes=1))
-                for c in _captures("SPY")]
-    run_id = _committed_run_id(recovery_db, captures=captures)
+    run_id = _committed_run_id(recovery_db)
     after = live_keys()
 
     with recovery_db.connect() as conn:
@@ -1452,8 +1557,135 @@ def test_marker_blocks_older_snapshot_for_both_builders(recovery_db, builder):
     assert (marked["gamma_regime"] == "unknown").all()
 
 
-def test_successful_recovery_removes_the_marker(recovery_db):
+def _seed_partial_partition(engine) -> None:
+    """What the nightly builders leave of a one-sided date: a contract and a
+    daily row, which a marker run records without touching them."""
+    _insert_contract(engine, 1.0)
+    _execute(engine, "INSERT INTO daily_vex (ticker, snapshot_date, total_vex) "
+                     "VALUES ('SPY', :d, -1)", d=SOURCE_DATE)
+
+
+def test_marker_run_is_never_published(recovery_db):
+    _seed_partial_partition(recovery_db)
+    run_id = _mark(recovery_db).run_id
+    stored = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        recovery.publish_revision(recovery_db, ticker="SPY",
+                                  snapshot_date=SOURCE_DATE, run_id=run_id)
+
+    assert refused.value.reason == "marker_run_not_publishable"
+    assert _stored(recovery_db) == stored
+    assert _visible(recovery_db) == Visibility.unavailable("unpublished")
+    # So a retry of it has no publication outstanding.
+    assert _mark(recovery_db).awaiting_publication is False
+
+
+def test_another_marker_run_on_a_marked_partition_refuses(recovery_db):
     _mark(recovery_db)
+    stored = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _mark(recovery_db, captures=_later("SPY", kind="calls_only"))
+
+    assert refused.value.reason == "partition_already_recorded"
+    assert _stored(recovery_db) == stored
+
+
+def test_marker_run_on_a_recovered_partition_refuses(recovery_db):
+    _run(recovery_db)
+    stored = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _mark(recovery_db)
+
+    assert refused.value.reason == "partition_already_recorded"
+    assert _stored(recovery_db) == stored
+
+
+def test_marker_run_of_more_tickers_is_superseded_only_as_a_whole(recovery_db):
+    """Its manifest is one: taking one ticker's rows out of it would leave the
+    other ticker's ledger row without the manifest it hashes."""
+    both = recovery.RunScope(("SPY", "IWM"), SOURCE_DATE, DEPENDENT_DATE)
+    calls = [replace(c, body=body, body_sha256=sha256_hex(body))
+             for c in _captures("SPY", "IWM") for body in [_calls_of(c)]]
+    marker = _mark(recovery_db, scope=both, captures=calls)
+    stored = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db)
+    assert refused.value.reason == "marker_run_spans_other_tickers"
+    assert _stored(recovery_db) == stored
+
+    result = _run(recovery_db, scope=both)
+    assert result.committed
+    assert _superseded(result) == {
+        "SPY": [marker.run_id], "IWM": [marker.run_id]}
+    assert {row[0] for row in _ledger_runs(recovery_db)} == {result.run_id}
+
+
+def _calls_of(capture) -> bytes:
+    payload = json.loads(capture.body)
+    payload["data"] = [r for r in payload["data"] if r["type"] == "call"]
+    return json.dumps(payload).encode()
+
+
+def _ledger_runs(engine) -> list:
+    with engine.connect() as conn:
+        return conn.execute(sqlalchemy.text(
+            "SELECT run_id FROM options_partition_revisions UNION ALL "
+            "SELECT DISTINCT run_id FROM options_recovery_manifest")).all()
+
+
+def _superseded(result) -> dict[str, list[str]]:
+    """The superseded runs each ticker's deleted marker names."""
+    return {
+        dict(json.loads(e["pk_json"]))["ticker"]:
+            e["source_identity"]["superseded_runs"]
+        for e in result.manifest if "superseded_runs" in e["source_identity"]}
+
+
+def test_recovery_supersedes_the_marker_run(recovery_db):
+    _seed_partial_partition(recovery_db)
+    marker = _mark(recovery_db)
+    marked = _stored(recovery_db)
+    assert not _run(recovery_db, commit=False).committed
+    assert _stored(recovery_db) == marked
+
+    result = _run(recovery_db)
+
+    assert result.committed
+    assert _superseded(result) == {"SPY": [marker.run_id]}
+    assert [row[0] for row in _ledger_runs(recovery_db)] == [result.run_id] * 2
+    assert _verify(recovery_db, result.run_id) == _report()
+    assert _visible(recovery_db) == Visibility.unavailable("unpublished")
+    published = recovery.publish_revision(
+        recovery_db, ticker="SPY", snapshot_date=SOURCE_DATE,
+        run_id=result.run_id)
+    assert _visible(recovery_db, published) == Visibility.ok()
+    # The superseded run is gone, so repeating it does not bring it back.
+    with pytest.raises(recovery.Refusal) as refused:
+        _mark(recovery_db)
+    assert refused.value.reason == "partition_already_recorded"
+    assert _run(recovery_db).rows_written == {}
+
+
+def test_recovery_refuses_a_marker_run_whose_marker_is_gone(recovery_db):
+    """There is then no manifest entry to record the superseded run on."""
+    _mark(recovery_db)
+    _execute(recovery_db, "DELETE FROM gamma_levels_eod "
+                          "WHERE level_kind = 'unavailable'")
+    stored = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db)
+
+    assert refused.value.reason == "superseded_marker_missing"
+    assert _stored(recovery_db) == stored
+
+
+def test_successful_recovery_removes_the_marker(recovery_db):
+    marker_run = _mark(recovery_db).run_id
 
     result = _run(recovery_db)
 
@@ -1464,14 +1696,14 @@ def test_successful_recovery_removes_the_marker(recovery_db):
                  if f'"{recovery.MARKER_LEVEL_KIND}"' in key]
     assert (marker["disposition"], marker["content_sha256_after"]) == ("deleted", None)
     assert marker["content_sha256_before"] is not None
+    assert marker["source_identity"] == {
+        **_header(_captures("SPY"))["sources"][0], "superseded_runs": [marker_run]}
     assert _verify(recovery_db, result.run_id) == _report()
 
 
 def test_verify_checks_a_marker_run_against_its_archived_bytes(recovery_db):
     _insert_contract(recovery_db, 1.0)  # recorded, but not from this capture
     run_id = _mark(recovery_db).run_id
-    recovery.publish_revision(recovery_db, ticker="SPY",
-                              snapshot_date=SOURCE_DATE, run_id=run_id)
     bodies = {"SPY": _captures("SPY", kind="calls_only")[0].body}
 
     assert _verify(recovery_db, run_id, bodies=bodies) == _report()

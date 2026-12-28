@@ -21,7 +21,19 @@ stamps them: only then may an as-of reader use the recovered rows.
 The marker: with ``mark_unavailable`` the run is for a source date whose capture
 holds one side only. It writes one valueless ``gamma_levels_eod`` row, so the
 feature builders find the date without context instead of taking an older one,
-and nothing else but the ledger. The next both-sided recovery deletes it.
+and nothing else but the ledger. A marker run is never published, so an as-of
+reader finds the partition unavailable. The next both-sided recovery deletes the
+marker and supersedes its run, which its own manifest then names.
+
+One partition, one run: a partition the ledger holds under another run id is a
+``partition_already_recorded`` Refusal, as a second ledger row would hide it from
+every as-of reader. Only marker runs may be superseded, and one that covers
+several tickers only by a recovery of them all.
+
+The accepted window: between the locked re-read of the scope and the write, a
+row another session INSERTs in the scope is not detected. No row exists yet to be
+locked, and the run records what it finds after its writes. Run it only while the
+collectors and builders of the scope's tables are idle.
 
 The evidence: ``export_manifest`` uploads a run's header and manifest, and
 ``verify_ledger_row`` checks a recorded partition from the database and the
@@ -123,6 +135,7 @@ from gcp.fetchers.fetch_av_historical_options import (
     CollectorRefusal,
     IncompleteChainError,
     _normalize_av_response,
+    database_sqlstate,
     refuse_differing_duplicates,
     require_both_sides,
 )
@@ -132,7 +145,6 @@ from gcp.research.p2_build_gamma_levels import (
     _process_one_day,
 )
 from gcp.research.strat_engine.strat_data_builder import (
-    PRIOR_SNAPSHOT_MAX_AGE,
     TF_LIST,
     _add_context,
     _compute_terciles,
@@ -142,7 +154,7 @@ from gcp.research.strat_engine.strat_data_builder import (
     _load_vix_per_date,
 )
 from lib.api_client import request_failure_reason
-from lib.eastern_time import as_utc_instant, utc_now
+from lib.eastern_time import as_utc_instant, next_session, utc_now
 from lib.features.experimental.options_derived import build_materialized
 from lib.features.flow_direction import compute_daily_greeks_frame
 from lib.gamma import SIDES_CALLS_ONLY, SIDES_EMPTY, SIDES_PUTS_ONLY, total_vex
@@ -468,9 +480,16 @@ def _has_utf8_form(value: Any) -> bool:
         return False
 
 
+def _is_iso_date(value: Any) -> bool:
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except (TypeError, ValueError):
+        return False
+
+
 def _require_lossless(raw: pd.DataFrame, frame: pd.DataFrame) -> None:
     """Refuse a frame that lost a record or a value the vendor did send, or
-    that holds text the database cannot store.
+    that holds text the database cannot store or a date that is not one.
 
     Normalisation drops a record it cannot key and turns a number it cannot
     read into NaN. Only a value the vendor left empty may be missing.
@@ -485,6 +504,8 @@ def _require_lossless(raw: pd.DataFrame, frame: pd.DataFrame) -> None:
             raise Refusal("lossy_normalisation")
         if not frame[col].map(_has_utf8_form).all():
             raise Refusal("lossy_normalisation")
+    if not all(raw[col].map(_is_iso_date).all() for col in ("date", "expiration")):
+        raise Refusal("lossy_normalisation")
 
 
 def _one_sided(frame: pd.DataFrame) -> bool:
@@ -505,6 +526,9 @@ def _chain_frame(capture: SourceCapture, *,
         capture.body, capture.ticker, capture.snapshot_date).get("data")
     if not records:
         raise Refusal("incomplete_chain", sides=SIDES_EMPTY)
+    if not (isinstance(records, list)
+            and all(isinstance(record, dict) for record in records)):
+        raise Refusal("vendor_refusal")
     day = capture.snapshot_date.isoformat()
     for record in records:
         if (record.get("symbol", capture.ticker) != capture.ticker
@@ -647,9 +671,9 @@ def _scope_select(table: str, scope: RunScope) -> tuple[str, dict]:
 def _frames_by_ticker(scope: RunScope,
                       frames: Sequence[pd.DataFrame]) -> dict[str, pd.DataFrame]:
     """The frames in scope order; refuse any that are not exactly the scope,
-    and a dependent date whose features would not read the source date."""
-    gap = scope.dependent_date - scope.source_date
-    if not timedelta(0) < gap <= PRIOR_SNAPSHOT_MAX_AGE:
+    and a dependent date that is not the session after the source date: only
+    that session's features read the source date's context."""
+    if scope.dependent_date != next_session(scope.source_date):
         raise Refusal("scope_mismatch")
     chains = {(frame["ticker"].iloc[0], frame["snapshot_date"].iloc[0]): frame
               for frame in frames}
@@ -750,6 +774,19 @@ def _write_gamma_levels(conn: Connection, scope: RunScope,
                 "AND level_kind IN ('king','gate','gamma_balance')"),
             {"t": ticker, "d": scope.source_date})
         written += _upsert_known_columns(conn, frame, "gamma_levels_eod")
+    return written
+
+
+def _require_daily_rows(conn: Connection, scope: RunScope, table: str,
+                        written: int) -> int:
+    """*written*, if the writer wrote each ticker's one row of the date. A
+    builder that found nothing to compute writes none and does not fail."""
+    condition, params = _partition(table, scope)
+    stored = conn.execute(
+        sqlalchemy.text(f"SELECT ticker FROM {table} WHERE {condition}"),
+        params).scalars().all()
+    if written != len(scope.tickers) or sorted(stored) != sorted(scope.tickers):
+        raise Refusal("daily_row_missing")
     return written
 
 
@@ -864,6 +901,9 @@ def _write_features(conn: Connection, scope: RunScope, tf_label: str,
                     tf_arg: str | None,
                     load_inputs: Callable[[Connection, str, RunScope], _FeatureInputs]
                     ) -> int:
+    """Make each ticker's stored session equal the recompute: a bar it does not
+    produce is deleted, as its context would stay that of the old chain."""
+    table = f"strat_features_{tf_label}"
     written = 0
     for ticker in scope.tickers:
         inputs = load_inputs(conn, ticker, scope)
@@ -877,7 +917,13 @@ def _write_features(conn: Connection, scope: RunScope, tf_label: str,
             raise Refusal("missing_gamma_context")
         rows["ticker"] = ticker
         rows["computed_at"] = utc_now()
-        written += _upsert_known_columns(conn, rows, f"strat_features_{tf_label}")
+        sqltypes = _sqltypes(conn, table)
+        computed = [typed_row({"ts": ts}, sqltypes)["ts"] for ts in rows["ts"]]
+        conn.execute(
+            sqlalchemy.text(f"DELETE FROM {table} WHERE ticker = :t "
+                            "AND bar_date = :d AND NOT ts = ANY(:computed)"),
+            {"t": ticker, "d": scope.dependent_date, "computed": computed})
+        written += _upsert_known_columns(conn, rows, table)
     return written
 
 
@@ -905,9 +951,12 @@ def plan_write_set(conn: Connection, scope: RunScope,
     writers: dict[str, Callable[[Connection], int]] = {
         "etf_options_snapshots": lambda c: _write_snapshots(c, scope, chains),
         "gamma_levels_eod": lambda c: _write_gamma_levels(c, scope, levels),
-        "daily_vex": lambda c: _write_daily_vex(c, scope, chains, levels),
-        "options_daily_features": lambda c: _write_daily_features(c, scope),
-        "etf_options_daily_greeks": lambda c: _write_daily_greeks(c, scope),
+        "daily_vex": lambda c: _require_daily_rows(
+            c, scope, "daily_vex", _write_daily_vex(c, scope, chains, levels)),
+        "options_daily_features": lambda c: _require_daily_rows(
+            c, scope, "options_daily_features", _write_daily_features(c, scope)),
+        "etf_options_daily_greeks": lambda c: _require_daily_rows(
+            c, scope, "etf_options_daily_greeks", _write_daily_greeks(c, scope)),
         **{f"strat_features_{label}": functools.partial(
             _write_features, scope=scope, tf_label=label, tf_arg=arg,
             load_inputs=load_inputs) for label, arg in TF_LIST},
@@ -999,9 +1048,11 @@ class RecoveryResult:
     ``partition_content_sha256`` maps each ticker to the hash of its own rows,
     the dependent session's included; ``manifest_sha256`` covers the run.
     ``rows_written`` is empty when the run was already recorded and its rows
-    are still the stored ones. ``pre_write_backup`` maps each table to the sha256 of its archived
-    rows, and is empty when the run was already recorded: the first
-    invocation's backup stands.
+    are still the stored ones. ``pre_write_backup`` maps each table to the
+    sha256 of its archived rows, and is empty when the run was already
+    recorded: the first invocation's backup stands. ``awaiting_publication`` is
+    True for a recorded run with a ticker whose publication step has not run;
+    never for a marker run, which has none.
     """
 
     run_id: str
@@ -1011,10 +1062,19 @@ class RecoveryResult:
     manifest_sha256: str
     rows_written: dict[str, int]
     pre_write_backup: dict[str, str]
+    awaiting_publication: bool = False
 
 
 #: Per table, ``pk_json`` to content hash.
 _Hashes = Mapping[str, Mapping[str, str]]
+
+
+class _Recorded(NamedTuple):
+    """One ledger row of a recorded run."""
+
+    partition_content_sha256: str
+    manifest_sha256: str
+    published_at: datetime | None
 
 
 def _archive_to_gcs(blob_path: str, text: str) -> None:
@@ -1029,15 +1089,103 @@ def _rows_document(conn: Connection, tw: TableWrite, rows: list) -> bytes:
 
 
 def _recorded_revisions(conn: Connection, scope: RunScope,
-                        run_id: str) -> dict[str, tuple[str, str]]:
-    """The ledger's ``(partition, manifest)`` hashes of this run, by ticker."""
+                        run_id: str) -> dict[str, _Recorded]:
+    """The ledger's record of this run, by ticker."""
     rows = conn.execute(
         sqlalchemy.text(
-            "SELECT ticker, partition_content_sha256, manifest_sha256 "
+            "SELECT ticker, partition_content_sha256, manifest_sha256, "
+            " published_at "
             "FROM options_partition_revisions WHERE ticker = ANY(:tickers) "
             "AND snapshot_date = :d AND run_id = :r"),
         {"tickers": list(scope.tickers), "d": scope.source_date, "r": run_id})
-    return {ticker: (partition, manifest) for ticker, partition, manifest in rows}
+    return {ticker: _Recorded(*columns) for ticker, *columns in rows}
+
+
+def _is_marker(entry: Mapping[str, Any]) -> bool:
+    return (entry["table_name"] == "gamma_levels_eod"
+            and _is_marker_key(entry["pk_json"]))
+
+
+def _is_marker_manifest(entries: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether these are the entries of a run that only marked its partitions:
+    it left a marker, and no other entry records a change.
+
+    The rows a marker run found and kept are entries of it too, as ``no_op``.
+    """
+    marked = False
+    for entry in entries:
+        if _is_marker(entry):
+            marked |= entry["disposition"] != "deleted"
+        elif entry["disposition"] != "no_op":
+            return False
+    return marked
+
+
+def _is_marker_run(conn: Connection, run_id: str) -> bool:
+    """``_is_marker_manifest`` of a recorded run, read without the entries that
+    cannot decide it: a run has thousands."""
+    return _is_marker_manifest(conn.execute(
+        sqlalchemy.text(
+            "SELECT table_name, pk_json, disposition "
+            "FROM options_recovery_manifest WHERE run_id = :r "
+            "AND (disposition <> 'no_op' OR table_name = 'gamma_levels_eod')"),
+        {"r": run_id}).mappings())
+
+
+def _superseded_runs(conn: Connection, scope: RunScope, run_id: str,
+                     mark_unavailable: bool) -> dict[str, list[str]]:
+    """The marker runs a both-sided recovery replaces, by ticker.
+
+    Any other run on a partition of the scope is a Refusal: with two ledger
+    rows the partition would be hidden from every as-of reader for good.
+    """
+    others = conn.execute(
+        sqlalchemy.text(
+            "SELECT ticker, run_id, published_at "
+            "FROM options_partition_revisions WHERE ticker = ANY(:tickers) "
+            "AND snapshot_date = :d AND run_id <> :r ORDER BY ticker, run_id"),
+        {"tickers": list(scope.tickers), "d": scope.source_date,
+         "r": run_id}).all()
+    runs = sorted({other.run_id for other in others})
+    if others and (mark_unavailable
+                   or any(other.published_at is not None for other in others)
+                   or not all(_is_marker_run(conn, run) for run in runs)):
+        raise Refusal("partition_already_recorded")
+    if runs and conn.execute(
+            sqlalchemy.text(
+                "SELECT EXISTS (SELECT 1 FROM options_partition_revisions "
+                "WHERE run_id = ANY(:runs) AND NOT ticker = ANY(:tickers))"),
+            {"runs": runs, "tickers": list(scope.tickers)}).scalar_one():
+        # Its other tickers' ledger rows hash the one manifest it has.
+        raise Refusal("marker_run_spans_other_tickers")
+    superseded: dict[str, list[str]] = {}
+    for other in others:
+        superseded.setdefault(other.ticker, []).append(other.run_id)
+    return superseded
+
+
+def _supersede(conn: Connection, manifest: Sequence[dict],
+               superseded: Mapping[str, list[str]]) -> None:
+    """Delete the superseded runs' ledger and manifest rows, and name them on
+    this run's entry for the marker each ticker lost."""
+    if not superseded:
+        return
+    recorded = set()
+    for entry in manifest:
+        ticker = _ticker_of(entry["pk_json"])
+        if (ticker in superseded and _is_marker(entry)
+                and entry["disposition"] == "deleted"):
+            entry["source_identity"] = {
+                **entry["source_identity"],
+                "superseded_runs": superseded[ticker]}
+            recorded.add(ticker)
+    if recorded != set(superseded):
+        raise Refusal("superseded_marker_missing")
+    runs = sorted({run for own in superseded.values() for run in own})
+    for table in ("options_recovery_manifest", "options_partition_revisions"):
+        conn.execute(sqlalchemy.text(
+            f"DELETE FROM {table} WHERE run_id = ANY(:runs)"), {"runs": runs})
+    log.info("recovery: superseded marker run(s) %s", ", ".join(runs))
 
 
 def _archive_pre_write(conn: Connection, scope: RunScope,
@@ -1077,8 +1225,12 @@ def _ticker_of(key: str) -> str:
     return dict(json.loads(key))["ticker"]
 
 
+def _is_marker_key(key: str) -> bool:
+    return dict(json.loads(key)).get("level_kind") == MARKER_LEVEL_KIND
+
+
 def _model_rule(table: str, key: str) -> str:
-    if dict(json.loads(key)).get("level_kind") == MARKER_LEVEL_KIND:
+    if _is_marker_key(key):
         return MARKER_RULE
     return MODEL_RULES[table]
 
@@ -1135,7 +1287,7 @@ def _stored_manifest(conn: Connection, run_id: str) -> list[dict]:
 
 def _verify_recorded_run(conn: Connection, scope: RunScope, run_id: str,
                          plan: Sequence[TableWrite],
-                         recorded: Mapping[str, tuple[str, str]],
+                         recorded: Mapping[str, _Recorded],
                          backup: Mapping[str, str]) -> RecoveryResult:
     """The recorded run, if its rows are still exactly the stored ones.
 
@@ -1151,13 +1303,16 @@ def _verify_recorded_run(conn: Connection, scope: RunScope, run_id: str,
             kept.setdefault(entry["table_name"], {})[entry["pk_json"]] = (
                 entry["content_sha256_after"])
     partitions, digest = _partition_sha256(scope, live), manifest_sha256(manifest)
-    if live != kept or recorded != {
+    if live != kept or {ticker: row[:2] for ticker, row in recorded.items()} != {
             ticker: (partition, digest) for ticker, partition in partitions.items()}:
         raise Refusal("content_changed_on_retry")
     return RecoveryResult(
         run_id=run_id, committed=False, manifest=manifest,
         partition_content_sha256=partitions, manifest_sha256=digest,
-        rows_written={}, pre_write_backup=dict(backup))
+        rows_written={}, pre_write_backup=dict(backup),
+        awaiting_publication=(
+            any(row.published_at is None for row in recorded.values())
+            and not _is_marker_manifest(manifest)))
 
 
 def _record_run(conn: Connection, scope: RunScope,
@@ -1190,6 +1345,7 @@ def _recover_in_transaction(conn: Connection, *, scope: RunScope,
                             header: Mapping[str, Any], run_id: str,
                             plan: Sequence[TableWrite],
                             backup: Mapping[str, str],
+                            mark_unavailable: bool,
                             after_validate: Callable[[], None] | None,
                             computed_at: datetime) -> RecoveryResult:
     """Validate, write and record on the open transaction, which stays the
@@ -1198,6 +1354,7 @@ def _recover_in_transaction(conn: Connection, *, scope: RunScope,
         conn.execute(
             sqlalchemy.text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
             {"k": f"options_recovery:{ticker}:{scope.source_date}"})
+    superseded = _superseded_runs(conn, scope, run_id, mark_unavailable)
     recorded = _recorded_revisions(conn, scope, run_id)
     if recorded:
         return _verify_recorded_run(conn, scope, run_id, plan, recorded, backup)
@@ -1218,6 +1375,7 @@ def _recover_in_transaction(conn: Connection, *, scope: RunScope,
     if unrelated_row_counts(conn, scope) != unrelated:
         raise Refusal("unrelated_rows_changed")
     manifest = _build_manifest(run_id, header, before, after)
+    _supersede(conn, manifest, superseded)
     result = RecoveryResult(
         run_id=run_id,
         committed=False,
@@ -1228,16 +1386,6 @@ def _recover_in_transaction(conn: Connection, *, scope: RunScope,
         pre_write_backup=dict(backup))
     _record_run(conn, scope, captures, header, result, computed_at)
     return result
-
-
-def _sqlstate(exc: sqlalchemy.exc.StatementError) -> str | None:
-    """The server's error code, or None when the server gave none."""
-    detail = exc.orig.args[0] if exc.orig is not None and exc.orig.args else None
-    code = (detail.get("C") if isinstance(detail, dict)  # pg8000
-            else getattr(exc.orig, "pgcode", None))  # psycopg2
-    if isinstance(code, str) and re.fullmatch("[0-9A-Z]{5}", code):
-        return code
-    return None
 
 
 def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
@@ -1252,6 +1400,8 @@ def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
     Without *commit* the same transaction runs and is rolled back. A run the
     ledger already holds writes nothing: while its rows are the stored ones it
     returns ``committed=False`` with no ``rows_written``, else it is a Refusal.
+    So is a partition the ledger holds under another run id, dry run included,
+    unless that run only marked it: a both-sided recovery supersedes it.
     *after_validate* runs between the validation and the writes.
 
     With *mark_unavailable* the captures are one-sided chains, and the run
@@ -1283,6 +1433,7 @@ def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
                 result = _recover_in_transaction(
                     conn, scope=scope, captures=captures, header=header,
                     run_id=run_id, plan=plan, backup=backup,
+                    mark_unavailable=mark_unavailable,
                     after_validate=after_validate,
                     computed_at=as_utc_instant(clock()))
                 if commit and result.rows_written:
@@ -1301,7 +1452,7 @@ def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
                     transaction.rollback()
     except sqlalchemy.exc.StatementError as exc:
         # Its text and parameters can hold vendor values.
-        database_error = Refusal("database_error", sqlstate=_sqlstate(exc))
+        database_error = Refusal("database_error", sqlstate=database_sqlstate(exc))
     except UnicodeError:  # holds the text the driver could not encode
         database_error = Refusal("database_error")
     if database_error is not None:
@@ -1319,11 +1470,15 @@ def publish_revision(engine, *, ticker: str, snapshot_date: date,
     Call it once ``run_recovery`` has returned: the stamp is the server's clock
     in a transaction of its own, so it is never before the recovery's commit.
     A published revision keeps its stamp, which a retry returns. Without a
-    ledger row the step is a ``no_ledger_row`` Refusal.
+    ledger row the step is a ``no_ledger_row`` Refusal. A marker run is a
+    ``marker_run_not_publishable`` Refusal: unpublished is what hides its
+    partition from the as-of readers.
     """
     key = "ticker = :t AND snapshot_date = :d AND run_id = :r"
     params = {"t": ticker, "d": snapshot_date, "r": run_id}
     with engine.begin() as conn:
+        if _is_marker_run(conn, run_id):
+            raise Refusal("marker_run_not_publishable")
         published = conn.execute(
             sqlalchemy.text(
                 "UPDATE options_partition_revisions "
@@ -1861,7 +2016,9 @@ def _publication_step(args: argparse.Namespace, engine, *, run_id: str,
                       ledger_manifest_sha256: str,
                       pre_write_backup: Callable[[], Mapping[str, str]],
                       bodies: Callable[[], Mapping[str, bytes]]) -> int:
-    """Export, publish and verify a committed run."""
+    """Export, publish and verify a committed run; a marker run is not
+    published."""
+    marker_run = _is_marker_manifest(entries)
     try:
         _, document_sha256 = export_manifest(
             args.bucket, run_id, header, entries,
@@ -1869,7 +2026,10 @@ def _publication_step(args: argparse.Namespace, engine, *, run_id: str,
             pre_write_backup=pre_write_backup())
         log.info("recovery: manifest options-recovery/%s/manifest.json sha256 "
                  "%s", run_id, document_sha256)
-        for ticker in args.tickers:
+        if marker_run:
+            log.info("recovery: marker run %s: nothing is published, so as-of "
+                     "readers find its partitions unavailable", run_id)
+        for ticker in () if marker_run else args.tickers:
             published_at = publish_revision(
                 engine, ticker=ticker, snapshot_date=args.source_date,
                 run_id=run_id)
@@ -1889,9 +2049,9 @@ def _publication_step(args: argparse.Namespace, engine, *, run_id: str,
         _log_failure(exc)
         passed = False
     if not passed:
-        log.error("recovery: run %s is committed and published but its "
-                  "verification did not pass; check with --verify-only "
-                  "--run-id %s", run_id, run_id)
+        log.error("recovery: run %s is committed%s but its verification did "
+                  "not pass; check with --verify-only --run-id %s", run_id,
+                  "" if marker_run else " and published", run_id)
         return EXIT_AFTER_COMMIT
     return EXIT_OK
 
@@ -2021,8 +2181,11 @@ def _recover(args: argparse.Namespace) -> int:
     }).decode("utf-8"))
     if not result.rows_written:
         log.info("recovery: no-op retry: run %s is already recorded; nothing "
-                 "was written, exported or published (if its publication step "
-                 "did not finish, use --publish-only)", run_id)
+                 "was written, exported or published", run_id)
+        if result.awaiting_publication:
+            log.error("recovery: the publication step of run %s did not finish; "
+                      "run again with --publish-only --run-id %s", run_id, run_id)
+            return EXIT_AFTER_COMMIT
         return EXIT_OK
     if not result.committed:
         log.info("recovery: dry run, rolled back")

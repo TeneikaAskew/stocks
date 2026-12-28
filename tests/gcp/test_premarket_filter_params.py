@@ -339,7 +339,7 @@ from tests.gcp.test_premarket_filter_callers import _sql_param  # noqa: E402
 # and b017fbd2fadb5dbfd39b20953451c5a90f46720c4c860c3ae9b00e66afcba55f before #2001
 # added the bar flag columns,
 # and fda449616eb7f4abe5ce4cded64fb138a121af906d8b33a95d92de3e1d719e82 before the
-# FEAT-OPTION-001 revision ledger (options_partition_revisions, options_recovery_manifest).
+# FEAT-OPTION-001 revision ledger (options_partition_revisions, options_recovery_manifest)).
 # A schema change moves this pin on purpose.
 SCHEMA_SHA256 = "5a378bb78a7bd51fc5ce09d3b53e83a30d5b9fdc8b4d75ed46056829c23a2376"
 

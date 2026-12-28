@@ -423,6 +423,31 @@ def test_validate_captures_refuses_values_normalisation_would_lose(change):
     assert refused.value.reason == "lossy_normalisation"
 
 
+@pytest.mark.parametrize("expiration", [
+    "S3ntinel", "2026-13-01", "10/09/2026", "20261009", "2026-10-09T00:00:00",
+    " ", 20261009])
+def test_validate_captures_refuses_an_expiration_that_is_no_iso_date(expiration):
+    records = _fixture_records()
+    records[3]["expiration"] = expiration
+
+    with pytest.raises(recovery.Refusal) as refused:
+        recovery.validate_captures([_records_capture(records)])
+
+    error = refused.value
+    assert error.reason == "lossy_normalisation"
+    assert error.__cause__ is None and error.__context__ is None
+
+
+@pytest.mark.parametrize("data", [
+    ["S3ntinel"], [None], [*_fixture_records(), 7], {"a": 1}, "S3ntinel", 7],
+    ids=["text", "null", "one_number", "object", "string", "number"])
+def test_validate_captures_refuses_data_that_is_no_list_of_records(data):
+    with pytest.raises(recovery.Refusal) as refused:
+        recovery.validate_captures([_records_capture(data)])
+
+    assert refused.value.reason == "vendor_refusal"
+
+
 @pytest.mark.parametrize("field", ["contractID", "expiration"])
 def test_validate_captures_refuses_text_that_has_no_utf8_form(field):
     records = _fixture_records()
@@ -575,14 +600,25 @@ def test_plan_write_set_refuses_frames_that_are_not_the_scope(stub_levels):
         assert refused.value.reason == "scope_mismatch"
 
 
-@pytest.mark.parametrize("days, accepted", [
-    (-1, False), (0, False), (1, True), (6, True), (7, False)])
-def test_plan_write_set_bounds_the_dependent_date(stub_levels, days, accepted):
-    scope = replace(SCOPE, dependent_date=DAY + timedelta(days=days))
+@pytest.mark.parametrize("source, dependent, accepted", [
+    (DAY, date(2026, 10, 9), True),
+    (DAY, date(2026, 10, 7), False),
+    (DAY, DAY, False),
+    (DAY, date(2026, 10, 10), False),  # a Saturday
+    (DAY, date(2026, 10, 12), False),  # a session, but not the next one
+    (date(2026, 11, 25), date(2026, 11, 27), True),  # over Thanksgiving
+    (date(2026, 11, 25), date(2026, 11, 26), False),
+])
+def test_plan_write_set_bounds_the_dependent_date(
+        stub_levels, source, dependent, accepted):
+    """The features of the next session, and of no other, read the source
+    date's context."""
+    scope = replace(SCOPE, source_date=source, dependent_date=dependent)
+    frames = [f.assign(snapshot_date=source) for f in _both_frames()]
 
     def plan():
         return recovery.plan_write_set(
-            FakeConnection(), scope, _both_frames(), (0.04, 0.01))
+            FakeConnection(), scope, frames, (0.04, 0.01))
 
     if accepted:
         assert len(plan()) == len(recovery.WRITE_SET)
@@ -907,9 +943,9 @@ class _CliEngine:
         yield _CliConnection()
 
 
-def _result(*, committed, rows=None):
+def _result(*, committed, rows=None, manifest=(), **changes):
     return recovery.RecoveryResult(
-        run_id=RUN_ID, committed=committed, manifest=[],
+        run_id=RUN_ID, committed=committed, manifest=list(manifest), **changes,
         partition_content_sha256={}, manifest_sha256="3" * 64,
         rows_written={"daily_vex": 2} if rows is None else rows,
         pre_write_backup={"daily_vex": "4" * 64})
@@ -1104,6 +1140,46 @@ def test_main_noop_retry_exports_and_publishes_nothing(cli, tmp_path, caplog):
 
     assert "no-op retry" in caplog.text
     assert not {"export_manifest", "publish_revision"} & set(cli.names())
+
+
+@pytest.mark.parametrize("committing", [True, False])
+def test_main_unpublished_retry_exits_5_and_names_publish_only(
+        cli, tmp_path, caplog, committing):
+    """The rows are recorded but hidden from every as-of reader."""
+    cli.result = _result(committed=False, rows={}, awaiting_publication=True)
+    args = ([*COMMIT_ARGS, *_precondition_args(tmp_path)] if committing
+            else RUN_ARGS)
+
+    assert recovery.main(args) == 5
+
+    assert f"--publish-only --run-id {run_id_of(cli)}" in caplog.text
+    assert not {"export_manifest", "publish_revision"} & set(cli.names())
+
+
+_MARKER_MANIFEST = [
+    {"table_name": "gamma_levels_eod", "disposition": "rewritten",
+     "pk_json": '[["ticker","SPY"],["snapshot_date","2026-10-08"],'
+                '["level_kind","unavailable"],["level_strike",660.0]]'},
+    {"table_name": "daily_vex", "disposition": "no_op",
+     "pk_json": '[["ticker","SPY"],["snapshot_date","2026-10-08"]]'}]
+
+
+@pytest.mark.parametrize("mode", ["commit", "--publish-only"])
+def test_main_marker_run_is_exported_and_verified_but_never_published(
+        cli, tmp_path, monkeypatch, caplog, mode):
+    cli.result = _result(committed=True, manifest=_MARKER_MANIFEST)
+    monkeypatch.setattr(recovery, "_load_recorded_run",
+                        lambda conn, **k: ({"h": 1}, _MARKER_MANIFEST, "3" * 64))
+    args = ([*COMMIT_ARGS, *_precondition_args(tmp_path), "--mark-unavailable"]
+            if mode == "commit" else [*RECORDED_ARGS, mode])
+
+    with caplog.at_level(logging.INFO):
+        assert recovery.main(args) == 0
+
+    assert cli.names().count("export_manifest") == 1
+    assert cli.names().count("verify_ledger_row") == 2
+    assert "publish_revision" not in cli.names()
+    assert "marker run" in caplog.text
 
 
 def test_main_commit_refuses_an_unstamped_build(cli, tmp_path, monkeypatch):

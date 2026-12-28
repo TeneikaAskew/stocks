@@ -282,14 +282,14 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 
 ### `etf_options_daily_greeks`
 - [`gcp/build_options_daily_greeks.py`](../../../gcp/build_options_daily_greeks.py) — line [64](../../../gcp/build_options_daily_greeks.py#L64)
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [618](../../../gcp/options_chain_recovery.py#L618)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [642](../../../gcp/options_chain_recovery.py#L642)
 
 ### `etf_options_snapshots`
 - [`gcp/fetchers/_av_realtime_collector.py`](../../../gcp/fetchers/_av_realtime_collector.py) — line [539](../../../gcp/fetchers/_av_realtime_collector.py#L539)
-- [`gcp/fetchers/fetch_av_historical_options.py`](../../../gcp/fetchers/fetch_av_historical_options.py) — line [237](../../../gcp/fetchers/fetch_av_historical_options.py#L237)
+- [`gcp/fetchers/fetch_av_historical_options.py`](../../../gcp/fetchers/fetch_av_historical_options.py) — line [282](../../../gcp/fetchers/fetch_av_historical_options.py#L282)
 - [`gcp/fetchers/fetch_av_realtime_options.py`](../../../gcp/fetchers/fetch_av_realtime_options.py) — line [256](../../../gcp/fetchers/fetch_av_realtime_options.py#L256)
 - [`gcp/migrate_to_gcp.py`](../../../gcp/migrate_to_gcp.py) — line [301](../../../gcp/migrate_to_gcp.py#L301), [360](../../../gcp/migrate_to_gcp.py#L360), [372](../../../gcp/migrate_to_gcp.py#L372), [413](../../../gcp/migrate_to_gcp.py#L413)
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [791](../../../gcp/options_chain_recovery.py#L791), [618](../../../gcp/options_chain_recovery.py#L618), [686](../../../gcp/options_chain_recovery.py#L686), [690](../../../gcp/options_chain_recovery.py#L690)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [828](../../../gcp/options_chain_recovery.py#L828), [642](../../../gcp/options_chain_recovery.py#L642), [710](../../../gcp/options_chain_recovery.py#L710), [714](../../../gcp/options_chain_recovery.py#L714)
 - [`gcp/options_retention_job.py`](../../../gcp/options_retention_job.py) — line [79](../../../gcp/options_retention_job.py#L79)
 - [`platform/api/routers/grid.py`](../../../platform/api/routers/grid.py) — line [621](../../../platform/api/routers/grid.py#L621)
 - [`scripts/maintenance/compute_spx_greeks.py`](../../../scripts/maintenance/compute_spx_greeks.py) — line [149](../../../scripts/maintenance/compute_spx_greeks.py#L149)
@@ -382,11 +382,11 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 - [`scripts/backfill_news_sentiment.py`](../../../scripts/backfill_news_sentiment.py) — line [101](../../../scripts/backfill_news_sentiment.py#L101)
 
 ### `options_daily_features`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [618](../../../gcp/options_chain_recovery.py#L618)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [642](../../../gcp/options_chain_recovery.py#L642)
 - [`lib/features/experimental/options_derived.py`](../../../lib/features/experimental/options_derived.py) — line [396](../../../lib/features/experimental/options_derived.py#L396)
 
 ### `options_partition_revisions`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [1329](../../../gcp/options_chain_recovery.py#L1329)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [1484](../../../gcp/options_chain_recovery.py#L1484)
 
 ### `options_recovery_manifest`
 - _no writer found in gcp/, lib/, scripts/, platform/api_
@@ -612,15 +612,15 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`scripts/check_event_window_concentration.py`](../../../scripts/check_event_window_concentration.py) — line [61](../../../scripts/check_event_window_concentration.py#L61)
 
 ### `etf_options_daily_greeks`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [939](../../../gcp/options_chain_recovery.py#L939), [639](../../../gcp/options_chain_recovery.py#L639), [643](../../../gcp/options_chain_recovery.py#L643), [985](../../../gcp/options_chain_recovery.py#L985), [1557](../../../gcp/options_chain_recovery.py#L1557)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [786](../../../gcp/options_chain_recovery.py#L786), [663](../../../gcp/options_chain_recovery.py#L663), [667](../../../gcp/options_chain_recovery.py#L667), [988](../../../gcp/options_chain_recovery.py#L988), [1034](../../../gcp/options_chain_recovery.py#L1034), [1712](../../../gcp/options_chain_recovery.py#L1712)
 - [`lib/features/flow_direction.py`](../../../lib/features/flow_direction.py) — line [516](../../../lib/features/flow_direction.py#L516)
 
 ### `etf_options_snapshots`
 - [`gcp/build_intraday_gex.py`](../../../gcp/build_intraday_gex.py) — line [62](../../../gcp/build_intraday_gex.py#L62)
 - [`gcp/build_realtime_gex.py`](../../../gcp/build_realtime_gex.py) — line [66](../../../gcp/build_realtime_gex.py#L66)
-- [`gcp/fetchers/fetch_av_historical_options.py`](../../../gcp/fetchers/fetch_av_historical_options.py) — line [55](../../../gcp/fetchers/fetch_av_historical_options.py#L55), [66](../../../gcp/fetchers/fetch_av_historical_options.py#L66)
+- [`gcp/fetchers/fetch_av_historical_options.py`](../../../gcp/fetchers/fetch_av_historical_options.py) — line [56](../../../gcp/fetchers/fetch_av_historical_options.py#L56), [76](../../../gcp/fetchers/fetch_av_historical_options.py#L76), [80](../../../gcp/fetchers/fetch_av_historical_options.py#L80), [85](../../../gcp/fetchers/fetch_av_historical_options.py#L85)
 - [`gcp/migrate_to_gcp.py`](../../../gcp/migrate_to_gcp.py) — line [225](../../../gcp/migrate_to_gcp.py#L225)
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [939](../../../gcp/options_chain_recovery.py#L939), [639](../../../gcp/options_chain_recovery.py#L639), [643](../../../gcp/options_chain_recovery.py#L643), [985](../../../gcp/options_chain_recovery.py#L985), [681](../../../gcp/options_chain_recovery.py#L681), [1557](../../../gcp/options_chain_recovery.py#L1557)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [988](../../../gcp/options_chain_recovery.py#L988), [663](../../../gcp/options_chain_recovery.py#L663), [667](../../../gcp/options_chain_recovery.py#L667), [1034](../../../gcp/options_chain_recovery.py#L1034), [705](../../../gcp/options_chain_recovery.py#L705), [1712](../../../gcp/options_chain_recovery.py#L1712)
 - [`gcp/options_retention_job.py`](../../../gcp/options_retention_job.py) — line [65](../../../gcp/options_retention_job.py#L65), [68](../../../gcp/options_retention_job.py#L68), [73](../../../gcp/options_retention_job.py#L73), [75](../../../gcp/options_retention_job.py#L75)
 - [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [235](../../../gcp/premarket_brief.py#L235), [248](../../../gcp/premarket_brief.py#L248)
 - [`gcp/research/p2_build_gamma_levels.py`](../../../gcp/research/p2_build_gamma_levels.py) — line [127](../../../gcp/research/p2_build_gamma_levels.py#L127)
@@ -823,16 +823,16 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`scripts/backfill_watchlist_data.py`](../../../scripts/backfill_watchlist_data.py) — line [133](../../../scripts/backfill_watchlist_data.py#L133)
 
 ### `options_daily_features`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [939](../../../gcp/options_chain_recovery.py#L939), [639](../../../gcp/options_chain_recovery.py#L639), [643](../../../gcp/options_chain_recovery.py#L643), [985](../../../gcp/options_chain_recovery.py#L985), [1557](../../../gcp/options_chain_recovery.py#L1557)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [786](../../../gcp/options_chain_recovery.py#L786), [663](../../../gcp/options_chain_recovery.py#L663), [667](../../../gcp/options_chain_recovery.py#L667), [988](../../../gcp/options_chain_recovery.py#L988), [1034](../../../gcp/options_chain_recovery.py#L1034), [1712](../../../gcp/options_chain_recovery.py#L1712)
 - [`lib/features/experimental/options_derived.py`](../../../lib/features/experimental/options_derived.py) — line [355](../../../lib/features/experimental/options_derived.py#L355)
 
 ### `options_partition_revisions`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [1037](../../../gcp/options_chain_recovery.py#L1037), [1336](../../../gcp/options_chain_recovery.py#L1336), [1510](../../../gcp/options_chain_recovery.py#L1510), [1824](../../../gcp/options_chain_recovery.py#L1824)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [1098](../../../gcp/options_chain_recovery.py#L1098), [1145](../../../gcp/options_chain_recovery.py#L1145), [1156](../../../gcp/options_chain_recovery.py#L1156), [1491](../../../gcp/options_chain_recovery.py#L1491), [1665](../../../gcp/options_chain_recovery.py#L1665), [1979](../../../gcp/options_chain_recovery.py#L1979)
 - [`lib/options_exec_backtest/iv_lookup.py`](../../../lib/options_exec_backtest/iv_lookup.py) — line [78](../../../lib/options_exec_backtest/iv_lookup.py#L78)
 - [`lib/options_revisions.py`](../../../lib/options_revisions.py) — line [219](../../../lib/options_revisions.py#L219), [339](../../../lib/options_revisions.py#L339)
 
 ### `options_recovery_manifest`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [1131](../../../gcp/options_chain_recovery.py#L1131)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [1130](../../../gcp/options_chain_recovery.py#L1130), [1283](../../../gcp/options_chain_recovery.py#L1283)
 - [`lib/options_revisions.py`](../../../lib/options_revisions.py) — line [308](../../../lib/options_revisions.py#L308)
 
 ### `playbook_cards`
