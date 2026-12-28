@@ -358,11 +358,11 @@ Upcoming refresh INTEGER bind: [#1985](https://github.com/TeneikaAskew/stocks/pu
 | Field | Value |
 |---|---|
 | Owner | TBD |
-| Status | **Invalidated**; replays on Discord and the API read 1-min bars only from `market_data_intraday` or say they cannot, and start no fetch: `/replay` and `scripts/backfill_and_replay.py` probe `market_data_intraday` and `market_data_daily` and no longer run `backfill-ticker`, the market data and reference routes answer 404 for a day the table lacks and 503 for a database outage, and a guard test holds the registered replay paths to the table ([#1891](https://github.com/TeneikaAskew/stocks/pull/1891); implementation under review, not deployed, rollout pending) |
+| Status | **Invalidated**; replays on Discord and the API read 1-min bars only from `market_data_intraday` or say they cannot, and start no fetch: `/replay` and `scripts/backfill_and_replay.py` probe `market_data_intraday` and `market_data_daily` and no longer run `backfill-ticker`, the market data and reference routes answer 404 for a day the table lacks and 503 for a database outage, and a guard test holds the registered replay paths to the table ([#1891](https://github.com/TeneikaAskew/stocks/pull/1891); implementation under review, not deployed, rollout pending); full-pull replay into a separate store: schema `replay` with 12 run-keyed tables, a write fence on every database write path while a run is set, a pull through the nightly's own `fetch_month`, the bar flags and premarket reads as live computes them, the brief and the insight on the run's rows, and a comparison of every family with what was published ([#2282](https://github.com/TeneikaAskew/stocks/pull/2282), spec [#2054](https://github.com/TeneikaAskew/stocks/pull/2054) and [#2090](https://github.com/TeneikaAskew/stocks/pull/2090); implementation under review, not deployed; the existing replay paths stay table-only and only `gcp/replay_full_pull.py` `pull` fetches, under `REPLAY_FETCH_INTO_STORE`; the replay role, the replay job and the first week's run are the owner's close-out) |
 | Priority | P0 |
 | Target phase | Phase 2 — see [13](13-ROADMAP.md) |
 | Target release | TBD |
-| Last reviewed | 2026-11-14 |
+| Last reviewed | 2026-12-28 |
 | Evidence status | VERIFIED — CODE (implementation); evaluation evidence per [07](07-MODEL-REGISTRY.md) |
 | UI surface | `/reports` |
 | Backend | `/api/backtest/replay-trades` |
