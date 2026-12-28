@@ -336,6 +336,286 @@ def bar_table_columns():
             ('data_source', sa.String(50)), ('inserted_at', sa.DateTime(timezone=True))]
 
 
+# -- the database below gcp.database and model_routing.connect() ---------------
+#
+# For a whole job run (the brief, the insight): gcp.database builds its own
+# engine in direct mode (DB_HOST), with the driver's connect patched to a
+# recording fake, so the write fence, the checkout guard, the reflection cache
+# and every helper run their production path; lib.agents.model_routing
+# .connect() reaches psycopg2.connect, patched the same way. Nothing above
+# the driver is replaced.
+
+_SCHEMA = Path(__file__).resolve().parents[2] / 'gcp' / 'schema.sql'
+_TYPE_WORDS = ('TEXT', 'VARCHAR', 'CHAR', 'CHARACTER', 'INTEGER', 'INT', 'SMALLINT', 'BIGINT',
+               'SERIAL', 'BIGSERIAL', 'NUMERIC', 'DECIMAL', 'REAL', 'DOUBLE', 'FLOAT',
+               'BOOLEAN', 'BOOL', 'DATE', 'TIMESTAMPTZ', 'TIMESTAMP', 'TIME', 'JSONB', 'JSON',
+               'UUID', 'BYTEA', 'INTERVAL', 'VECTOR')
+
+
+def _sa_type(declared: str):
+    import sqlalchemy as sa
+    from sqlalchemy.dialects import postgresql
+
+    word = declared.split('(')[0].split()[0].upper()
+    if declared.rstrip().endswith('[]'):
+        return postgresql.ARRAY(_sa_type(declared.rstrip()[:-2]))
+    if word in ('INTEGER', 'INT', 'SMALLINT', 'SERIAL'):
+        return sa.Integer()
+    if word in ('BIGINT', 'BIGSERIAL'):
+        return sa.BigInteger()
+    if word in ('NUMERIC', 'DECIMAL'):
+        return sa.Numeric()
+    if word in ('REAL', 'DOUBLE', 'FLOAT'):
+        return sa.Float()
+    if word in ('BOOLEAN', 'BOOL'):
+        return sa.Boolean()
+    if word == 'DATE':
+        return sa.Date()
+    if word == 'TIMESTAMPTZ' or 'WITH TIME ZONE' in declared.upper():
+        return sa.DateTime(timezone=True)
+    if word == 'TIMESTAMP':
+        return sa.DateTime()
+    if word == 'TIME':
+        return sa.Time()
+    if word == 'JSONB':
+        return postgresql.JSONB()
+    if word == 'JSON':
+        return sa.JSON()
+    return sa.Text()
+
+
+@lru_cache(maxsize=None)
+def _schema_tables() -> dict:
+    import re
+
+    column = re.compile(r'^\s+"?([a-z_][a-z0-9_]*)"?\s+([A-Za-z][^,]*?)\s*,?\s*(?:--.*)?$')
+    added = re.compile(r'ADD COLUMN (?:IF NOT EXISTS )?"?([a-z_][a-z0-9_]*)"?\s+([^,;]+)', re.I)
+    tables: dict = {}
+    creating = altering = None
+
+    def typed(kind):
+        return kind.split('(')[0].split()[0].upper() in _TYPE_WORDS
+
+    for line in _SCHEMA.read_text().splitlines():
+        code = line.split('--', 1)[0]
+        create = re.match(r'\s*CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9_.]*)\s*\(', code, re.I)
+        if create:
+            creating = create.group(1).lower()
+            tables.setdefault(creating, {})
+            continue
+        if creating is not None:
+            if line.startswith(')'):
+                creating = None
+                continue
+            m = column.match(line)
+            if m and typed(m.group(2)):
+                tables[creating].setdefault(m.group(1), m.group(2).strip())
+            continue
+        alter = re.match(r'\s*ALTER TABLE (?:IF EXISTS )?(?:ONLY )?([a-z_][a-z0-9_.]*)\b(.*)', code, re.I)
+        if alter:
+            altering, code = alter.group(1).lower(), alter.group(2)
+        if altering is not None:
+            for name, kind in added.findall(code):
+                if typed(kind):
+                    tables.setdefault(altering, {}).setdefault(name, kind.strip())
+            if ';' in code:
+                altering = None
+    return tables
+
+
+def schema_columns(table: str) -> list:
+    """(name, SQLAlchemy type) of each column gcp/schema.sql gives `table`
+    (its CREATE TABLE and every ALTER TABLE ... ADD COLUMN), in order."""
+    declared = _schema_tables().get(table)
+    if not declared:
+        raise AssertionError(f'gcp/schema.sql creates no table {table}')
+    return [(name, _sa_type(kind)) for name, kind in declared.items()]
+
+
+_CATALOG_LOOKUP = 'SELECT pg_catalog.pg_class.relname'
+
+
+class _DriverCursor(FakeCursor):
+    def executemany(self, sql, rows):
+        rows = list(rows)
+        self.db.record_many(sql, rows)
+        super().executemany(sql, rows)
+
+
+class _DriverConnection(FakeDriverConnection):
+    def __init__(self, db, channel):
+        super().__init__(db)
+        self.channel = channel
+
+    def cursor(self):
+        return _DriverCursor(self)
+
+    def answer(self, sql, params):
+        return self.db.answer(sql, params, channel=self.channel)
+
+    def record_many(self, sql, rows):
+        self.db.record_many(sql, rows, channel=self.channel)
+
+
+class DriverDb:
+    """`answer(sql, params, channel=...)` answers each statement as its
+    caller wrote it: through SQLAlchemy the text with :names and a dict of
+    the bound values, on a raw cursor the driver's text and parameters. It
+    returns a DataFrame, a (columns, rows) pair, or None (no result set). It
+    is called for an executemany too, with the rows, and its answer is not
+    used. pandas' table lookup before each read is answered here (no table
+    of that name) and the pool's pre-ping too; both are only recorded.
+
+    The record:
+      statements       (channel, sql as written, params) of every statement
+                       that reached a driver; channel 'engine' for
+                       gcp.database's engine, 'connect' for model_routing
+                       .connect()
+      driver_log       every statement text as the driver got it
+      executemany_log  (driver text, rows) of every executemany
+      refused          every ReplayWriteRefused raised while installed (the
+                       fence, a helper's table check, a replay path's own),
+                       a swallowed one included
+      connections      every driver connection made (the fenced wrapper
+                       when a run was set)
+    """
+
+    def __init__(self, answer, rowcount=None):
+        import threading
+
+        self.answer_fn = answer
+        self.rowcount_fn = rowcount
+        self.statements: list = []
+        self.driver_log: list = []
+        self.executemany_log: list = []
+        self.refused: list = []
+        self.connections: list = []
+        self.commits = 0
+        self.rollbacks = 0
+        self.catalog_lookups = 0
+        self.pings = 0
+        self._pending = threading.local()
+
+    # what the fake driver asks
+    def _written(self, sql, params):
+        pending = getattr(self._pending, 'statement', None)
+        self._pending.statement = None
+        if pending is not None and pending[0] == sql:
+            return pending[1], pending[2]
+        return sql, params
+
+    def answer(self, sql, params, channel='engine'):
+        low = ' '.join(sql.lower().split())
+        for needle, columns, rows in _SESSION_ANSWERS:
+            if needle in low:
+                return columns, rows
+        written, named = self._written(sql, params)
+        self.statements.append((channel, written, named))
+        if written.strip() in (';', 'SELECT 1', 'select 1'):
+            self.pings += 1   # the pool's pre-ping on a checkout
+            return None, []
+        if written.lstrip().startswith(_CATALOG_LOOKUP):
+            # pandas.read_sql asks whether its text names a table before
+            # every read (pandas.io.sql.read_sql, has_table): none does.
+            self.catalog_lookups += 1
+            return ['relname'], []
+        out = self.answer_fn(written, named, channel=channel)
+        reads = written.lstrip().lstrip('(').lstrip().upper().startswith(('SELECT', 'WITH'))
+        if out is None:
+            return ([], []) if reads else (None, [])
+        if isinstance(out, pd.DataFrame):
+            if len(out.columns) == 0 and not reads:
+                return None, []
+            return list(out.columns), [tuple(r) for r in out.itertuples(index=False, name=None)]
+        return out
+
+    def record_many(self, sql, rows, channel='engine'):
+        written, named = self._written(sql, rows)
+        self.statements.append((channel, written, named))
+        self.answer_fn(written, named, channel=channel)
+
+    def rowcount(self, sql, params):
+        if self.rowcount_fn is not None:
+            return self.rowcount_fn(sql, params)
+        verb = sql.lstrip().split(None, 1)[0].upper() if sql.strip() else ''
+        return 1 if verb in ('INSERT', 'UPDATE', 'DELETE', 'MERGE') else 0
+
+    # the record
+    @property
+    def texts(self) -> list:
+        return [text for _channel, text, _params in self.statements]
+
+    def writes(self) -> list:
+        from gcp.replay_store import write_targets
+
+        return [s for s in self.driver_log if write_targets(s)]
+
+    def _connection(self, channel):
+        conn = _DriverConnection(self, channel)
+        self.connections.append(conn)
+        return conn
+
+    def _before_cursor(self, conn, cursor, statement, parameters, context, executemany):
+        from sqlalchemy.sql.elements import TextClause
+
+        compiled = getattr(context, 'compiled', None)
+        if compiled is None:
+            self._pending.statement = (statement, statement, parameters)
+            return
+        clause = compiled.statement
+        written = clause.text if isinstance(clause, TextClause) else str(compiled)
+        bound = list(getattr(context, 'compiled_parameters', None) or [{}])
+        named = dict(bound[0]) if len(bound) == 1 else {'_rows': [dict(b) for b in bound]}
+        self._pending.statement = (statement, written, named)
+
+    def install(self, monkeypatch):
+        import pg8000
+        import pg8000.dbapi
+        import sqlalchemy
+
+        import gcp.database as database
+        import lib.agents.model_routing as routing
+        from gcp import replay_store
+
+        for var in ('CLOUD_SQL_URL', 'CLOUD_SQL_CONNECTION_NAME'):
+            monkeypatch.delenv(var, raising=False)
+        for var, value in (('DB_HOST', 'replay-test.invalid'), ('DB_PORT', '5432'),
+                           ('DB_USER', 'replay_test'), ('DB_PASS', 'unused'),
+                           ('DB_NAME', 'trading')):
+            monkeypatch.setenv(var, value)
+        monkeypatch.setattr(database, '_engine', None)
+        monkeypatch.setattr(database, '_REFLECTED_TABLES', {})
+        db = self
+        monkeypatch.setattr(pg8000.dbapi, 'connect', lambda *a, **k: db._connection('engine'))
+        monkeypatch.setattr(pg8000, 'connect', lambda *a, **k: db._connection('engine'))
+        monkeypatch.setattr(routing.psycopg2, 'connect', lambda *a, **k: db._connection('connect'))
+        real_build = database._build_engine
+
+        def build():
+            engine = real_build()
+            sqlalchemy.event.listen(engine, 'before_cursor_execute', db._before_cursor)
+            return engine
+        monkeypatch.setattr(database, '_build_engine', build)
+
+        # Every refusal is counted where it is made (the driver fence, a
+        # helper's table check, a replay path's own refusal), so one a
+        # handler swallowed still fails the test.
+        real_init = replay_store.ReplayWriteRefused.__init__
+
+        def counted(exc, *a, **k):
+            real_init(exc, *a, **k)
+            db.refused.append(exc)
+        monkeypatch.setattr(replay_store.ReplayWriteRefused, '__init__', counted)
+
+        def reflect(meta, bind=None, schema=None, only=None, **kw):
+            for name in only or ():
+                key = f'{schema}.{name}' if schema else name
+                sqlalchemy.Table(name, meta, *[sqlalchemy.Column(c, t) for c, t in schema_columns(key)],
+                                 schema=schema)
+        monkeypatch.setattr(sqlalchemy.MetaData, 'reflect', reflect)
+        return self
+
+
 # -- a create-only bucket ------------------------------------------------------
 
 class _Blob:

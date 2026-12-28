@@ -5,10 +5,15 @@ replay and never fans out.
 Spec: docs/superpowers/specs/2026-11-17-feat-replay-001-full-pull-replay-r2.md
 (Design 6, #2077 gaps 1 and 3). The job runs through gcp.insight_pipeline_job
 .main and the real orchestrator with the LLM mocked
-(tests/agents/test_agent_orchestrator.py's _MockLLM); every read the
-summarizers and the rate lookup make is recorded and answered here, and the
-insight writer's connection (lib.agents.model_routing.connect) is a
-recording fake.
+(tests/agents/test_agent_orchestrator.py's _MockLLM), over the real
+gcp.database and the real lib.agents.model_routing.connect(): both reach a
+recording driver (tests/gcp/replay_fixtures.DriverDb), so every statement is
+recorded where it reaches the driver and the write fence is production's.
+Reads answers what the summarizers and the rate lookup read through
+gcp.database, as they wrote it; the writer connection's statements (the run
+rows, the reports, the routes and the watchlist) are answered and kept in
+`log`. Every run also fails on any ReplayWriteRefused raised, a swallowed one
+included.
 """
 from __future__ import annotations
 
@@ -159,66 +164,51 @@ class Reads:
         return pd.DataFrame()
 
 
-class Cursor:
-    def __init__(self, conn):
-        self.conn = conn
-        self.rowcount = 0
-        self._rows = []
+def _writer_answer(log, sql, params):
+    """A statement on a model_routing.connect() connection, as the job wrote
+    it (%s and a tuple): kept in `log` and answered."""
+    from tests.agents.test_agent_orchestrator import ALL_ROLES
 
-    def execute(self, sql, params=None):
-        self.conn.log.append((sql, tuple(params or ())))
-        self._rows = []
-        self.rowcount = 1
-        if 'RETURNING id' in sql:
-            self._rows = [(params[1],)]
-        elif sql.lstrip().upper().startswith(('SELECT', 'WITH', '(')):
-            self.rowcount = 0
-            if 'watchlist_history_origin' in sql or 'horizon' in sql:
-                self._rows = [(datetime(2026, 1, 1, tzinfo=timezone.utc),)]
-            elif 'watchlist' in sql:
-                self._rows = [('SPY',), ('QQQ',), ('IWM',)]
-
-    def fetchone(self):
-        return self._rows[0] if self._rows else None
-
-    def fetchall(self):
-        return list(self._rows)
-
-    def close(self):
-        pass
+    log.append((sql, tuple(params or ())))
+    if 'RETURNING id' in sql:
+        return ['id'], [(params[1],)]
+    if sql.lstrip().upper().startswith(('SELECT', 'WITH', '(')):
+        if 'FROM model_routing' in sql:
+            stamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            return (['role', 'provider', 'model', 'updated_at', 'updated_by'],
+                    [(role, 'vertex', 'gemini-2.0-flash', stamp, 'test') for role in ALL_ROLES])
+        if 'watchlist_history_origin' in sql or 'horizon' in sql:
+            return ['ts'], [(datetime(2026, 1, 1, tzinfo=timezone.utc),)]
+        if 'watchlist' in sql:
+            return ['ticker'], [('SPY',), ('QQQ',), ('IWM',)]
+        return [], []
+    return None
 
 
-class Conn:
-    def __init__(self, log):
-        self.log = log
+_DRIVERS: list = []
 
-    def cursor(self):
-        return Cursor(self)
 
-    def commit(self):
-        pass
-
-    def rollback(self):
-        pass
-
-    def close(self):
-        pass
+@pytest.fixture(autouse=True)
+def _no_refusal():
+    """Fail any test in which a ReplayWriteRefused was raised, a swallowed
+    one included, unless the test took the refusals it expected."""
+    _DRIVERS.clear()
+    yield
+    refused = [exc for driver in _DRIVERS for exc in driver.refused]
+    _DRIVERS.clear()
+    assert refused == [], [str(exc) for exc in refused]
 
 
 @pytest.fixture
 def replay_env(monkeypatch):
     """REPLAY_RUN_ID, INSIGHT_AS_OF and the mocks; returns a callable that
     installs the reads and the writer connection."""
-    import gcp.database as database
     import lib.agents.embeddings as embeddings
-    import lib.agents.model_routing as routing
-    import lib.agents.summarizers as summarizers
     import lib.strat as lib_strat
     import requests
     from lib.agents import orchestrator
     from lib.options_greeks import get_rate_and_yield
     from tests.agents.test_agent_orchestrator import _MockLLM, _mock_factory_ctor
-    from tests.agents.test_agent_orchestrator import ALL_ROLES, RouteSnapshot
 
     for name in ('INSIGHT_RUN_ID', 'INSIGHT_TICKER', 'INSIGHT_FANOUT', 'INSIGHT_UPDATE',
                  'INSIGHT_TRIGGERED_BY', 'INSIGHT_UNIVERSE', 'CLOUD_SQL_CONNECTION_NAME',
@@ -231,15 +221,14 @@ def replay_env(monkeypatch):
 
     def install(reads: Reads):
         log: list = []
-        for target in (summarizers, ):
-            monkeypatch.setattr(target, '_query', reads)
-            monkeypatch.setattr(target, '_query_strict', reads)
-        monkeypatch.setattr(database, 'query_to_dataframe', reads)
-        monkeypatch.setattr(database, 'query_to_dataframe_strict', reads)
-        monkeypatch.setattr(routing, 'connect', lambda: Conn(log))
-        monkeypatch.setattr(job, 'connect', lambda: Conn(log))
-        snapshot = RouteSnapshot(routes={r: ('vertex', 'gemini-2.0-flash') for r in ALL_ROLES})
-        monkeypatch.setattr(job, 'load_routes_snapshot', lambda: snapshot)
+
+        def answer(sql, params, channel):
+            if channel == 'connect':
+                return _writer_answer(log, sql, params)
+            return reads(sql, params)
+        driver = fx.DriverDb(answer=answer).install(monkeypatch)
+        _DRIVERS.append(driver)
+        install.driver = driver
         mock = _MockLLM()
         real = orchestrator.run_insight_pipeline
 
@@ -298,7 +287,7 @@ def _table_of(sql):
     return m.group(1) if m else None
 
 
-def test_replay_run_reads_the_runs_brief_and_writes_the_store_only(replay_env):
+def test_replay_run_reads_the_runs_brief_and_writes_the_store_only(replay_env, caplog):
     from lib.strat_levels import LIVE_LEVEL_BASIS_SQL, SESSION_PREMARKET_SQL
 
     reads = Reads()
@@ -352,6 +341,21 @@ def test_replay_run_reads_the_runs_brief_and_writes_the_store_only(replay_env):
     # (d) nothing enqueued, no Discord push
     assert enqueued == []
     assert 'insight_discord_push' not in Path(job.__file__).read_text()
+
+    # (e) at the driver: both connection paths were used, the engine was
+    # built under the run, every write names schema replay, and no read
+    # failed (query_to_dataframe logs and returns an empty frame)
+    import gcp.database as database
+    from gcp.replay_store import write_targets
+
+    driver = _DRIVERS[-1]
+    assert {channel for channel, _, _ in driver.statements} == {'engine', 'connect'}
+    assert database._engine is not None and database._engine._replay_run_id == RUN
+    driver_writes = driver.writes()
+    assert driver_writes and len(driver_writes) == len(writes)
+    for text in driver_writes:
+        assert all(t.startswith('replay.') for t in write_targets(text)), text[:200]
+    assert 'Cloud SQL query failed' not in caplog.text
 
 
 def test_a_date_only_as_of_exits_1_before_any_read(replay_env, monkeypatch):
@@ -446,6 +450,10 @@ def test_a_refused_write_ends_the_batch(replay_env, monkeypatch):
     monkeypatch.setattr(job, '_insert_report_history', refuse)
     with pytest.raises(ReplayWriteRefused):
         _main()
+    # The stub's own refusal is the one expected.
+    driver = _DRIVERS[-1]
+    assert {exc.targets for exc in driver.refused} == {('insight_reports_history',)}
+    driver.refused.clear()
 
 
 def test_a_basis_built_after_the_instant_is_refused(replay_env):

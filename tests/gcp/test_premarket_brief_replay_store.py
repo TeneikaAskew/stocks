@@ -3,11 +3,16 @@ premarket rows and writes only schema replay.
 
 Spec: docs/superpowers/specs/2026-11-17-feat-replay-001-full-pull-replay-r2.md
 (Design 5). The brief runs through gcp.premarket_brief.main, the production
-entry, with tests/gcp/brief_dry_run_helpers.py's RecordingDb standing in for
-gcp.database, the 2026-11-16 loader frames and level parameters of
-tests/fixtures/premarket_2026_11_16/, and the run's replay.premarket rows
+entry, over the real gcp.database: its engine is the one get_engine builds
+under the run, on a recording driver (tests/gcp/replay_fixtures.DriverDb), so
+every statement is recorded where it reaches the driver and the write fence
+is production's. tests/gcp/brief_dry_run_helpers.py's RecordingDb answers
+each statement as the brief wrote it and keeps the frames the writers were
+handed, from the 2026-11-16 loader frames and level parameters of
+tests/fixtures/premarket_2026_11_16/ and the run's replay.premarket rows
 computed by gcp.replay_full_pull.premarket_read on the experiment's bars
-(tests/fixtures/replay_2026_11/).
+(tests/fixtures/replay_2026_11/). Every run also fails on any refusal the
+fence raised, a swallowed one included.
 """
 from __future__ import annotations
 
@@ -17,9 +22,15 @@ from datetime import date, time
 import pandas as pd
 import pytest
 
+import gcp.database as _database
 from tests.gcp import brief_dry_run_helpers as dry
 from tests.gcp import replay_fixtures as fx
 from tests.gcp import run_brief_2026_11_16 as brief_16
+
+# gcp.database as production has it, before any test replaces a name.
+REAL = {name: getattr(_database, name) for name in (
+    'query_to_dataframe', 'query_to_dataframe_strict', 'execute_sql', 'upsert_dataframe',
+    'bulk_insert_dataframe', 'get_engine', 'is_cloud_sql_configured')}
 
 RUN = 'wk-test'
 SESSION = date(2026, 11, 16)
@@ -75,6 +86,51 @@ def _runs_route(tickers=TICKERS):
     return answer
 
 
+_DRIVERS: list = []
+
+
+@pytest.fixture(autouse=True)
+def _no_refusal():
+    """Fail any test in which a ReplayWriteRefused was raised, a swallowed
+    one included, unless the test took the refusals it expected."""
+    _DRIVERS.clear()
+    yield
+    refused = [exc for driver in _DRIVERS for exc in driver.refused]
+    _DRIVERS.clear()
+    assert refused == [], [str(exc) for exc in refused]
+
+
+def _at_the_driver(monkeypatch, db):
+    """Undo dry.install's stand-ins for gcp.database: the real readers,
+    writers and engine run over a DriverDb whose answers and record are
+    `db`'s. The writers are wrapped only to keep db.frames and db.calls."""
+    driver = fx.DriverDb(answer=lambda sql, params, channel: db.run(channel, sql, params))
+    driver.install(monkeypatch)
+    for name in ('query_to_dataframe', 'query_to_dataframe_strict', 'get_engine',
+                 'is_cloud_sql_configured'):
+        monkeypatch.setattr(_database, name, REAL[name])
+
+    def framed(name):
+        real = REAL[name]
+
+        def wrapper(df, table, *a, **k):
+            db.calls[name] += 1
+            db.frames[name].append((table, df.copy()))
+            return real(df, table, *a, **k)
+        return wrapper
+
+    def execute_sql(sql, params=None):
+        db.calls['execute_sql'] += 1
+        return REAL['execute_sql'](sql, params)
+
+    for name in ('upsert_dataframe', 'bulk_insert_dataframe'):
+        monkeypatch.setattr(_database, name, framed(name))
+    monkeypatch.setattr(_database, 'execute_sql', execute_sql)
+    db.driver = driver
+    _DRIVERS.append(driver)
+    return driver
+
+
 def _install(monkeypatch, *, rows=None, missing=(), run_tickers=TICKERS, tickers_env=None):
     from lib.eastern_time import eastern_bounds_utc
 
@@ -89,6 +145,7 @@ def _install(monkeypatch, *, rows=None, missing=(), run_tickers=TICKERS, tickers
         ('FROM replay.runs', _runs_route(run_tickers)),
     ], params_db=brief_16._LevelParams())
     pb = dry.install(monkeypatch, db, as_of=SESSION.isoformat())
+    _at_the_driver(monkeypatch, db)
     if tickers_env is None:
         monkeypatch.delenv('BRIEF_TICKERS', raising=False)
     else:
@@ -172,9 +229,19 @@ def test_replay_run_reads_and_writes_the_store_only(monkeypatch):
         assert set(frame['triggered_by']) == {f'replay:{RUN}'} if 'triggered_by' in frame else True
     canonical = db.frames['upsert_dataframe'][0][1]
     assert set(canonical['run_kind']) == {'replay'}
-    level_writes = db.matching('INSERT INTO ')
+    # The level map's rows go out on a raw cursor (lib.strat_levels.persist_level_map).
+    level_writes = [(t, r) for t, r in db.matching('INSERT INTO ') if 'strat_levels' in t]
     assert level_writes and all(t.startswith('INSERT INTO replay.strat_levels') for t, _ in level_writes)
     assert all(rows_[0][0] == RUN for _, rows_ in level_writes)
+    # Every write that reached the driver names schema replay alone.
+    from gcp.replay_store import write_targets
+
+    driver_writes = db.driver.writes()
+    assert driver_writes
+    for text in driver_writes:
+        assert all(t.startswith('replay.') for t in write_targets(text)), text[:200]
+    assert {next(iter(write_targets(t))) for t in driver_writes} == {
+        'replay.premarket_analysis', 'replay.premarket_analysis_history', 'replay.strat_levels'}
 
     # (e) no null-close cleanup and no Discord post, whatever BRIEF_POST_TO_DISCORD says
     assert db.calls['_delete_null_close_rows'] == 0
@@ -228,6 +295,31 @@ def test_a_refused_level_write_is_not_swallowed(monkeypatch, capsys):
     assert dry.run_main(pb, []) == 1
     assert 'ReplayWriteRefused' in capsys.readouterr().err
     assert db.frames['bulk_insert_dataframe'] == []
+    # The stub's own refusal is the one expected.
+    assert {exc.targets for exc in db.driver.refused} == {('strat_levels',)}
+    db.driver.refused.clear()
+
+
+def test_a_level_write_the_fence_refuses_ends_the_run(monkeypatch, capsys):
+    """The level map persisted without the run id is refused at the driver
+    (INSERT INTO strat_levels on the brief's raw cursor): the brief exits 1
+    and nothing reaches the driver for strat_levels."""
+    import lib.strat_levels as sl
+    from gcp.replay_store import write_targets
+
+    pb, db, rows, handed = _install(monkeypatch)
+    real = sl.persist_level_map.__wrapped__
+
+    def live(level_map, conn, **kw):
+        kw['replay_run_id'] = None
+        return real(level_map, conn, **kw)
+    monkeypatch.setattr(sl, 'persist_level_map', live)
+    assert dry.run_main(pb, []) == 1
+    assert 'ReplayWriteRefused' in capsys.readouterr().err
+    refused, db.driver.refused[:] = list(db.driver.refused), []
+    assert refused and {t for exc in refused for t in exc.targets} == {'strat_levels'}
+    assert all(exc.where == 'driver' for exc in refused)
+    assert not any('strat_levels' in t for s in db.driver.writes() for t in write_targets(s))
 
 
 def test_the_brief_takes_its_tickers_from_the_run(monkeypatch):
@@ -254,8 +346,14 @@ def test_no_run_changes_nothing(monkeypatch):
     frames = brief_16.daily_frames(monkeypatch)
     db = brief_16._Db(frames, params_db=brief_16._LevelParams())
     pb = dry.install(monkeypatch, db, as_of=SESSION.isoformat())
+    driver = _at_the_driver(monkeypatch, db)
     monkeypatch.delenv('REPLAY_RUN_ID', raising=False)
     assert dry.run_main(pb, []) == 0
     assert not any('replay.' in t for t in db.texts)
     tables = {t for t, _ in db.frames['upsert_dataframe'] + db.frames['bulk_insert_dataframe']}
     assert tables == {'premarket_analysis', 'premarket_analysis_history'}
+    from gcp.replay_store import is_fenced, write_targets
+
+    assert driver.connections and not any(is_fenced(c) for c in driver.connections)
+    assert {t for s in driver.writes() for t in write_targets(s)} >= {
+        'premarket_analysis', 'premarket_analysis_history', 'strat_levels'}
