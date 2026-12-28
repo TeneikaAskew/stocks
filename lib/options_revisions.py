@@ -1,0 +1,112 @@
+"""Canonical JSON, content hashes and run identity of the options revision ledger.
+
+The canonical form is RFC 8785 style: UTF-8, keys sorted bytewise, no
+insignificant whitespace, NULL and NaN as ``null``, floats as their shortest
+round-trip ``repr``, a time as RFC 3339 UTC with microseconds (a naive one is
+UTC), a date as ``YYYY-MM-DD`` and bytes as lowercase hex. A value with no such
+form raises rather than being coerced.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from typing import Any, Iterable, Mapping, Sequence
+
+import numpy as np
+import pandas as pd
+
+#: What ``run_id`` leaves out of the run header: the run's own outputs, so that
+#: a retry with the same inputs is the same run.
+RUN_HEADER_EXCLUDED = frozenset({
+    "computed_at", "published_at", "manifest", "manifest_sha256",
+    "partition_content_sha256", "run_id", "row_hashes",
+})
+
+_NUMPY_SCALARS = (np.bool_, np.integer, np.floating, np.str_, np.bytes_)
+
+
+def _canonical(value: Any) -> Any:
+    """*value* as the plain types ``json.dumps`` writes canonically."""
+    if value is None or value is pd.NaT or value is pd.NA:
+        return None
+    if isinstance(value, np.datetime64):
+        if np.isnat(value):
+            return None
+        value = pd.Timestamp(value)
+    elif (isinstance(value, _NUMPY_SCALARS)
+          and not isinstance(value, np.timedelta64)):  # numpy calls it an integer
+        value = value.item()
+    if isinstance(value, float):
+        return None if value != value else float(value)
+    if isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, datetime):  # before date: a datetime is one
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        utc = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return utc.isoformat(timespec="microseconds") + "Z"
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        return value.hex()
+    if isinstance(value, Decimal):
+        if value.is_nan():
+            return None
+        number = float(value)
+        if Decimal(repr(number)) != value:
+            raise ValueError(f"{value!r} has no exact JSON number form")
+        return number
+    if isinstance(value, dict):
+        for key in value:
+            if not isinstance(key, str):
+                raise TypeError(f"a JSON key must be a str, not {key!r}")
+        return {key: _canonical(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_canonical(item) for item in value]
+    raise TypeError(f"no canonical form for {type(value).__name__}: {value!r}")
+
+
+def canonical_json(value: Any) -> bytes:
+    """The canonical bytes of *value*. An infinite number raises ValueError."""
+    # Sorting by code point, as json does, is bytewise order in UTF-8.
+    return json.dumps(
+        _canonical(value), sort_keys=True, ensure_ascii=False,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def row_content_sha256(row: Mapping[str, Any], key_cols: Sequence[str]) -> str:
+    """The hash of a row's non-key columns, in sorted column order."""
+    missing = [col for col in key_cols if col not in row]
+    if missing:
+        raise KeyError(f"row has no key column {missing}")
+    content = {col: value for col, value in row.items() if col not in key_cols}
+    return sha256_hex(canonical_json(content))
+
+
+def partition_content_sha256(row_hashes: Iterable[str]) -> str:
+    return sha256_hex("\n".join(sorted(row_hashes)).encode("utf-8"))
+
+
+def manifest_sha256(entries: Sequence[Mapping[str, Any]]) -> str:
+    ordered = sorted(entries, key=lambda e: (e["table_name"], e["pk_json"]))
+    return sha256_hex(canonical_json([dict(entry) for entry in ordered]))
+
+
+def run_id_for(header: Mapping[str, Any]) -> str:
+    """The identity of a run: the hash of its inputs, never of its outputs."""
+    excluded = sorted(RUN_HEADER_EXCLUDED.intersection(header))
+    if excluded:
+        raise ValueError(f"the run header must not carry {', '.join(excluded)}")
+    return sha256_hex(canonical_json(dict(header)))
+
+
+def pk_json(row: Mapping[str, Any], pk_cols: Sequence[str]) -> str:
+    """The key of a row as ``[name, value]`` pairs, in the order given."""
+    return canonical_json([[col, row[col]] for col in pk_cols]).decode("utf-8")
