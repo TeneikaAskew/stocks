@@ -520,14 +520,44 @@ def _session_premarket(ticker: str, session_date: date_type) -> Optional[dict]:
     dated session_date, written by fetch-premarket-refresh at 08:20 ET), with
     its fetch time and excluded-print counts when the table has those
     columns, or None. Never the newest row: a prior day's pre_* is not this
-    session's."""
+    session's.
+
+    Under a replay run (FEAT-REPLAY-001 Design 6) it is the run's
+    replay.premarket row of the 08:20 read, through the strict reader; a
+    missing row raises ReplayRowMissing."""
+    from gcp.replay_store import current_run, read_premarket
+
+    run = current_run()
+    if run is not None:
+        return read_premarket(_query_strict, run, ticker, session_date, 'refresh_0820')
     from lib.strat_levels import read_session_premarket
     return read_session_premarket(_query, ticker, session_date)
 
 
-def _live_level_basis(ticker: str, session_date: date_type) -> Optional[dict]:
+def _live_level_basis(ticker: str, session_date: date_type,
+                      as_of: Optional[datetime] = None) -> Optional[dict]:
     """The session's level_basis from its LIVE premarket_analysis row, or
-    None (no row, a replay row only, or the column not applied yet)."""
+    None (no row, a replay row only, or the column not applied yet).
+
+    Under a replay run it is the level_basis of the run's own canonical
+    replay.premarket_analysis row (ReplayRowMissing when there is none), and
+    a basis whose premarket was read at or after the run's instant `as_of`
+    (a late replay brief rebuilt the row) raises ReplayRowMissing rather
+    than be read."""
+    from gcp.replay_store import ReplayRowMissing, current_run, read_level_basis
+
+    run = current_run()
+    if run is not None:
+        basis = read_level_basis(_query_strict, run, ticker, session_date)
+        fetched = ((basis.get('premarket') or {}).get('fetched_at')
+                   if isinstance(basis.get('premarket'), dict) else None)
+        if isinstance(as_of, datetime) and fetched is not None:
+            import pandas as _pd
+            if _pd.Timestamp(fetched) >= _pd.Timestamp(as_of):
+                raise ReplayRowMissing(
+                    f"replay run {run}: the {ticker} {session_date} basis was read at "
+                    f"{fetched}, at or after the insight's instant {as_of.isoformat()}")
+        return basis
     from lib.strat_levels import read_live_level_basis
     return read_live_level_basis(_query, ticker, session_date)
 
@@ -550,8 +580,14 @@ def _calibrate_on_demand(ticker: str, session_date: date_type, level_params):
     from lib.level_calibration import calibrate_ticker
     from lib.strat_levels import load_level_params
 
+    from gcp.replay_store import ReplayWriteRefused
+
     try:
         res = calibrate_ticker(ticker, session_date, query=_query_strict)
+    except ReplayWriteRefused:
+        # Under a replay run the calibration's write is refused; the run
+        # fails rather than read the unavailable state (FEAT-REPLAY-001).
+        raise
     except Exception as exc:  # noqa: BLE001 — the explicit unavailable state stands
         logger.warning("session_levels: on-demand calibration of %s for %s failed: %s",
                        ticker, session_date, exc)
@@ -600,7 +636,7 @@ def summarize_session_levels(
         if _has_no_level_param_rows(level_params):
             level_params = _calibrate_on_demand(ticker, session_date, level_params)
     premarket = _session_premarket(ticker, session_date)
-    basis = _live_level_basis(ticker, session_date)
+    basis = _live_level_basis(ticker, session_date, as_of=as_of if isinstance(as_of, datetime) else None)
     if basis is not None:
         sl = SessionLevels.from_basis(basis, params=level_params)
         if premarket is not None:
@@ -2111,6 +2147,8 @@ def build_context_bundle(
         "catalysts": lambda: summarize_catalysts(ticker, as_of),
         "sentiment": lambda: summarize_news_sentiment(ticker, as_of),
     }
+    from gcp.replay_store import ReplayConfigError, ReplayRowMissing, ReplayWriteRefused
+
     failed: list[str] = []
     failed_reasons: dict[str, str] = {}
     for name, fn in sections.items():
@@ -2125,7 +2163,10 @@ def build_context_bundle(
                 reason = result.get("reason")
                 if isinstance(reason, str) and reason:
                     failed_reasons[name] = reason
-        except (LevelParamsUnavailable, LevelRuleVersionUnknown):
+        except (LevelParamsUnavailable, LevelRuleVersionUnknown,
+                ReplayWriteRefused, ReplayRowMissing, ReplayConfigError):
+            # A replay run's refused write, missing row or bad setting is the
+            # run's failure, never a degraded section (FEAT-REPLAY-001).
             # INTERNAL (CLAUDE.md 3.7): the parameter tables cannot be read,
             # or the session's level_basis names a rule version this image
             # does not know or cannot read. Not a degraded section, which

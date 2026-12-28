@@ -69,6 +69,10 @@ from lib.agents.model_routing import connect, load_routes_snapshot  # noqa: E402
 from lib.agents.orchestrator import run_insight_pipeline  # noqa: E402
 from lib.agents.schema import InsightReport  # noqa: E402
 from lib.strat_levels import LevelParamsUnavailable  # noqa: E402
+from gcp.bar_recompute import ALLOWED_TICKERS as REPLAY_TICKERS  # noqa: E402
+from gcp.replay_store import (  # noqa: E402
+    ReplayConfigError, ReplayRowMissing, ReplayWriteRefused, current_run,
+)
 import lib.agents.vertex_adapter  # noqa: F401, E402 — registers adapter
 
 logging.basicConfig(
@@ -195,15 +199,26 @@ def classify_trigger(tickers: list[str]) -> str:
 def _insert_run(ticker: str, trigger: str) -> str:
     conn = connect()
     run_id = str(uuid4())
+    replay = current_run()
     try:
         cur = conn.cursor()
-        cur.execute(
-            """
-            INSERT INTO insight_runs (id, ticker, status, trigger)
-            VALUES (%s, %s, 'queued', %s)
-            """,
-            (run_id, ticker.upper(), trigger),
-        )
+        if replay is None:
+            cur.execute(
+                """
+                INSERT INTO insight_runs (id, ticker, status, trigger)
+                VALUES (%s, %s, 'queued', %s)
+                """,
+                (run_id, ticker.upper(), trigger),
+            )
+        else:
+            # A replay run's rows go to schema replay, keyed by the run.
+            cur.execute(
+                """
+                INSERT INTO replay.insight_runs (replay_run_id, id, ticker, status, trigger)
+                VALUES (%s, %s, %s, 'queued', %s)
+                """,
+                (replay, run_id, ticker.upper(), trigger),
+            )
         conn.commit()
     finally:
         conn.close()
@@ -241,8 +256,40 @@ def _transition(
     duplicating work we cannot prove has stopped. (Codex, PR #1094.)
     """
     conn = connect()
+    replay = current_run()
     try:
         cur = conn.cursor()
+        if replay is not None:
+            # A replay run: the same transitions on its own replay.insight_runs row.
+            if status == "running":
+                cur.execute(
+                    "UPDATE replay.insight_runs SET status='running', started_at=NOW() "
+                    "WHERE replay_run_id=%s AND id=%s AND status IN ('queued', 'failed')",
+                    (replay, run_id),
+                )
+                claimed = cur.rowcount == 1
+                conn.commit()
+                return claimed
+            elif status == "done":
+                cur.execute(
+                    """
+                    UPDATE replay.insight_runs
+                    SET status='done', finished_at=NOW(), report_id=%s
+                    WHERE replay_run_id=%s AND id=%s
+                    """,
+                    (report_id, replay, run_id),
+                )
+            elif status == "failed":
+                cur.execute(
+                    """
+                    UPDATE replay.insight_runs
+                    SET status='failed', finished_at=NOW(), error=%s
+                    WHERE replay_run_id=%s AND id=%s
+                    """,
+                    (error, replay, run_id),
+                )
+            conn.commit()
+            return True
         if status == "running":
             cur.execute(
                 "UPDATE insight_runs SET status='running', started_at=NOW() "
@@ -322,8 +369,33 @@ def _insert_report_history(report: InsightReport, insight_run_id: str,
     table.
     """
     conn = connect()
+    replay = current_run()
+    values = (
+        insight_run_id,
+        report.ticker,
+        report.as_of,
+        report.model_dump_json(),
+        json.dumps(report.model_versions),
+        report.run_cost_usd,
+        json.dumps(report.per_role_cost),
+        report.run_latency_ms,
+        run_kind,
+        triggered_by,
+    )
     try:
         cur = conn.cursor()
+        if replay is not None:
+            cur.execute(
+                """
+                INSERT INTO replay.insight_reports_history
+                    (replay_run_id, insight_run_id, ticker, as_of, report, model_versions,
+                     cost_usd, per_role_cost, latency_ms, run_kind, triggered_by)
+                VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::jsonb, %s, %s, %s)
+                """,
+                (replay, *values),
+            )
+            conn.commit()
+            return
         cur.execute(
             """
             INSERT INTO insight_reports_history
@@ -383,8 +455,41 @@ def _upsert_report(report: InsightReport, allow_update: bool = False) -> Optiona
     """
     conn = connect()
     row_id = str(uuid4())
+    replay = current_run()
     try:
         cur = conn.cursor()
+        if replay is not None:
+            # A replay run's canonical row, keyed by the run (#2077 gap 3).
+            cur.execute(
+                """
+                INSERT INTO replay.insight_reports
+                    (replay_run_id, id, ticker, as_of, report, model_versions, cost_usd,
+                     per_role_cost, latency_ms, run_kind)
+                VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::jsonb, %s, %s)
+                ON CONFLICT (replay_run_id, ticker, as_of) DO UPDATE
+                SET report = EXCLUDED.report,
+                    model_versions = EXCLUDED.model_versions,
+                    cost_usd = EXCLUDED.cost_usd,
+                    per_role_cost = EXCLUDED.per_role_cost,
+                    latency_ms = EXCLUDED.latency_ms,
+                    run_kind = EXCLUDED.run_kind
+                RETURNING id::text
+                """,
+                (
+                    replay, row_id, report.ticker, report.as_of,
+                    report.model_dump_json(),
+                    json.dumps(report.model_versions),
+                    report.run_cost_usd,
+                    json.dumps(report.per_role_cost),
+                    report.run_latency_ms,
+                    _canonical_run_kind(),
+                ),
+            )
+            returned = cur.fetchone()
+            if returned:
+                row_id = returned[0]
+            conn.commit()
+            return row_id
         if allow_update:
             cur.execute(
                 """
@@ -547,6 +652,10 @@ async def _run_one(
         logger.error("[run_id=%s] %s: %s", run_id, exc.reason, exc)
         _transition(run_id, "failed", error=f"{exc.reason}: {exc}")
         return False
+    except ReplayWriteRefused:
+        # A replay run's refused write is the run's failure, never a
+        # failed ticker logged and passed over (FEAT-REPLAY-001).
+        raise
     except Exception as exc:
         logger.exception("[run_id=%s] pipeline failed", run_id)
         _transition(run_id, "failed", error=str(exc))
@@ -585,7 +694,12 @@ def _fanout_enabled() -> bool:
     On by default. `INSIGHT_FANOUT=0` reverts to the in-process loop
     without a redeploy — the Cloud Scheduler body can pass it as a
     container override, so reverting is a scheduler edit, not a build.
+
+    Off under a replay run (FEAT-REPLAY-001, #2077 gap 1): every ticker
+    runs in this process, under its write fence.
     """
+    if current_run() is not None:
+        return False
     raw = os.environ.get("INSIGHT_FANOUT", "1").strip().lower()
     return raw not in ("0", "false", "no")
 
@@ -704,6 +818,10 @@ def _universe_current_for(current, as_of):
 
 
 async def _run_on_demand(allow_update_arg: bool = False) -> int:
+    if current_run() is not None:
+        logger.error("REPLAY_RUN_ID=%s cannot be combined with INSIGHT_RUN_ID (an on-demand "
+                     "child): a replay insight runs in process", current_run())
+        return 2
     run_id = os.environ["INSIGHT_RUN_ID"]
     ticker = os.environ["INSIGHT_TICKER"]
     try:
@@ -752,6 +870,50 @@ async def _run_on_demand(allow_update_arg: bool = False) -> int:
     return 0 if ok else 1
 
 
+REPLAY_RUN_TICKERS_SQL = "SELECT tickers FROM replay.runs WHERE replay_run_id = :r"
+
+
+def _replay_preflight(replay: str) -> tuple[Optional[int], list[str], Optional[datetime]]:
+    """A replay run's refusals and inputs (FEAT-REPLAY-001 Design 6), before
+    any read but the run's own row: (exit code or None, tickers, instant).
+
+    INSIGHT_AS_OF must be set (else 2) and an aware instant: a date-only
+    value reads the whole day's sentiment, so it exits 1 (D7). The tickers
+    are INSIGHT_TICKERS when set, else the run's from replay.runs (Choice
+    15); one outside SPY, QQQ and IWM exits 2 before any read, one outside
+    the run exits 2 after the run's row is read."""
+    raw = os.environ.get("INSIGHT_AS_OF", "")
+    if not raw.strip():
+        logger.error("REPLAY_RUN_ID=%s needs INSIGHT_AS_OF, the instant it replays", replay)
+        return 2, [], None
+    try:
+        as_of = parse_as_of(raw)
+    except ValueError as exc:
+        logger.error("INSIGHT_AS_OF invalid: %s", exc)
+        return 1, [], None
+    if not isinstance(as_of, datetime):
+        logger.error("REPLAY_RUN_ID=%s needs INSIGHT_AS_OF as an instant "
+                     "(YYYY-MM-DDTHH:MM+offset), not the date %s", replay, as_of)
+        return 1, [], None
+    asked = parse_tickers(os.environ.get("INSIGHT_TICKERS", "").strip())
+    outside = [t for t in asked if t not in REPLAY_TICKERS]
+    if outside:
+        logger.error("INSIGHT_TICKERS %s are outside %s", outside, REPLAY_TICKERS)
+        return 2, [], None
+    from gcp.database import query_to_dataframe_strict  # noqa: PLC0415
+    frame = query_to_dataframe_strict(REPLAY_RUN_TICKERS_SQL, {"r": replay})
+    if frame.empty:
+        logger.error("replay run %s is not in replay.runs", replay)
+        return 2, [], None
+    run_tickers = [str(t).strip().upper() for t in frame.iloc[0]["tickers"]]
+    outside = [t for t in asked if t not in run_tickers]
+    if outside:
+        logger.error("INSIGHT_TICKERS %s are outside replay run %s (%s)",
+                     outside, replay, run_tickers)
+        return 2, [], None
+    return None, (asked or run_tickers), as_of
+
+
 async def _run_scheduled(allow_update_arg: bool = False) -> int:
     # Ticker resolution chain (first non-empty wins):
     #   1. INSIGHT_TICKERS env var — explicit one-off override for ad-hoc
@@ -764,8 +926,15 @@ async def _run_scheduled(allow_update_arg: bool = False) -> int:
     # Layers 2-3 share `gcp.fetchers._watchlist.load_watchlist`, which
     # also handles the Cloud SQL → file → env fallback internally and
     # fires a Discord alert when every layer comes back empty.
+    replay = current_run()
+    replay_as_of = None
     tickers_env = os.environ.get("INSIGHT_TICKERS", "").strip()
-    if tickers_env:
+    if replay is not None:
+        code, tickers, replay_as_of = _replay_preflight(replay)
+        if code is not None:
+            return code
+        ticker_source = f"replay run {replay}"
+    elif tickers_env:
         tickers = parse_tickers(tickers_env)
         ticker_source = "INSIGHT_TICKERS env"
     else:
@@ -823,7 +992,8 @@ async def _run_scheduled(allow_update_arg: bool = False) -> int:
     )
 
     allow_update, run_kind = _resolve_run_kind_and_update(allow_update_arg)
-    triggered_by = os.environ.get('INSIGHT_TRIGGERED_BY')
+    triggered_by = (f'replay:{replay}' if replay is not None
+                    else os.environ.get('INSIGHT_TRIGGERED_BY'))
 
     # One universe for the whole batch, resolved BEFORE dispatch so the
     # fan-out children inherit it too (Codex P2 on `e3463b3`, and again on
@@ -972,6 +1142,10 @@ async def _run_scheduled(allow_update_arg: bool = False) -> int:
     # ticker state lives in insight_runs either way.
     if any_failures:
         logger.warning("scheduled run completed with at least one failure")
+        if replay is not None:
+            # A replay batch is the run's evidence: a failed ticker fails it.
+            logger.error("replay run %s: at least one ticker failed", replay)
+            return 1
     return 0
 
 
@@ -989,6 +1163,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    try:
+        current_run()
+    except ReplayConfigError as exc:
+        logger.error("%s", exc)
+        return 2
     if os.environ.get("INSIGHT_RUN_ID"):
         return asyncio.run(_run_on_demand(allow_update_arg=args.update))
     return asyncio.run(_run_scheduled(allow_update_arg=args.update))

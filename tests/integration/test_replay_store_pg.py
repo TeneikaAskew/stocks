@@ -222,3 +222,62 @@ def test_a_second_run_leaves_the_first_runs_brief_rows(db_engine, monkeypatch):
         with db_engine.begin() as conn:
             for run_id in runs:
                 _delete_run(conn, run_id)
+
+
+class _Report:
+    """What the insight writers read off an InsightReport."""
+
+    def __init__(self, ticker, as_of, direction):
+        self.ticker, self.as_of, self.direction = ticker, as_of, direction
+        self.model_versions = {'trader': 'vertex:gemini'}
+        self.run_cost_usd, self.per_role_cost, self.run_latency_ms = 0.0125, {'trader': 0.01}, 1000
+
+    def model_dump_json(self):
+        import json
+        return json.dumps({'ticker': self.ticker, 'direction': self.direction})
+
+
+def test_a_second_run_leaves_the_first_runs_insight_rows(db_engine, monkeypatch):
+    from datetime import datetime, timezone
+
+    from gcp import insight_pipeline_job as job
+    from gcp import replay_store
+
+    monkeypatch.setenv('INSIGHT_AS_OF', '2026-11-16T08:45:00-05:00')
+    monkeypatch.delenv('CLOUD_SQL_URL', raising=False)
+    monkeypatch.delenv('CLOUD_SQL_CONNECTION_NAME', raising=False)
+    as_of = datetime(2026, 11, 16, 13, 45, tzinfo=timezone.utc)
+    runs = (f'r-one-{uuid.uuid4().hex[:6]}', f'r-two-{uuid.uuid4().hex[:6]}')
+    tables = ('insight_runs', 'insight_reports', 'insight_reports_history')
+
+    def write(run_id, direction):
+        with replay_store.run_context(run_id):
+            insight_run = job._insert_run('SPY', trigger='scheduled')
+            assert job._transition(insight_run, 'running')
+            report = _Report('SPY', as_of, direction)
+            job._insert_report_history(report, insight_run, 'replay_refresh', f'replay:{run_id}')
+            report_id = job._upsert_report(report, allow_update=True)
+            job._transition(insight_run, 'done', report_id=report_id)
+
+    try:
+        write(runs[0], 'long')
+        with db_engine.connect() as conn:
+            first = {t: _replay_rows(conn, t, runs[0]) for t in tables}
+        assert all(first[t] for t in tables), first
+        write(runs[1], 'short')
+        write(runs[1], 'flat')
+        with db_engine.connect() as conn:
+            assert {t: _replay_rows(conn, t, runs[0]) for t in tables} == first
+            canonical = conn.execute(sqlalchemy.text(
+                "SELECT count(*), max(report->>'direction'), max(run_kind) FROM replay.insight_reports "
+                "WHERE replay_run_id = :r"), {'r': runs[1]}).one()
+            assert tuple(canonical) == (1, 'flat', 'replay')
+            assert conn.execute(sqlalchemy.text(
+                'SELECT count(*) FROM replay.insight_runs WHERE replay_run_id = :r'),
+                {'r': runs[1]}).scalar() == 2
+            assert conn.execute(sqlalchemy.text(
+                "SELECT count(*) FROM insight_reports WHERE as_of = :a"), {'a': as_of}).scalar() == 0
+    finally:
+        with db_engine.begin() as conn:
+            for run_id in runs:
+                _delete_run(conn, run_id)
