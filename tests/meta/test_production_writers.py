@@ -597,25 +597,38 @@ def vendor_holder_callers(sources: dict[str, str], holders: set[str]) -> dict[tu
 
 def _imported_functions(tree: ast.AST) -> dict[str, tuple[str, str]]:
     """How a call names an imported function -> (file, function): `f` for
-    `from a.b import f` (or `as f`), `m.f` for `import a.b as m`."""
+    `from a.b import f` (or `as f`); `m.f` for `import a.b as m`, for
+    `a.b.f` after `import a.b`, and for `b.f` after `from a import b` (or
+    `as m`), where b may be a module."""
     out: dict[str, tuple[str, str]] = {}
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom) and n.module and not n.level:
-            path = n.module.replace(".", "/") + ".py"
+            path = n.module.replace(".", "/")
             for a in n.names:
-                out[a.asname or a.name] = (path, a.name)
+                out[a.asname or a.name] = (path + ".py", a.name)
+                out[f"{a.asname or a.name}.*"] = (f"{path}/{a.name}.py", "*")
         elif isinstance(n, ast.Import):
             for a in n.names:
                 out[f"{a.asname or a.name}.*"] = (a.name.replace(".", "/") + ".py", "*")
     return out
 
 
+def _dotted(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        head = _dotted(node.value)
+        return f"{head}.{node.attr}" if head else None
+    return None
+
+
 def _imported_target(call: ast.Call, imported: dict) -> tuple[str, str] | None:
     f = call.func
     if isinstance(f, ast.Name):
         return imported.get(f.id)
-    if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
-        module = imported.get(f"{f.value.id}.*")
+    if isinstance(f, ast.Attribute):
+        owner = _dotted(f.value)
+        module = imported.get(f"{owner}.*") if owner else None
         return (module[0], f.attr) if module else None
     return None
 
@@ -1505,6 +1518,34 @@ def test_the_store_fetch_exempts_only_the_named_vendor_calls():
     assert replay_reach_offenders(rel, sources[rel], REPLAY_PATH[rel], holders, REPLAY_EXEMPT,
                                   REPLAY_FETCH_INTO_STORE,
                                   vendor_holder_callers(sources, holders)) == []
+
+
+def test_the_store_fetch_resolves_every_import_form():
+    """process_symbol reached through a module imported from its package
+    (`from gcp.fetchers import fetch_alphavantage_intraday`, with or without
+    `as`) or through the dotted module (`import gcp.fetchers...`) is flagged
+    inside pull as `from ... import process_symbol` and `import ... as m`
+    are; a fetcher function that calls no holder is not."""
+    rel = "gcp/replay_full_pull.py"
+    sources = _replay_sources()
+    holders = vendor_holders(sources)
+    snippet = (
+        "import gcp.fetchers.fetch_alphavantage_intraday\n"
+        "from gcp.fetchers import fetch_alphavantage_intraday\n"
+        "from gcp.fetchers import fetch_alphavantage_intraday as av\n"
+        "def pull(t):\n"
+        "    key = fetch_alphavantage_intraday.get_api_keys()[0]\n"
+        "    fetch_alphavantage_intraday.fetch_month(t, 2026, 11, key)\n"
+        "    fetch_alphavantage_intraday.process_symbol(t, key)\n"
+        "    av.process_symbol(t, key)\n"
+        "    gcp.fetchers.fetch_alphavantage_intraday.replace_month(t, 2026, 11, key)\n")
+    offenders = replay_reach_offenders(rel, snippet, ("*",), holders, REPLAY_EXEMPT,
+                                       REPLAY_FETCH_INTO_STORE, vendor_holder_callers(sources, holders))
+    assert [o.split(": ", 1)[0] for o in offenders] == [
+        f"{rel}:{line} in pull" for line in (7, 8, 9)], offenders
+    assert "calls process_symbol, which calls fetch_month" in offenders[0]
+    assert "calls process_symbol, which calls fetch_month" in offenders[1]
+    assert "calls replace_month, which calls fetch_month" in offenders[2]
 
 
 def test_the_only_replay_exemption_is_the_style_history_loader():
