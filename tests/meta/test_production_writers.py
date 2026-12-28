@@ -414,6 +414,9 @@ REPLAY_PATH: dict[str, tuple[str, ...]] = {
     "scripts/calibrate_thresholds.py": ("*",),
     "lib/exec_backtest/cli.py": ("*",),
     "gcp/premarket_playbook_resolver.py": ("*",),
+    # FEAT-REPLAY-001: the one module that reads REPLAY_RUN_ID (the run
+    # context and the write fence of the replay store).
+    "gcp/replay_store.py": ("*",),
 }
 
 # (file, function) -> why a DataLoader use inside it is allowed for now.

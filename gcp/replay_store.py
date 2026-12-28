@@ -1,0 +1,645 @@
+"""The replay store's run context, table map and write fence (FEAT-REPLAY-001).
+
+Spec: docs/superpowers/specs/2026-11-17-feat-replay-001-full-pull-replay-r2.md,
+Design 1 and 2.
+
+A replay run is named by its run id. While a run is set, every DBAPI
+connection gcp.database and lib.agents.model_routing.connect() hand out is
+wrapped by `fence`, whose cursors refuse, before the statement reaches the
+driver, any write whose target is not in schema replay or a temporary
+table. With no run set nothing here is consulted and the drivers' own
+objects are handed out.
+
+This is the one module that reads REPLAY_RUN_ID. Every other module asks
+`current_run()`. The command line of gcp.replay_full_pull holds its run
+with `run_context` instead of the environment.
+
+The bucket adapter writes only under replay/v1/ and reads only there and
+under premarket-as-read/v1/ (the refresh run's own reads).
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import threading
+from contextlib import contextmanager
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+RUN_ENV = 'REPLAY_RUN_ID'
+RUN_ID_RE = re.compile(r'^[a-z][a-z0-9-]{2,56}$')
+
+REPLAY_SCHEMA = 'replay'
+# live table -> its mirror in schema replay
+MIRRORS: dict[str, str] = {
+    'market_data_intraday': 'replay.intraday_bars',
+    'intraday_bar_flags': 'replay.intraday_bar_flags',
+    'intraday_bar_flag_coverage': 'replay.intraday_bar_flag_coverage',
+    'premarket_analysis': 'replay.premarket_analysis',
+    'premarket_analysis_history': 'replay.premarket_analysis_history',
+    'strat_levels': 'replay.strat_levels',
+    'insight_runs': 'replay.insight_runs',
+    'insight_reports': 'replay.insight_reports',
+    'insight_reports_history': 'replay.insight_reports_history',
+}
+REPLAY_TABLES: tuple[str, ...] = (
+    'replay.runs', 'replay.pulls', 'replay.premarket', *MIRRORS.values())
+
+OBJECT_PREFIX = 'replay/v1'
+AS_READ_PREFIX = 'premarket-as-read/v1'
+
+
+class ReplayConfigError(ValueError):
+    """A replay was started wrong: a malformed run id, a run id that
+    conflicts with the one in force, a missing setting."""
+
+
+class ReplayWriteRefused(RuntimeError):
+    """A write under a replay run named a target outside schema replay, or
+    a statement the fence cannot classify. Never caught by a broad handler:
+    every `except Exception` on a replay path re-raises it."""
+
+    def __init__(self, statement: str, targets: tuple, where: str):
+        self.statement = statement
+        self.targets = tuple(targets) if targets is not None else ()
+        self.where = where
+        shown = ', '.join(self.targets) if targets is not None else 'unclassifiable'
+        super().__init__(
+            f'replay write refused at {where}: target {shown} is outside schema '
+            f'{REPLAY_SCHEMA}: {statement[:200]!r}')
+
+    def __reduce__(self):
+        return (type(self), (self.statement, self.targets, self.where))
+
+
+# -- the run context ------------------------------------------------------------
+
+_held: list[str] = []
+_held_lock = threading.Lock()
+
+
+def _valid(run_id: str) -> str:
+    if not isinstance(run_id, str) or not RUN_ID_RE.match(run_id):
+        raise ReplayConfigError(
+            f'replay run id {run_id!r} does not match {RUN_ID_RE.pattern}')
+    return run_id
+
+
+def _env_run() -> Optional[str]:
+    raw = os.environ.get(RUN_ENV)
+    if raw is None or not raw.strip():
+        return None
+    return _valid(raw)
+
+
+def current_run() -> Optional[str]:
+    """The run `run_context` holds, else REPLAY_RUN_ID read on each call.
+    Blank is no run; a value that is not a run id raises ReplayConfigError."""
+    if _held:
+        return _held[-1]
+    return _env_run()
+
+
+@contextmanager
+def run_context(run_id: str):
+    """Hold `run_id` for the extent of the block: `current_run()` returns it
+    and every connection made inside it is fenced. Refuses a malformed id
+    and a REPLAY_RUN_ID set to another run."""
+    _valid(run_id)
+    env = _env_run()
+    if env is not None and env != run_id:
+        raise ReplayConfigError(
+            f'{RUN_ENV} is {env!r} while the command names run {run_id!r}')
+    with _held_lock:
+        _held.append(run_id)
+    try:
+        yield run_id
+    finally:
+        with _held_lock:
+            _held.pop()
+
+
+def replay_table(live: str) -> str:
+    """The schema replay mirror of a live table. KeyError for a table with
+    no mirror."""
+    return MIRRORS[live]
+
+
+# -- the statement classifier --------------------------------------------------
+
+_IDENT = 'ident'
+_STRING = 'string'
+_PUNCT = 'punct'
+
+# Statements whose first keyword reads or controls the session only.
+_READ_LEADS = frozenset({
+    'select', 'with', 'values', 'table', 'show', 'set', 'reset', 'begin', 'start',
+    'commit', 'end', 'rollback', 'abort', 'savepoint', 'release', 'explain',
+    'fetch', 'close', 'declare', 'move',
+})
+_WRITE_LEADS = frozenset({
+    'insert', 'update', 'delete', 'merge', 'truncate', 'copy', 'create', 'alter', 'drop',
+})
+# Statements the fence cannot see into, refused under a run.
+_UNCLASSIFIABLE_LEADS = frozenset({
+    'do', 'call', 'execute', 'prepare', 'refresh', 'vacuum', 'cluster', 'reindex',
+    'grant', 'revoke', 'comment', 'lock', 'notify', 'listen', 'unlisten', 'load',
+    'import', 'security', 'discard', 'checkpoint', 'analyze', 'analyse', 'reassign',
+    'deallocate',
+})
+_CREATE_MODIFIERS = frozenset({
+    'or', 'replace', 'temp', 'temporary', 'unlogged', 'global', 'local', 'materialized',
+    'unique', 'recursive', 'trusted', 'procedural', 'default', 'constraint',
+})
+_TEMP_WORDS = frozenset({'temp', 'temporary'})
+
+
+def _tokens(sql: str) -> list[tuple[str, str]]:
+    """The statement text as (kind, text) tokens: identifiers and keywords
+    lower case (a quoted identifier without its quotes), string literals with
+    their content, single punctuation characters. Comments are dropped and a
+    dollar-quoted body is one string token."""
+    out: list[tuple[str, str]] = []
+    i, n = 0, len(sql)
+    while i < n:
+        c = sql[i]
+        if c.isspace():
+            i += 1
+        elif sql.startswith('--', i):
+            j = sql.find('\n', i)
+            i = n if j < 0 else j + 1
+        elif sql.startswith('/*', i):
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if sql.startswith('/*', i):
+                    depth, i = depth + 1, i + 2
+                elif sql.startswith('*/', i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+        elif c == "'" or (c in 'eE' and i + 1 < n and sql[i + 1] == "'"):
+            escapes = c in 'eE'
+            i += 2 if escapes else 1
+            buf = []
+            while i < n:
+                if escapes and sql[i] == '\\' and i + 1 < n:
+                    buf.append(sql[i + 1])
+                    i += 2
+                elif sql[i] == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        buf.append("'")
+                        i += 2
+                    else:
+                        i += 1
+                        break
+                else:
+                    buf.append(sql[i])
+                    i += 1
+            out.append((_STRING, ''.join(buf)))
+        elif c == '"':
+            j = i + 1
+            buf = []
+            while j < n:
+                if sql[j] == '"':
+                    if j + 1 < n and sql[j + 1] == '"':
+                        buf.append('"')
+                        j += 2
+                        continue
+                    break
+                buf.append(sql[j])
+                j += 1
+            out.append((_IDENT, ''.join(buf).lower()))
+            i = j + 1
+        elif c == '$':
+            m = re.match(r'\$([A-Za-z_][A-Za-z0-9_]*)?\$', sql[i:])
+            if m:
+                tag = m.group(0)
+                end = sql.find(tag, i + len(tag))
+                end = n if end < 0 else end
+                out.append((_STRING, sql[i + len(tag):end]))
+                i = end + len(tag)
+            else:
+                j = i + 1
+                while j < n and sql[j].isdigit():
+                    j += 1
+                out.append((_PUNCT, sql[i:j]))
+                i = j
+        elif c.isalpha() or c == '_':
+            j = i + 1
+            while j < n and (sql[j].isalnum() or sql[j] in '_$'):
+                j += 1
+            out.append((_IDENT, sql[i:j].lower()))
+            i = j
+        else:
+            out.append((_PUNCT, c))
+            i += 1
+    return out
+
+
+class _Unclassifiable(Exception):
+    pass
+
+
+class _Classified:
+    __slots__ = ('targets', 'temp_created', 'temp_dropped')
+
+    def __init__(self):
+        self.targets: list[str] = []
+        self.temp_created: set[str] = set()
+        self.temp_dropped: set[str] = set()
+
+
+def _name_at(toks, i) -> tuple[str, int]:
+    """The (possibly qualified) relation name starting at token i, and the
+    index after it."""
+    if i >= len(toks) or toks[i][0] != _IDENT:
+        raise _Unclassifiable
+    parts = [toks[i][1]]
+    i += 1
+    while i + 1 < len(toks) and toks[i] == (_PUNCT, '.') and toks[i + 1][0] == _IDENT:
+        parts.append(toks[i + 1][1])
+        i += 2
+    return '.'.join(parts), i
+
+
+def _skip(toks, i, *words) -> int:
+    while i < len(toks) and toks[i][0] == _IDENT and toks[i][1] in words:
+        i += 1
+    return i
+
+
+def _skip_if_exists(toks, i) -> int:
+    if i < len(toks) and toks[i] == (_IDENT, 'if'):
+        i = _skip(toks, i + 1, 'not')
+        if i < len(toks) and toks[i] == (_IDENT, 'exists'):
+            return i + 1
+        raise _Unclassifiable
+    return i
+
+
+def _names_list(toks, i) -> tuple[list[str], int]:
+    names = []
+    while True:
+        i = _skip(toks, i, 'only')
+        name, i = _name_at(toks, i)
+        names.append(name)
+        if i < len(toks) and toks[i] == (_PUNCT, '*'):
+            i += 1
+        if i < len(toks) and toks[i] == (_PUNCT, ','):
+            i += 1
+            continue
+        return names, i
+
+
+def _word(toks, i) -> Optional[str]:
+    return toks[i][1] if 0 <= i < len(toks) and toks[i][0] == _IDENT else None
+
+
+def _statements(toks):
+    current = []
+    for t in toks:
+        if t == (_PUNCT, ';'):
+            if current:
+                yield current
+            current = []
+        else:
+            current.append(t)
+    if current:
+        yield current
+
+
+def _lead(stmt) -> Optional[str]:
+    for kind, text in stmt:
+        if (kind, text) == (_PUNCT, '('):
+            continue
+        return text if kind == _IDENT else None
+    return None
+
+
+def _classify(sql: str) -> _Classified:
+    toks = _tokens(sql)
+    result = _Classified()
+    for stmt in _statements(toks):
+        lead = _lead(stmt)
+        if lead is None or lead in _UNCLASSIFIABLE_LEADS:
+            raise _Unclassifiable
+        if lead not in _READ_LEADS and lead not in _WRITE_LEADS:
+            raise _Unclassifiable
+        _scan(stmt, result)
+    return result
+
+
+def _scan(t, result: _Classified) -> None:
+    for i, (kind, text) in enumerate(t):
+        if kind == _STRING:
+            continue
+        prev = _word(t, i - 1)
+        if kind == _IDENT and text in ('nextval', 'setval') and t[i + 1:i + 2] == [(_PUNCT, '(')]:
+            arg = t[i + 2] if i + 2 < len(t) else None
+            if not arg or arg[0] != _STRING:
+                raise _Unclassifiable
+            result.targets.append(arg[1].lower())
+            continue
+        if kind != _IDENT:
+            continue
+        if text == 'insert' and _word(t, i + 1) == 'into':
+            name, _ = _name_at(t, i + 2)
+            result.targets.append(name)
+        elif text == 'merge' and _word(t, i + 1) == 'into':
+            name, _ = _name_at(t, i + 2)
+            result.targets.append(name)
+        elif text == 'delete' and prev != 'on':
+            if _word(t, i + 1) != 'from':
+                if prev in ('then', 'grant', 'revoke', ','):
+                    continue   # MERGE ... THEN DELETE acts on the MERGE target
+                raise _Unclassifiable
+            name, _ = _name_at(t, _skip(t, i + 2, 'only'))
+            result.targets.append(name)
+        elif text == 'update' and prev not in ('for', 'key', 'do', 'on', 'then', 'no', ','):
+            j = _skip(t, i + 1, 'only')
+            name, j = _name_at(t, j)
+            if _word(t, j) == 'as':
+                j += 1
+            if _word(t, j) not in ('set', None) and _word(t, j + 1) == 'set':
+                j += 1
+            if _word(t, j) != 'set':
+                raise _Unclassifiable
+            result.targets.append(name)
+        elif text == 'truncate':
+            names, _ = _names_list(t, _skip(t, i + 1, 'table'))
+            result.targets.extend(names)
+        elif text == 'copy' and (i == 0 or prev is None):
+            if t[i + 1:i + 2] == [(_PUNCT, '(')]:
+                continue   # COPY (query) TO: the query is scanned on its own
+            name, j = _name_at(t, i + 1)
+            if t[j:j + 1] == [(_PUNCT, '(')]:
+                depth = 0
+                while j < len(t):
+                    if t[j] == (_PUNCT, '('):
+                        depth += 1
+                    elif t[j] == (_PUNCT, ')'):
+                        depth -= 1
+                        if depth == 0:
+                            j += 1
+                            break
+                    j += 1
+            direction = _word(t, j)
+            if direction == 'from':
+                result.targets.append(name)
+            elif direction != 'to':
+                raise _Unclassifiable
+        elif text == 'into' and prev not in ('insert', 'merge'):
+            j = i + 1
+            temp = _word(t, j) in _TEMP_WORDS
+            j = _skip(t, j, 'temp', 'temporary', 'unlogged', 'table')
+            name, _ = _name_at(t, j)
+            result.targets.append(name)
+            if temp:
+                result.temp_created.add(name)
+        elif text == 'create' and prev is None:
+            j = i + 1
+            words = set()
+            while _word(t, j) in _CREATE_MODIFIERS:
+                words.add(_word(t, j))
+                j += 1
+            obj = _word(t, j)
+            if obj is None:
+                raise _Unclassifiable
+            j = _skip(t, j + 1, 'concurrently')
+            if obj == 'index':
+                while j < len(t) and _word(t, j) != 'on':
+                    j += 1
+                name, _ = _name_at(t, _skip(t, j + 1, 'only'))
+            else:
+                if obj == 'foreign':
+                    j = _skip(t, j, 'table', 'data', 'wrapper')
+                name, _ = _name_at(t, _skip_if_exists(t, j))
+            result.targets.append(name)
+            if obj == 'table' and words & _TEMP_WORDS:
+                result.temp_created.add(name)
+        elif text in ('alter', 'drop') and prev is None:
+            j = i + 1
+            obj = _word(t, j)
+            if obj is None:
+                raise _Unclassifiable
+            j = _skip(t, j + 1, 'materialized', 'view', 'table', 'concurrently', 'foreign')
+            if obj == 'default':
+                raise _Unclassifiable
+            j = _skip_if_exists(t, j)
+            if text == 'drop':
+                names, _ = _names_list(t, j)
+                result.targets.extend(names)
+                if obj == 'table':
+                    result.temp_dropped.update(names)
+            else:
+                name, _ = _name_at(t, _skip(t, j, 'only'))
+                result.targets.append(name)
+
+
+def write_targets(sql: str) -> Optional[tuple[str, ...]]:
+    """The relations a statement writes, lower case, as written (schema
+    kept): () for a read, None when it cannot be classified. Comments,
+    string literals and dollar-quoted bodies are not read for verbs; a
+    data-modifying CTE is."""
+    try:
+        return tuple(_classify(sql).targets)
+    except _Unclassifiable:
+        return None
+
+
+def _allowed(target: str, temp_tables) -> bool:
+    parts = target.split('.')
+    if len(parts) == 2 and parts[0] == REPLAY_SCHEMA and parts[1]:
+        return True
+    if len(parts) == 2 and parts[0] == 'pg_temp' and parts[1]:
+        return True
+    return len(parts) == 1 and target in temp_tables
+
+
+def _check(sql: str, temp_tables, where: str) -> _Classified:
+    try:
+        found = _classify(sql)
+    except _Unclassifiable:
+        raise ReplayWriteRefused(sql, None, where) from None
+    temps = set(temp_tables) | found.temp_created
+    refused = tuple(t for t in found.targets if not _allowed(t, temps))
+    if refused:
+        raise ReplayWriteRefused(sql, refused, where)
+    return found
+
+
+def check_statement(sql: str, *, temp_tables: frozenset = frozenset(),
+                    where: str = 'driver') -> frozenset:
+    """Raise ReplayWriteRefused unless every target of `sql` is
+    replay.<name>, pg_temp.<name> or a name in `temp_tables`; a statement
+    that cannot be classified is refused. Returns the temporary tables the
+    statement creates, for the caller's set."""
+    return frozenset(_check(sql, temp_tables, where).temp_created)
+
+
+def check_table(helper: str, table: str) -> None:
+    """With no run, nothing. With a run, refuse a gcp.database helper's
+    table unless it is replay.<name>, naming the helper."""
+    if current_run() is None:
+        return
+    parts = str(table).lower().split('.')
+    if not (len(parts) == 2 and parts[0] == REPLAY_SCHEMA and parts[1]):
+        raise ReplayWriteRefused(f'{helper}({table!r})', (str(table),), helper)
+
+
+# -- the fence -----------------------------------------------------------------
+
+class _FencedCursor:
+    """A driver cursor whose execute, executemany, copy_from and
+    copy_expert check the statement before delegating. Every other
+    attribute reads and writes through to the driver's cursor."""
+
+    def __init__(self, cursor, owner: '_FencedConnection'):
+        object.__setattr__(self, '_replay_cursor', cursor)
+        object.__setattr__(self, '_replay_owner', owner)
+
+    def execute(self, operation, *args, **kwargs):
+        self._replay_owner._replay_check(operation)
+        return self._replay_cursor.execute(operation, *args, **kwargs)
+
+    def executemany(self, operation, *args, **kwargs):
+        self._replay_owner._replay_check(operation)
+        return self._replay_cursor.executemany(operation, *args, **kwargs)
+
+    def copy_from(self, file, table, *args, **kwargs):
+        self._replay_owner._replay_check_target(str(table).lower(), 'copy_from')
+        return self._replay_cursor.copy_from(file, table, *args, **kwargs)
+
+    def copy_expert(self, sql, file, *args, **kwargs):
+        self._replay_owner._replay_check(sql)
+        return self._replay_cursor.copy_expert(sql, file, *args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._replay_cursor, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._replay_cursor, name, value)
+
+    def __iter__(self):
+        return iter(self._replay_cursor)
+
+    def __enter__(self):
+        self._replay_cursor.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return self._replay_cursor.__exit__(*exc)
+
+
+class _FencedConnection:
+    """A driver connection whose cursors are fenced for `replay_run_id`. It
+    keeps the run id it was made with and tracks the temporary tables
+    created on it. Every other attribute reads and writes through to the
+    driver's object (pg8000's py_types and autocommit included)."""
+
+    def __init__(self, conn, run_id: str):
+        object.__setattr__(self, '_replay_conn', conn)
+        object.__setattr__(self, 'replay_run_id', run_id)
+        object.__setattr__(self, '_replay_temp', set())
+
+    def _replay_check(self, operation) -> None:
+        sql = operation if isinstance(operation, str) else str(operation)
+        found = _check(sql, frozenset(self._replay_temp), 'driver')
+        self._replay_temp.update(found.temp_created)
+        self._replay_temp.difference_update(found.temp_dropped - found.temp_created)
+
+    def _replay_check_target(self, target: str, statement: str) -> None:
+        if not _allowed(target, frozenset(self._replay_temp)):
+            raise ReplayWriteRefused(f'{statement}({target!r})', (target,), 'driver')
+
+    def cursor(self, *args, **kwargs):
+        return _FencedCursor(self._replay_conn.cursor(*args, **kwargs), self)
+
+    def __getattr__(self, name):
+        return getattr(self._replay_conn, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._replay_conn, name, value)
+
+    def __enter__(self):
+        self._replay_conn.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return self._replay_conn.__exit__(*exc)
+
+
+def fence(conn, run_id: str):
+    """`conn` behind the write fence of `run_id`."""
+    return _FencedConnection(conn, _valid(run_id))
+
+
+def is_fenced(conn) -> bool:
+    return isinstance(conn, _FencedConnection)
+
+
+# -- the bucket ----------------------------------------------------------------
+
+def _clean_name(name: str) -> str:
+    if not isinstance(name, str) or not name or name.startswith('/'):
+        raise ValueError(f'bad object name {name!r}')
+    if any(part in ('', '.', '..') for part in name.split('/')[:-1]) or name.endswith('/..'):
+        raise ValueError(f'bad object name {name!r}')
+    return name
+
+
+class ReplayBucket:
+    """The replay's view of the bucket: writes only under replay/v1/,
+    create-only and without retry; reads only under replay/v1/ and
+    premarket-as-read/v1/."""
+
+    def __init__(self, bucket: str, client=None):
+        name = bucket[len('gs://'):] if bucket.startswith('gs://') else bucket
+        self.bucket_name = name.strip('/')
+        if not self.bucket_name:
+            raise ReplayConfigError('no bucket named')
+        self._client = client
+
+    def _bucket(self):
+        if self._client is None:
+            from google.cloud import storage  # noqa: PLC0415
+            self._client = storage.Client()
+        return self._client.bucket(self.bucket_name)
+
+    @staticmethod
+    def _under(name: str, prefixes) -> str:
+        name = _clean_name(name)
+        if not any(name.startswith(p + '/') for p in prefixes):
+            raise ValueError(f'{name!r} is outside {", ".join(prefixes)}')
+        return name
+
+    def write(self, name: str, data: bytes) -> None:
+        name = self._under(name, (OBJECT_PREFIX,))
+        self._bucket().blob(name).upload_from_string(
+            data, if_generation_match=0, retry=None)
+
+    def read(self, name: str) -> Optional[bytes]:
+        from google.api_core.exceptions import NotFound  # noqa: PLC0415
+        name = self._under(name, (OBJECT_PREFIX, AS_READ_PREFIX))
+        try:
+            return self._bucket().blob(name).download_as_bytes()
+        except NotFound:
+            return None
+
+    def names(self, prefix: str) -> list[str]:
+        prefix = self._under(prefix if prefix.endswith('/') else prefix + '/',
+                             (OBJECT_PREFIX, AS_READ_PREFIX)) if prefix else None
+        if prefix is None:
+            raise ValueError('a listing needs a prefix')
+        if self._client is None:
+            self._bucket()
+        return sorted(b.name for b in self._client.list_blobs(self.bucket_name, prefix=prefix))
+
+
+def replay_bucket() -> ReplayBucket:
+    bucket = os.environ.get('GCS_BUCKET')
+    if not bucket or not bucket.strip():
+        raise ReplayConfigError('GCS_BUCKET is not set')
+    return ReplayBucket(bucket.strip())

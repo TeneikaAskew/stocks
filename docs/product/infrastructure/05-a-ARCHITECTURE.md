@@ -981,6 +981,7 @@ Every production module under `gcp/`, `lib/` and `platform/api/` — walked recu
 | [`gcp/queries/run_query.py`](../../../gcp/queries/run_query.py) | Run SQL via Cloud SQL connector and emit phone-friendly artifacts. | — |
 | [`gcp/refresh_earnings_views.py`](../../../gcp/refresh_earnings_views.py) | Cloud Run Job — refresh the earnings frontend mat views + upcoming table. | `refresh-earnings-views` |
 | [`gcp/regime_combo_job.py`](../../../gcp/regime_combo_job.py) | Regime combination miner (Cloud Run Job) — Effort A, scheduled. | `regime-combo` |
+| [`gcp/replay_store.py`](../../../gcp/replay_store.py) | The replay store's run context, table map and write fence (FEAT-REPLAY-001). | — |
 | [`gcp/research/direction_program/baseline_runner.py`](../../../gcp/research/direction_program/baseline_runner.py) | Run direction/size/type through the existing walk-forward engines, pure | `direction-baseline` |
 | [`gcp/research/direction_program/chart_baseline.py`](../../../gcp/research/direction_program/chart_baseline.py) | Chart the 3-axis baseline (folds-beat per axis, per ticker) via the shared | — |
 | [`gcp/research/direction_program/feature_importance.py`](../../../gcp/research/direction_program/feature_importance.py) | Feature-importance / SHAP audit for the DIRECTION and SIZE walk-forward | `direction-importance` |
