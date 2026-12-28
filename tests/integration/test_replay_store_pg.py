@@ -281,3 +281,68 @@ def test_a_second_run_leaves_the_first_runs_insight_rows(db_engine, monkeypatch)
         with db_engine.begin() as conn:
             for run_id in runs:
                 _delete_run(conn, run_id)
+
+
+def test_drop_deletes_only_the_run(db_engine, monkeypatch):
+    import gcp.database as database
+    from gcp import replay_full_pull, replay_store
+    from tests.gcp import replay_fixtures as fx
+
+    runs = (f'r-drop-{uuid.uuid4().hex[:6]}', f'r-keep-{uuid.uuid4().hex[:6]}')
+    storage = fx.install_bucket(monkeypatch, fx.FakeStorage())
+    with db_engine.begin() as conn:
+        before = _last_values(conn)
+        for run_id in runs:
+            conn.execute(sqlalchemy.text(
+                "INSERT INTO replay.runs (replay_run_id, tickers, first_session, last_session, "
+                "params, code_version, status) VALUES (:r, ARRAY['SPY'], DATE '2026-11-16', "
+                "DATE '2026-11-16', '{}'::jsonb, '{}'::jsonb, 'fixed')"), {'r': run_id})
+            conn.execute(sqlalchemy.text(
+                "INSERT INTO replay.pulls (replay_run_id, ticker, month, requested_at, reason, request) "
+                "VALUES (:r, 'SPY', DATE '2026-11-01', now(), 'success', '{}'::jsonb)"), {'r': run_id})
+            conn.execute(sqlalchemy.text(
+                "INSERT INTO replay.intraday_bars (replay_run_id, ticker, ts, open, high, low, close, volume) "
+                "VALUES (:r, 'SPY', TIMESTAMPTZ '2026-11-16 09:00+00', 1, 1, 1, 1, 1)"), {'r': run_id})
+            conn.execute(sqlalchemy.text(
+                "INSERT INTO replay.premarket (replay_run_id, ticker, date, read_kind, cutoff, bar_source, "
+                "status, prior_inputs) VALUES (:r, 'SPY', DATE '2026-11-16', 'refresh_0820', now(), "
+                "'vendor_revised', 'no_premarket_bars', '{}'::jsonb)"), {'r': run_id})
+            conn.execute(sqlalchemy.text(
+                "INSERT INTO replay.premarket_analysis (replay_run_id, analysis_date, ticker, run_kind) "
+                "VALUES (:r, DATE '2026-11-16', 'SPY', 'replay')"), {'r': run_id})
+            report = conn.execute(sqlalchemy.text(
+                "INSERT INTO replay.insight_reports (replay_run_id, ticker, as_of, report, model_versions, "
+                "run_kind) VALUES (:r, 'SPY', now(), '{}'::jsonb, '{}'::jsonb, 'replay') RETURNING id"),
+                {'r': run_id}).scalar()
+            run = conn.execute(sqlalchemy.text(
+                "INSERT INTO replay.insight_runs (replay_run_id, ticker, status, trigger, report_id) "
+                "VALUES (:r, 'SPY', 'done', 'scheduled', :rep) RETURNING id"),
+                {'r': run_id, 'rep': report}).scalar()
+            conn.execute(sqlalchemy.text(
+                "INSERT INTO replay.insight_reports_history (replay_run_id, insight_run_id, ticker, as_of, "
+                "report, run_kind) VALUES (:r, :run, 'SPY', now(), '{}'::jsonb, 'replay_refresh')"),
+                {'r': run_id, 'run': run})
+            storage.objects[f'replay/v1/{run_id}/pulls/SPY/2026-11/x.json.gz'] = b'x'
+    tables = [t.split('.', 1)[1] for t in replay_store.REPLAY_TABLES]
+    try:
+        with db_engine.connect() as conn:
+            kept = {t: _replay_rows(conn, t, runs[1]) for t in tables}
+        monkeypatch.setattr(database, '_engine', None)
+        assert replay_full_pull.drop(runs[0], commit=False) == 0
+        with db_engine.connect() as conn:
+            assert sum(len(_replay_rows(conn, t, runs[0])) for t in tables) == 8
+        assert replay_full_pull.drop(runs[0], commit=True) == 0
+        engine = database._engine
+        assert engine is not None and engine._replay_run_id == runs[0]
+        engine.dispose()
+        monkeypatch.setattr(database, '_engine', None)
+        with db_engine.connect() as conn:
+            assert all(_replay_rows(conn, t, runs[0]) == [] for t in tables)
+            assert {t: _replay_rows(conn, t, runs[1]) for t in tables} == kept
+            assert _last_values(conn) == before
+        assert list(storage.objects) == [f'replay/v1/{runs[1]}/pulls/SPY/2026-11/x.json.gz']
+    finally:
+        with db_engine.begin() as conn:
+            for run_id in runs:
+                for statement in replay_full_pull.DROP_STATEMENTS:
+                    conn.execute(sqlalchemy.text(statement), {'r': run_id})

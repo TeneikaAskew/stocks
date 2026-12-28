@@ -693,6 +693,11 @@ class ReplayBucket:
         except NotFound:
             return None
 
+    def delete(self, name: str) -> None:
+        """Delete one object under replay/v1/ (drop --commit only)."""
+        name = self._under(name, (OBJECT_PREFIX,))
+        self._bucket().blob(name).delete(retry=None)
+
     def names(self, prefix: str) -> list[str]:
         prefix = self._under(prefix if prefix.endswith('/') else prefix + '/',
                              (OBJECT_PREFIX, AS_READ_PREFIX)) if prefix else None

@@ -440,6 +440,7 @@ def test_fetch_month_without_an_observer_is_unchanged(monkeypatch):
     ['pull', '--tickers', 'SPY', '--from', '2026-11-16', '--to', '2026-11-16'],
     ['fix'],
     ['compare'],
+    ['drop'],
 ])
 def test_the_cli_fences_its_connections(monkeypatch, pull_env, argv_tail):
     import pg8000.dbapi
@@ -458,6 +459,10 @@ def test_the_cli_fences_its_connections(monkeypatch, pull_env, argv_tail):
                          ['ts', 'open', 'high', 'low', 'close', 'volume', 'inserted_at'], []))]
         _fix_routes(db, monkeypatch)
         fx.install_bucket(monkeypatch, storage)
+    if argv_tail[0] == 'drop':
+        from gcp.replay_store import REPLAY_TABLES
+        cols = [t.split('.', 1)[1] for t in REPLAY_TABLES]
+        db.routes = [('count(*) FROM replay.runs', lambda sql, p: (cols, [tuple(0 for _ in cols)]))]
     if argv_tail[0] == 'compare':
         run = _run_row(tickers=('SPY',), first=date(2026, 11, 16), last=date(2026, 11, 16),
                        status='fixed')
@@ -876,3 +881,195 @@ def test_fix_premarket_io_shape(monkeypatch):
     assert {r['status'] for r in written} == {'no_premarket_bars'}
     fixed = [b for t, b in db.statements if t.startswith("UPDATE replay.runs SET status = 'fixed'")]
     assert len(fixed) == 1
+
+
+# -- drop, and a whole run's shape (Task 12: D11) --------------------------------
+
+def _drop_db(monkeypatch, counts):
+    import gcp.database as database
+
+    reads, writes = [], []
+
+    def query(sql, params=None):
+        reads.append((sql, dict(params or {})))
+        return pd.DataFrame([counts])
+    monkeypatch.setattr(database, 'query_to_dataframe_strict', query)
+    monkeypatch.setattr(database, 'execute_sql', lambda sql, params=None: writes.append(sql) or 0)
+
+    class Engine:
+        def begin(self):
+            raise AssertionError('a transaction was opened')
+    monkeypatch.setattr(database, 'get_engine', lambda: Engine())
+    monkeypatch.delenv('REPLAY_RUN_ID', raising=False)
+    return reads, writes
+
+
+def test_drop_without_commit_writes_nothing(monkeypatch, capsys):
+    from gcp import replay_full_pull
+    from gcp.replay_store import REPLAY_TABLES
+
+    counts = {t.split('.', 1)[1]: 2 for t in REPLAY_TABLES}
+    reads, writes = _drop_db(monkeypatch, counts)
+    storage = fx.install_bucket(monkeypatch, fx.FakeStorage())
+    storage.objects = {f'replay/v1/{RUN}/pulls/SPY/2026-11/abc.json.gz': b'x',
+                       'replay/v1/other-run/pulls/SPY/2026-11/abc.json.gz': b'y'}
+    assert replay_full_pull.drop(RUN, commit=False) == 0
+    assert writes == [] and storage.deletes == []
+    assert len(storage.objects) == 2
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert out['rows'] == counts and out['objects'] == 1 and out['commit'] is False
+    assert len(reads) == 1
+    assert main_exit(['drop', '--run-id', RUN]) == 0
+
+
+def main_exit(argv):
+    from gcp import replay_full_pull
+    return replay_full_pull.main(argv)
+
+
+import json  # noqa: E402
+
+
+def test_the_drop_order_deletes_children_first():
+    from gcp.replay_full_pull import DROP_STATEMENTS
+    from gcp.replay_store import REPLAY_TABLES, write_targets
+
+    order = [write_targets(sql)[0] for sql in DROP_STATEMENTS]
+    assert sorted(order) == sorted(REPLAY_TABLES)
+    assert order[:3] == ['replay.insight_reports_history', 'replay.insight_runs',
+                         'replay.insight_reports']
+    assert order[-1] == 'replay.runs'
+    assert all('WHERE replay_run_id = :r' in sql for sql in DROP_STATEMENTS)
+
+
+class _Store:
+    """The replay store a whole hermetic run writes, read back by its own
+    later steps: every write reaches the RecordingDb's fenced driver, and the
+    run's reads are answered from what it wrote."""
+
+    def __init__(self, db, published, extra=None):
+        self.db, self.published = db, published
+        self.extra = extra or {}
+        self.reads: list = []
+
+    def _bound(self, prefix):
+        return [b for t, b in self.db.statements if t.lstrip().startswith(prefix)]
+
+    def run(self):
+        start = self._bound('INSERT INTO replay.runs')[0]
+        status = 'pulling'
+        for text, bound in self.db.statements:
+            if text.startswith('UPDATE replay.runs SET status = %s'):
+                status = bound['status']
+            elif text.startswith("UPDATE replay.runs SET status = 'fixed'"):
+                status = 'fixed'
+            elif text.startswith("UPDATE replay.runs SET status = 'compared'"):
+                status = 'compared'
+        return {'tickers': start['tickers'], 'first_session': start['first'],
+                'last_session': start['last'], 'status': status,
+                'params': json.loads(start['params']), 'bar_source': None}
+
+    def __call__(self, sql, params=None, **kw):
+        params = dict(params or {})
+        self.reads.append((sql, params))
+        frame = lambda rows, cols=None: pd.DataFrame(rows, columns=cols)  # noqa: E731
+        if 'FROM replay.runs' in sql:
+            if not self._bound('INSERT INTO replay.runs'):
+                return frame([], ['params'])
+            return frame([self.run()])
+        if 'FROM replay.pulls' in sql:
+            return frame([(b['ticker'], b['month']) for b in self._bound('INSERT INTO replay.pulls')
+                          if b['reason'] == 'success'], ['ticker', 'month'])
+        if 'FROM replay.intraday_bars' in sql:
+            rows = [r for r in self.db.inserted_rows('replay.intraday_bars')
+                    if r['ticker'] == params['t'] and params['start'] <= r['ts'] < params['end']]
+            out = frame(rows, ['ts', 'open', 'high', 'low', 'close', 'volume'])
+            out['inserted_at'] = pd.Timestamp('2026-11-17 12:30', tz='UTC')
+            out['ts'] = pd.to_datetime(out['ts'], utc=True)  # tz-ok: aware instants as written
+            return out
+        if 'FROM replay.intraday_bar_flags' in sql:
+            return frame([r for r in self.db.inserted_rows('replay.intraday_bar_flags')
+                          if r['ticker'] == params['t']])
+        if 'FROM replay.premarket ' in sql or sql.rstrip().endswith('FROM replay.premarket WHERE replay_run_id = :r'):
+            return frame(self.db.inserted_rows('replay.premarket'))
+        if 'FROM replay.premarket_analysis_history' in sql:
+            return frame(self.extra.get('replay_brief', []))
+        if 'FROM replay.insight_reports' in sql:
+            return frame(self.extra.get('replay_insight', []))
+        if 'FROM premarket_analysis_history' in sql:
+            return frame(self.published)
+        if 'FROM insight_reports_history' in sql:
+            return frame(self.extra.get('published_insight', []))
+        if 'FROM market_data_intraday' in sql:
+            if params['start'] <= pd.Timestamp('2026-11-16 12:00', tz='UTC') < params['end']:
+                return fx.fresh_bars(params['t'], date(2026, 11, 16))
+            return frame([], ['ts', 'open', 'high', 'low', 'close', 'volume'])
+        if 'FROM market_data_daily' in sql:
+            rows = fx.daily_rows(params.get('t') or 'SPY')
+            if 'pre_high' in sql:
+                return pd.concat([fx.daily_rows(t) for t in params['tickers']])
+            return rows[['date', 'open', 'close', 'atr_14', 'atr_5']]
+        if 'FROM intraday_bar_flag_coverage' in sql or 'FROM intraday_bar_flags' in sql:
+            return frame([], ['month', 'checked_at', 'first_judged_ts', 'last_judged_ts'])
+        raise AssertionError(f'unexpected read: {sql[:200]}')
+
+
+def test_a_week_runs_end_to_end(pull_env, monkeypatch):
+    """pull, fix and compare for 2026-11-16 on the fixtures with the vendor
+    stubbed: every step exits 0, replay.runs moves pulling, pulled, fixed,
+    compared, and no statement of the whole run writes outside schema replay
+    or reads a relation but the ones the fix and the comparison list."""
+    import gcp.database as database
+    from gcp import replay_compare, replay_full_pull
+    from gcp.replay_store import write_targets
+
+    db, storage, install_vendor = pull_env
+    install_vendor({**{(t, '2026-11'): fx.vendor_body(t, fx.eastern_bars(t, date(2026, 11, 16)))
+                       for t in fx.TICKERS},
+                    **{(t, '2026-10'): fx.one_bar_body(t, '2026-10-30 19:59:00') for t in fx.TICKERS}})
+    published = []
+    for t in fx.TICKERS:
+        row = fx.published_row(t, date(2026, 11, 16))
+        published.append({**row, 'level_basis': {'premarket': row['premarket']}})
+    brief_rows = [{**r, 'run_kind': 'replay_refresh'} for r in published]
+    store = _Store(db, published, extra={'replay_brief': brief_rows})
+    monkeypatch.setattr(database, 'query_to_dataframe_strict', store)
+    monkeypatch.setattr(replay_full_pull, 'load_level_params', lambda q, tickers, s: {})
+
+    assert replay_full_pull.pull(RUN, list(fx.TICKERS), date(2026, 11, 16), date(2026, 11, 16),
+                                 today=date(2026, 11, 17), sleep=lambda s: None) == 0
+    assert store.run()['status'] == 'pulled'
+    assert replay_full_pull.fix(RUN) == 0
+    assert store.run()['status'] == 'fixed'
+    assert replay_compare.compare(RUN) == 0
+    assert store.run()['status'] == 'compared'
+
+    statuses = []
+    for text, bound in db.statements:
+        if text.startswith('INSERT INTO replay.runs'):
+            statuses.append('pulling')
+        elif text.startswith('UPDATE replay.runs SET status = %s'):
+            statuses.append(bound['status'])
+        elif "SET status = 'fixed'" in text:
+            statuses.append('fixed')
+        elif "SET status = 'compared'" in text:
+            statuses.append('compared')
+    assert statuses == ['pulling', 'pulled', 'fixed', 'compared']
+
+    classified = [write_targets(s) for s in db.driver_log]
+    assert None not in classified
+    assert {t for found in classified for t in found} <= {
+        'replay.runs', 'replay.pulls', 'replay.intraday_bars', 'replay.intraday_bar_flags',
+        'replay.intraday_bar_flag_coverage', 'replay.premarket'}
+    allowed = {'market_data_daily', 'premarket_analysis_history', 'intraday_bar_flag_coverage',
+               'market_data_intraday', 'intraday_bar_flags', 'insight_reports_history'}
+    from tests.gcp.test_premarket_brief_replay_store import _relations
+    for sql, _ in store.reads:
+        for relation in _relations(sql):
+            assert relation.startswith('replay.') or relation in allowed, (relation, sql[:120])
+    report = [n for n in storage.objects if n.endswith('summary.json')]
+    assert len(report) == 1
+    summary = json.loads(storage.objects[report[0]])
+    assert summary['families']['bars']['matched'] == sum(
+        len(fx.fresh_bars(t, date(2026, 11, 16))) for t in fx.TICKERS)
+    assert summary['families']['bars']['not_equal'] == 0

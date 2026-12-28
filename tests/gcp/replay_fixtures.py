@@ -359,6 +359,14 @@ class _Blob:
             raise NotFound(self.name)
         return self.storage.objects[self.name]
 
+    def delete(self, **kwargs):
+        from google.api_core.exceptions import NotFound
+
+        self.storage.deletes.append(self.name)
+        if self.name not in self.storage.objects:
+            raise NotFound(self.name)
+        del self.storage.objects[self.name]
+
 
 class FakeStorage:
     """A google.cloud.storage client double: one bucket, create-only writes
@@ -368,6 +376,7 @@ class FakeStorage:
         self.objects: dict[str, bytes] = {}
         self.uploads: list = []
         self.listings: list[str] = []
+        self.deletes: list[str] = []
         self.fail_writes = False
 
     def bucket(self, name):

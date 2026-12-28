@@ -779,6 +779,55 @@ def _write_flags(engine, sqlalchemy, run_id, ticker, month, start, end, m_start,
              coverage['cut_source'])
 
 
+# -- drop -----------------------------------------------------------------------------
+
+# Children first: a history row references its run, a run its report.
+DROP_STATEMENTS = (
+    "DELETE FROM replay.insight_reports_history WHERE replay_run_id = :r",
+    "DELETE FROM replay.insight_runs WHERE replay_run_id = :r",
+    "DELETE FROM replay.insight_reports WHERE replay_run_id = :r",
+    "DELETE FROM replay.premarket_analysis_history WHERE replay_run_id = :r",
+    "DELETE FROM replay.premarket_analysis WHERE replay_run_id = :r",
+    "DELETE FROM replay.strat_levels WHERE replay_run_id = :r",
+    "DELETE FROM replay.premarket WHERE replay_run_id = :r",
+    "DELETE FROM replay.intraday_bar_flags WHERE replay_run_id = :r",
+    "DELETE FROM replay.intraday_bar_flag_coverage WHERE replay_run_id = :r",
+    "DELETE FROM replay.intraday_bars WHERE replay_run_id = :r",
+    "DELETE FROM replay.pulls WHERE replay_run_id = :r",
+    "DELETE FROM replay.runs WHERE replay_run_id = :r",
+)
+COUNT_SQL = "SELECT " + ", ".join(
+    f"(SELECT count(*) FROM {t} WHERE replay_run_id = :r) AS {t.split('.', 1)[1]}"
+    for t in replay_store.REPLAY_TABLES)
+
+
+def drop(run_id: str, *, commit: bool) -> int:
+    """Count the run's rows in each replay table and its objects under
+    replay/v1/<R>/ and print them; with `commit`, delete the rows in one
+    transaction (children first, replay.runs last) and then the objects.
+    Without it nothing is written. The owner's step only (spec Non-goals)."""
+    import sqlalchemy  # noqa: PLC0415
+
+    with replay_store.run_context(run_id):
+        counts = database.query_to_dataframe_strict(COUNT_SQL, {'r': run_id}).iloc[0].to_dict()
+        counts = {k: int(v) for k, v in counts.items()}
+        bucket = replay_store.replay_bucket()
+        names = bucket.names(f'{replay_store.OBJECT_PREFIX}/{run_id}/')
+        print(json.dumps({'run': run_id, 'rows': counts, 'objects': len(names), 'commit': commit},
+                         sort_keys=True))
+        if not commit:
+            log.info('drop run=%s: counted only (pass --commit to delete)', run_id)
+            return 0
+        with database.get_engine().begin() as conn:
+            for statement in DROP_STATEMENTS:
+                conn.execute(sqlalchemy.text(statement), {'r': run_id})
+        for name in names:
+            bucket.delete(name)
+        log.info('drop run=%s: deleted %d rows and %d objects', run_id, sum(counts.values()),
+                 len(names))
+        return 0
+
+
 # -- command line -------------------------------------------------------------------
 
 def _date(text: str) -> date:
@@ -798,6 +847,9 @@ def _parser() -> argparse.ArgumentParser:
     f.add_argument('--run-id', required=True)
     c = sub.add_parser('compare', help='compare the run with what was published')
     c.add_argument('--run-id', required=True)
+    d = sub.add_parser('drop', help="count a run's rows and objects; --commit deletes them")
+    d.add_argument('--run-id', required=True)
+    d.add_argument('--commit', action='store_true')
     return parser
 
 
@@ -813,6 +865,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             if args.command == 'compare':
                 from gcp.replay_compare import compare  # noqa: PLC0415
                 return compare(args.run_id)
+            if args.command == 'drop':
+                return drop(args.run_id, commit=args.commit)
     except replay_store.ReplayConfigError as exc:
         log.error('%s refused: %s', args.command, exc)
         return 2
