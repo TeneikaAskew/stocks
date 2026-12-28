@@ -267,7 +267,7 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 - [`scripts/backtest_playability.py`](../../../scripts/backtest_playability.py) — line [1006](../../../scripts/backtest_playability.py#L1006)
 
 ### `earnings_reactions`
-- [`gcp/fetchers/compute_earnings_reactions.py`](../../../gcp/fetchers/compute_earnings_reactions.py) — line [1097](../../../gcp/fetchers/compute_earnings_reactions.py#L1097), [1098](../../../gcp/fetchers/compute_earnings_reactions.py#L1098), [1355](../../../gcp/fetchers/compute_earnings_reactions.py#L1355)
+- [`gcp/fetchers/compute_earnings_reactions.py`](../../../gcp/fetchers/compute_earnings_reactions.py) — line [1101](../../../gcp/fetchers/compute_earnings_reactions.py#L1101), [1102](../../../gcp/fetchers/compute_earnings_reactions.py#L1102), [1359](../../../gcp/fetchers/compute_earnings_reactions.py#L1359)
 
 ### `earnings_ticker_lean`
 - [`gcp/refresh_earnings_views.py`](../../../gcp/refresh_earnings_views.py) — line [115](../../../gcp/refresh_earnings_views.py#L115), [118](../../../gcp/refresh_earnings_views.py#L118)
@@ -531,7 +531,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 ### `earnings_calendar`
 - [`gcp/earnings_long_watchlist.py`](../../../gcp/earnings_long_watchlist.py) — line [152](../../../gcp/earnings_long_watchlist.py#L152)
 - [`gcp/earnings_reactions_brief.py`](../../../gcp/earnings_reactions_brief.py) — line [293](../../../gcp/earnings_reactions_brief.py#L293)
-- [`gcp/fetchers/compute_earnings_reactions.py`](../../../gcp/fetchers/compute_earnings_reactions.py) — line [589](../../../gcp/fetchers/compute_earnings_reactions.py#L589), [1153](../../../gcp/fetchers/compute_earnings_reactions.py#L1153)
+- [`gcp/fetchers/compute_earnings_reactions.py`](../../../gcp/fetchers/compute_earnings_reactions.py) — line [589](../../../gcp/fetchers/compute_earnings_reactions.py#L589), [1157](../../../gcp/fetchers/compute_earnings_reactions.py#L1157)
 - [`gcp/fetchers/fetch_earnings_history.py`](../../../gcp/fetchers/fetch_earnings_history.py) — line [254](../../../gcp/fetchers/fetch_earnings_history.py#L254), [298](../../../gcp/fetchers/fetch_earnings_history.py#L298)
 - [`gcp/fetchers/fetch_insider_transactions.py`](../../../gcp/fetchers/fetch_insider_transactions.py) — line [131](../../../gcp/fetchers/fetch_insider_transactions.py#L131)
 - [`gcp/fetchers/fetch_market_data.py`](../../../gcp/fetchers/fetch_market_data.py) — line [840](../../../gcp/fetchers/fetch_market_data.py#L840), [949](../../../gcp/fetchers/fetch_market_data.py#L949)
@@ -557,7 +557,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`platform/api/routers/earnings.py`](../../../platform/api/routers/earnings.py) — line [171](../../../platform/api/routers/earnings.py#L171), [196](../../../platform/api/routers/earnings.py#L196)
 
 ### `earnings_history`
-- [`gcp/fetchers/compute_earnings_reactions.py`](../../../gcp/fetchers/compute_earnings_reactions.py) — line [568](../../../gcp/fetchers/compute_earnings_reactions.py#L568), [1128](../../../gcp/fetchers/compute_earnings_reactions.py#L1128)
+- [`gcp/fetchers/compute_earnings_reactions.py`](../../../gcp/fetchers/compute_earnings_reactions.py) — line [568](../../../gcp/fetchers/compute_earnings_reactions.py#L568), [1132](../../../gcp/fetchers/compute_earnings_reactions.py#L1132)
 - [`gcp/fetchers/fetch_earnings_history.py`](../../../gcp/fetchers/fetch_earnings_history.py) — line [333](../../../gcp/fetchers/fetch_earnings_history.py#L333), [374](../../../gcp/fetchers/fetch_earnings_history.py#L374)
 - [`gcp/fetchers/fetch_market_data.py`](../../../gcp/fetchers/fetch_market_data.py) — line [928](../../../gcp/fetchers/fetch_market_data.py#L928), [958](../../../gcp/fetchers/fetch_market_data.py#L958)
 - [`lib/agents/ranker/signals.py`](../../../lib/agents/ranker/signals.py) — line [356](../../../lib/agents/ranker/signals.py#L356)
@@ -578,7 +578,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 
 ### `earnings_reactions`
 - [`gcp/earnings_reactions_brief.py`](../../../gcp/earnings_reactions_brief.py) — line [332](../../../gcp/earnings_reactions_brief.py#L332), [395](../../../gcp/earnings_reactions_brief.py#L395)
-- [`gcp/fetchers/compute_earnings_reactions.py`](../../../gcp/fetchers/compute_earnings_reactions.py) — line [1192](../../../gcp/fetchers/compute_earnings_reactions.py#L1192)
+- [`gcp/fetchers/compute_earnings_reactions.py`](../../../gcp/fetchers/compute_earnings_reactions.py) — line [1196](../../../gcp/fetchers/compute_earnings_reactions.py#L1196)
 - [`gcp/fetchers/fetch_av_earnings_options_backfill.py`](../../../gcp/fetchers/fetch_av_earnings_options_backfill.py) — line [233](../../../gcp/fetchers/fetch_av_earnings_options_backfill.py#L233)
 - [`lib/earnings_reactions.py`](../../../lib/earnings_reactions.py) — line [555](../../../lib/earnings_reactions.py#L555), [719](../../../lib/earnings_reactions.py#L719)
 - [`scripts/backtest_playability.py`](../../../scripts/backtest_playability.py) — line [78](../../../scripts/backtest_playability.py#L78)

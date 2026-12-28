@@ -1067,9 +1067,13 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
         counts['vendor_requests_stopped'] = True
         log.error("vendor_requests_stopped consecutive=%d total=%d remaining=%d tickers=%s",
                   budget.longest_run, budget.total, len(stopped), ','.join(stopped))
+    # The failed requests against the requests made, and the tickers the stop
+    # refused apart from them, so the line never reads more unavailable
+    # tickers than requests (reviewer's L1 on spec C). counts keeps the spec's
+    # splits_unavailable, the stopped tickers included.
     (log.warning if counts['splits_unavailable'] else log.info)(
-        "splits_unavailable=%d of %d tickers", counts['splits_unavailable'],
-        counts['split_tickers'])
+        "splits_unavailable=%d of %d tickers requested, %d tickers not requested after the stop",
+        counts['splits_unavailable'] - len(stopped), counts['split_tickers'], len(stopped))
     log.info("Computed %d reaction rows (skipped=%d, unknown event timing=%d)",
              len(rows), skipped, unknown_timing)
 

@@ -2020,3 +2020,26 @@ def test_a_reply_that_is_not_json_is_not_a_request_failure(monkeypatch):
         reasons.append(excinfo.value.reason)
     assert [r.split(':', 1)[0] for r in reasons] == ['reply_not_json'] * 3, reasons
     assert (budget.requests, budget.total, budget.consecutive['fetch_splits'], budget.spent) == (3, 0, 0, False)
+
+
+def test_the_summary_line_counts_the_stopped_tickers_apart(monkeypatch, caplog):
+    """The run's summary line names the failed requests against the requests
+    made (done_when[0]'s denominator) and the tickers the stop refused
+    separately, so it never reads `splits_unavailable=10 of 5 tickers`
+    (reviewer's L1 on spec C)."""
+    tickers = [f'T{i:02d}' for i in range(1, 13)]
+
+    def reply(s, n):
+        if n in (3, 4, 5):
+            raise requests.ConnectTimeout('x')
+        return _SplitsReply({'symbol': s, 'data': []})
+
+    module, rec = _reaction_run(monkeypatch, [_bmo(t, date(2026, 2, 2)) for t in tickers],
+                                lambda t, d: _window(d), reply)
+    counts = {}
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        module.populate_for_tickers(tickers, observation_ts='2026-02-20T21:01:00Z',
+                                    api_key='k', counts=counts)
+    assert ('splits_unavailable=3 of 5 tickers requested, '
+            '7 tickers not requested after the stop') in caplog.text
+    assert counts['split_tickers'] == 5 and counts['splits_unavailable'] == 10  # spec Design 2
