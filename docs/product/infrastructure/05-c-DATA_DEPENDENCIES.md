@@ -19,42 +19,42 @@ This doc complements [ARCHITECTURE.md](05-a-ARCHITECTURE.md) §5 (schema by doma
 <!-- inventory:tables:start -->
 | Relation | Kind | Defined |
 |---|---|---|
-| `admin_refresh_leases` | table | [`gcp/schema.sql:5437`](../../../gcp/schema.sql#L5437) |
+| `admin_refresh_leases` | table | [`gcp/schema.sql:5440`](../../../gcp/schema.sql#L5440) |
 | `archive_yahoo_earnings_options_snapshots` | table | [`gcp/schema.sql:566`](../../../gcp/schema.sql#L566) |
 | `archive_yahoo_etf_options_snapshots` | table | [`gcp/schema.sql:563`](../../../gcp/schema.sql#L563) |
 | `archive_yahoo_market_data_daily` | table | [`gcp/schema.sql:557`](../../../gcp/schema.sql#L557) |
 | `archive_yahoo_market_data_intraday` | table | [`gcp/schema.sql:560`](../../../gcp/schema.sql#L560) |
-| `backtest_reports` | table | [`gcp/schema.sql:4246`](../../../gcp/schema.sql#L4246) |
-| `backtest_sweeps` | table | [`gcp/schema.sql:4217`](../../../gcp/schema.sql#L4217) |
-| `backtest_trades` | table | [`gcp/schema.sql:4175`](../../../gcp/schema.sql#L4175) |
-| `backtest_walk_forward_folds` | table | [`gcp/schema.sql:4272`](../../../gcp/schema.sql#L4272) |
-| `bar_recompute_ledger` | table | [`gcp/schema.sql:5595`](../../../gcp/schema.sql#L5595) |
+| `backtest_reports` | table | [`gcp/schema.sql:4249`](../../../gcp/schema.sql#L4249) |
+| `backtest_sweeps` | table | [`gcp/schema.sql:4220`](../../../gcp/schema.sql#L4220) |
+| `backtest_trades` | table | [`gcp/schema.sql:4178`](../../../gcp/schema.sql#L4178) |
+| `backtest_walk_forward_folds` | table | [`gcp/schema.sql:4275`](../../../gcp/schema.sql#L4275) |
+| `bar_recompute_ledger` | table | [`gcp/schema.sql:5598`](../../../gcp/schema.sql#L5598) |
 | `daily_rates` | table | [`gcp/schema.sql:536`](../../../gcp/schema.sql#L536) |
 | `earnings_calendar` | table | [`gcp/schema.sql:576`](../../../gcp/schema.sql#L576) |
-| `earnings_calibration` | table | [`gcp/schema.sql:4365`](../../../gcp/schema.sql#L4365) |
+| `earnings_calibration` | table | [`gcp/schema.sql:4368`](../../../gcp/schema.sql#L4368) |
 | `earnings_history` | table | [`gcp/schema.sql:737`](../../../gcp/schema.sql#L737) |
 | `earnings_options_snapshots` | table | [`gcp/schema.sql:475`](../../../gcp/schema.sql#L475) |
-| `earnings_options_strategy_insights` | table | [`gcp/schema.sql:4593`](../../../gcp/schema.sql#L4593) |
-| `earnings_options_strategy_winners` | table | [`gcp/schema.sql:4621`](../../../gcp/schema.sql#L4621) |
+| `earnings_options_strategy_insights` | table | [`gcp/schema.sql:4596`](../../../gcp/schema.sql#L4596) |
+| `earnings_options_strategy_winners` | table | [`gcp/schema.sql:4624`](../../../gcp/schema.sql#L4624) |
 | `earnings_reactions` | table | [`gcp/schema.sql:783`](../../../gcp/schema.sql#L783) |
-| `earnings_upcoming_with_history` | table | [`gcp/schema.sql:5149`](../../../gcp/schema.sql#L5149) |
+| `earnings_upcoming_with_history` | table | [`gcp/schema.sql:5152`](../../../gcp/schema.sql#L5152) |
 | `economic_events` | table | [`gcp/schema.sql:1455`](../../../gcp/schema.sql#L1455) |
 | `etf_options_daily_greeks` | table | [`gcp/schema.sql:382`](../../../gcp/schema.sql#L382) |
 | `etf_options_snapshots` | table | [`gcp/schema.sql:175`](../../../gcp/schema.sql#L175) |
-| `exit_config_overrides` | table | [`gcp/schema.sql:3594`](../../../gcp/schema.sql#L3594) |
-| `historical_signals` | table | [`gcp/schema.sql:2437`](../../../gcp/schema.sql#L2437) |
-| `indicator_correlation` | table | [`gcp/schema.sql:4434`](../../../gcp/schema.sql#L4434) |
+| `exit_config_overrides` | table | [`gcp/schema.sql:3597`](../../../gcp/schema.sql#L3597) |
+| `historical_signals` | table | [`gcp/schema.sql:2440`](../../../gcp/schema.sql#L2440) |
+| `indicator_correlation` | table | [`gcp/schema.sql:4437`](../../../gcp/schema.sql#L4437) |
 | `insider_transactions` | table | [`gcp/schema.sql:992`](../../../gcp/schema.sql#L992) |
 | `insight_reports` | table | [`gcp/schema.sql:1554`](../../../gcp/schema.sql#L1554) |
-| `insight_reports_history` | table | [`gcp/schema.sql:2368`](../../../gcp/schema.sql#L2368) |
+| `insight_reports_history` | table | [`gcp/schema.sql:2371`](../../../gcp/schema.sql#L2371) |
 | `insight_runs` | table | [`gcp/schema.sql:1590`](../../../gcp/schema.sql#L1590) |
-| `intraday_bar_flag_coverage` | table | [`gcp/schema.sql:5648`](../../../gcp/schema.sql#L5648) |
-| `intraday_bar_flags` | table | [`gcp/schema.sql:5625`](../../../gcp/schema.sql#L5625) |
+| `intraday_bar_flag_coverage` | table | [`gcp/schema.sql:5651`](../../../gcp/schema.sql#L5651) |
+| `intraday_bar_flags` | table | [`gcp/schema.sql:5628`](../../../gcp/schema.sql#L5628) |
 | `intraday_flow_15m` | table | [`gcp/schema.sql:422`](../../../gcp/schema.sql#L422) |
 | `intraday_gex_15m` | table | [`gcp/schema.sql:443`](../../../gcp/schema.sql#L443) |
-| `job_runs` | table | [`gcp/schema.sql:5286`](../../../gcp/schema.sql#L5286) |
+| `job_runs` | table | [`gcp/schema.sql:5289`](../../../gcp/schema.sql#L5289) |
 | `journal_entries` | table | [`gcp/schema.sql:1213`](../../../gcp/schema.sql#L1213) |
-| `level_param_policy` | table | [`gcp/schema.sql:2211`](../../../gcp/schema.sql#L2211) |
+| `level_param_policy` | table | [`gcp/schema.sql:2214`](../../../gcp/schema.sql#L2214) |
 | `market_data_daily` | table | [`gcp/schema.sql:37`](../../../gcp/schema.sql#L37) |
 | `market_data_intraday` | table | [`gcp/schema.sql:140`](../../../gcp/schema.sql#L140) |
 | `market_data_intraday_iwm` | partition of `market_data_intraday` | [`gcp/schema.sql:158`](../../../gcp/schema.sql#L158) |
@@ -66,37 +66,38 @@ This doc complements [ARCHITECTURE.md](05-a-ARCHITECTURE.md) §5 (schema by doma
 | `news_sentiment` | table | [`gcp/schema.sql:1632`](../../../gcp/schema.sql#L1632) |
 | `options_daily_features` | table | [`gcp/schema.sql:285`](../../../gcp/schema.sql#L285) |
 | `playbook_cards` | table | [`gcp/schema.sql:1381`](../../../gcp/schema.sql#L1381) |
-| `playbook_cards_staging` | table | [`gcp/schema.sql:5260`](../../../gcp/schema.sql#L5260) |
+| `playbook_cards_staging` | table | [`gcp/schema.sql:5263`](../../../gcp/schema.sql#L5263) |
 | `premarket_analysis` | table | [`gcp/schema.sql:1327`](../../../gcp/schema.sql#L1327) |
-| `premarket_analysis_history` | table | [`gcp/schema.sql:2053`](../../../gcp/schema.sql#L2053) |
+| `premarket_analysis_history` | table | [`gcp/schema.sql:2056`](../../../gcp/schema.sql#L2056) |
 | `ranker_runs` | table | [`gcp/schema.sql:1067`](../../../gcp/schema.sql#L1067) |
 | `realtime_gex_15m` | table | [`gcp/schema.sql:462`](../../../gcp/schema.sql#L462) |
-| `regime_combo_results` | table | [`gcp/schema.sql:4511`](../../../gcp/schema.sql#L4511) |
-| `schema_apply_history` | table | [`gcp/schema.sql:5451`](../../../gcp/schema.sql#L5451) |
+| `regime_combo_results` | table | [`gcp/schema.sql:4514`](../../../gcp/schema.sql#L4514) |
+| `replay` | table | [`gcp/schema.sql:5697`](../../../gcp/schema.sql#L5697) |
+| `schema_apply_history` | table | [`gcp/schema.sql:5454`](../../../gcp/schema.sql#L5454) |
 | `sec_filings` | table | [`gcp/schema.sql:959`](../../../gcp/schema.sql#L959) |
 | `signal_alerts` | table | [`gcp/schema.sql:1085`](../../../gcp/schema.sql#L1085) |
-| `signal_metrics` | table | [`gcp/schema.sql:3824`](../../../gcp/schema.sql#L3824) |
-| `strat_combo_results` | table | [`gcp/schema.sql:4543`](../../../gcp/schema.sql#L4543) |
+| `signal_metrics` | table | [`gcp/schema.sql:3827`](../../../gcp/schema.sql#L3827) |
+| `strat_combo_results` | table | [`gcp/schema.sql:4546`](../../../gcp/schema.sql#L4546) |
 | `strat_levels` | table | [`gcp/schema.sql:1672`](../../../gcp/schema.sql#L1672) |
-| `ticker_calibration` | table | [`gcp/schema.sql:3507`](../../../gcp/schema.sql#L3507) |
-| `ticker_info` | table | [`gcp/schema.sql:2502`](../../../gcp/schema.sql#L2502) |
-| `ticker_level_params` | table | [`gcp/schema.sql:2224`](../../../gcp/schema.sql#L2224) |
+| `ticker_calibration` | table | [`gcp/schema.sql:3510`](../../../gcp/schema.sql#L3510) |
+| `ticker_info` | table | [`gcp/schema.sql:2505`](../../../gcp/schema.sql#L2505) |
+| `ticker_level_params` | table | [`gcp/schema.sql:2227`](../../../gcp/schema.sql#L2227) |
 | `top_movers_daily` | table | [`gcp/schema.sql:1018`](../../../gcp/schema.sql#L1018) |
 | `top_movers_intraday` | table | [`gcp/schema.sql:1042`](../../../gcp/schema.sql#L1042) |
 | `trades` | table | [`gcp/schema.sql:1170`](../../../gcp/schema.sql#L1170) |
-| `user_preferences` | table | [`gcp/schema.sql:5374`](../../../gcp/schema.sql#L5374) |
-| `user_profile` | table | [`gcp/schema.sql:5405`](../../../gcp/schema.sql#L5405) |
-| `user_roles` | table | [`gcp/schema.sql:5323`](../../../gcp/schema.sql#L5323) |
-| `user_style_results` | table | [`gcp/schema.sql:5242`](../../../gcp/schema.sql#L5242) |
-| `user_watchlists` | table | [`gcp/schema.sql:2674`](../../../gcp/schema.sql#L2674) |
-| `waitlist_signups` | table | [`gcp/schema.sql:5229`](../../../gcp/schema.sql#L5229) |
-| `walk_forward_results` | table | [`gcp/schema.sql:4318`](../../../gcp/schema.sql#L4318) |
-| `watched_tickers` | table | [`gcp/schema.sql:2665`](../../../gcp/schema.sql#L2665) |
-| `watchlist_history` | table | [`gcp/schema.sql:2794`](../../../gcp/schema.sql#L2794) |
-| `watchlist_history_origin` | table | [`gcp/schema.sql:3400`](../../../gcp/schema.sql#L3400) |
-| `watchlists` | table | [`gcp/schema.sql:2558`](../../../gcp/schema.sql#L2558) |
-| `earnings_event_outcomes` | materialized view | [`gcp/schema.sql:4759`](../../../gcp/schema.sql#L4759) |
-| `earnings_ticker_lean` | materialized view | [`gcp/schema.sql:4954`](../../../gcp/schema.sql#L4954) |
+| `user_preferences` | table | [`gcp/schema.sql:5377`](../../../gcp/schema.sql#L5377) |
+| `user_profile` | table | [`gcp/schema.sql:5408`](../../../gcp/schema.sql#L5408) |
+| `user_roles` | table | [`gcp/schema.sql:5326`](../../../gcp/schema.sql#L5326) |
+| `user_style_results` | table | [`gcp/schema.sql:5245`](../../../gcp/schema.sql#L5245) |
+| `user_watchlists` | table | [`gcp/schema.sql:2677`](../../../gcp/schema.sql#L2677) |
+| `waitlist_signups` | table | [`gcp/schema.sql:5232`](../../../gcp/schema.sql#L5232) |
+| `walk_forward_results` | table | [`gcp/schema.sql:4321`](../../../gcp/schema.sql#L4321) |
+| `watched_tickers` | table | [`gcp/schema.sql:2668`](../../../gcp/schema.sql#L2668) |
+| `watchlist_history` | table | [`gcp/schema.sql:2797`](../../../gcp/schema.sql#L2797) |
+| `watchlist_history_origin` | table | [`gcp/schema.sql:3403`](../../../gcp/schema.sql#L3403) |
+| `watchlists` | table | [`gcp/schema.sql:2561`](../../../gcp/schema.sql#L2561) |
+| `earnings_event_outcomes` | materialized view | [`gcp/schema.sql:4762`](../../../gcp/schema.sql#L4762) |
+| `earnings_ticker_lean` | materialized view | [`gcp/schema.sql:4957`](../../../gcp/schema.sql#L4957) |
 | `v_etf_options_node` | view | [`gcp/schema.sql:319`](../../../gcp/schema.sql#L319) |
 <!-- inventory:tables:end -->
 
@@ -201,7 +202,7 @@ This doc complements [ARCHITECTURE.md](05-a-ARCHITECTURE.md) §5 (schema by doma
 | `walk_forward_results` | 0 | 264 kB | `gcp/schema.sql` |
 | `watchlists` | 0 | 64 kB | `gcp/schema.sql` |
 
-Declared in `gcp/schema.sql` but absent live: `bar_recompute_ledger`, `intraday_bar_flag_coverage`, `intraday_bar_flags`, `level_param_policy`, `schema_apply_history`, `ticker_level_params`, `user_watchlists`, `watched_tickers`, `watchlist_history`, `watchlist_history_origin`
+Declared in `gcp/schema.sql` but absent live: `bar_recompute_ledger`, `intraday_bar_flag_coverage`, `intraday_bar_flags`, `level_param_policy`, `replay`, `schema_apply_history`, `ticker_level_params`, `user_watchlists`, `watched_tickers`, `watchlist_history`, `watchlist_history_origin`
 <!-- inventory:dbtables:end -->
 
 ---
@@ -403,6 +404,9 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 
 ### `regime_combo_results`
 - [`gcp/regime_combo_job.py`](../../../gcp/regime_combo_job.py) — line [190](../../../gcp/regime_combo_job.py#L190)
+
+### `replay`
+- [`gcp/backfill_ticker.py`](../../../gcp/backfill_ticker.py) — line [299](../../../gcp/backfill_ticker.py#L299)
 
 ### `schema_apply_history`
 - [`gcp/apply_schema.py`](../../../gcp/apply_schema.py) — line [267](../../../gcp/apply_schema.py#L267), [485](../../../gcp/apply_schema.py#L485)
@@ -845,6 +849,12 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 ### `regime_combo_results`
 - _no readr found in gcp/, lib/, scripts/, platform/api_
 
+### `replay`
+- [`gcp/insight_discord_push.py`](../../../gcp/insight_discord_push.py) — line [99](../../../gcp/insight_discord_push.py#L99)
+- [`lib/strategies/brief_bias.py`](../../../lib/strategies/brief_bias.py) — line [85](../../../lib/strategies/brief_bias.py#L85)
+- [`lib/strategies/insight_cache.py`](../../../lib/strategies/insight_cache.py) — line [285](../../../lib/strategies/insight_cache.py#L285)
+- [`platform/api/routers/journal.py`](../../../platform/api/routers/journal.py) — line [996](../../../platform/api/routers/journal.py#L996)
+
 ### `schema_apply_history`
 - [`gcp/apply_schema.py`](../../../gcp/apply_schema.py) — line [379](../../../gcp/apply_schema.py#L379), [453](../../../gcp/apply_schema.py#L453)
 
@@ -1042,7 +1052,7 @@ If the job stops, the listed readers lose fresh data from the tables it writes. 
 | `audit-walkforward` | `gcp/audit_job_runner.py` | — (Discord / GCS / no Cloud SQL write found) | — |
 | `auto-refresh-top-n` | `gcp/auto_refresh_top_n.py` | `insight_runs`, `ranker_runs` | `platform/api/routers/insights.py`, `scripts/backfill_history_tables.py` |
 | `backfill-daily-indicators` | `gcp/fetchers/backfill_daily_indicators.py` | `market_data_daily` | `gcp/backfill_ticker.py`, `gcp/build_intraday_gex.py`, `gcp/calibrate_level_params.py`, `gcp/discord_interactions/main.py`, `gcp/fetchers/compute_earnings_reactions.py`, `gcp/fetchers/export_intraday_bars.py`, `gcp/fetchers/fetch_alphavantage_intraday.py`, `gcp/fetchers/fetch_market_data.py`, `gcp/fetchers/fetch_premarket_refresh.py`, `gcp/fetchers/fetch_watched_tickers.py`, `gcp/migrate_to_gcp.py`, `gcp/premarket_brief.py` (+25) |
-| `backfill-ticker` | `gcp/backfill_ticker.py` | `market_data_daily`, `news_sentiment`, `watchlists` | `gcp/build_intraday_gex.py`, `gcp/calibrate_level_params.py`, `gcp/discord_interactions/main.py`, `gcp/fetchers/_watchlist.py`, `gcp/fetchers/backfill_daily_indicators.py`, `gcp/fetchers/compute_earnings_reactions.py`, `gcp/fetchers/export_intraday_bars.py`, `gcp/fetchers/fetch_alphavantage_intraday.py`, `gcp/fetchers/fetch_market_data.py`, `gcp/fetchers/fetch_news_sentiment.py`, `gcp/fetchers/fetch_premarket_refresh.py`, `gcp/fetchers/fetch_watched_tickers.py` (+30) |
+| `backfill-ticker` | `gcp/backfill_ticker.py` | `market_data_daily`, `news_sentiment`, `replay`, `watchlists` | `gcp/build_intraday_gex.py`, `gcp/calibrate_level_params.py`, `gcp/discord_interactions/main.py`, `gcp/fetchers/_watchlist.py`, `gcp/fetchers/backfill_daily_indicators.py`, `gcp/fetchers/compute_earnings_reactions.py`, `gcp/fetchers/export_intraday_bars.py`, `gcp/fetchers/fetch_alphavantage_intraday.py`, `gcp/fetchers/fetch_market_data.py`, `gcp/fetchers/fetch_news_sentiment.py`, `gcp/fetchers/fetch_premarket_refresh.py`, `gcp/fetchers/fetch_watched_tickers.py` (+33) |
 | `backtest` | `gcp/backtest_job.py` | `backtest_trades` | `scripts/generate_backtest_report.py` |
 | `backtest-pipeline` | `scripts/run_pipeline.py` | `backtest_reports`, `backtest_sweeps`, `backtest_trades` | — |
 | `build-options-daily-features` | `gcp/fetchers/build_options_daily_features.py` | `options_daily_features` | — |
@@ -1225,6 +1235,7 @@ flowchart LR
         T_ranker_runs[(ranker_runs)]
         T_realtime_gex_15m[(realtime_gex_15m)]
         T_regime_combo_results[(regime_combo_results)]
+        T_replay[(replay)]
         T_schema_apply_history[(schema_apply_history)]
         T_sec_filings[(sec_filings)]
         T_signal_alerts[(signal_alerts)]
@@ -1247,6 +1258,7 @@ flowchart LR
     J_backfill_daily_indicators ==> T_market_data_daily
     J_backfill_ticker ==> T_market_data_daily
     J_backfill_ticker ==> T_news_sentiment
+    J_backfill_ticker ==> T_replay
     J_backfill_ticker ==> T_watchlists
     J_backtest ==> T_backtest_trades
     J_backtest_pipeline ==> T_backtest_reports
@@ -1424,6 +1436,7 @@ flowchart LR
     T_signal_alerts --> J_indicator_correlation
     T_insight_reports --> J_insight_discord_push
     T_news_sentiment --> J_insight_discord_push
+    T_replay --> J_insight_discord_push
     T_daily_rates --> J_insight_pipeline
     T_earnings_calendar --> J_insight_pipeline
     T_economic_events --> J_insight_pipeline
@@ -1490,6 +1503,7 @@ flowchart LR
     T_market_data_daily --> J_signal_monitor
     T_market_data_intraday --> J_signal_monitor
     T_premarket_analysis --> J_signal_monitor
+    T_replay --> J_signal_monitor
     T_sec_filings --> J_signal_monitor
     T_ticker_calibration --> J_signal_monitor
     T_ticker_level_params --> J_signal_monitor
@@ -1519,7 +1533,7 @@ flowchart LR
     classDef job fill:#3B82F6,stroke:#1E40AF,color:#fff
     classDef tbl fill:#10B981,stroke:#065F46,color:#fff
     class J_apply_schema_migrations,J_audit_brief_bias,J_audit_walkforward,J_auto_refresh_top_n,J_backfill_daily_indicators,J_backfill_ticker,J_backtest,J_backtest_pipeline,J_build_options_daily_features,J_build_options_greeks,J_build_realtime_gex,J_calibrate_thresholds,J_compute_earnings_reactions,J_compute_spx_greeks_backfill,J_direction_baseline,J_direction_phase2,J_earnings_long_watchlist,J_earnings_options_backfill,J_earnings_reactions_brief,J_earnings_sweep,J_etf_options_retention,J_fetch_alphavantage_intraday,J_fetch_av_options_backfill,J_fetch_av_options_realtime,J_fetch_earnings_calendar,J_fetch_earnings_history,J_fetch_economic_events,J_fetch_fred_rates,J_fetch_insider_transactions,J_fetch_market_data,J_fetch_news_sentiment,J_fetch_news_sentiment_earnings,J_fetch_news_sentiment_topics,J_fetch_premarket_refresh,J_fetch_sec_filings,J_fetch_top_movers,J_freshness_watchdog,J_historical_signals_watchlist,J_indicator_correlation,J_insight_discord_push,J_insight_pipeline,J_intraday_bulk_backfill,J_magnitude_engine,J_magnitude_recal,J_options_exec_backtest,J_p2_build_gamma_levels,J_param_sweep,J_phase6_playbook,J_premarket_brief,J_premarket_playbook_resolver,J_refresh_earnings_views,J_regime_combo,J_signal_monitor,J_signal_monitor_eod_resolver,J_signal_quality_alarm,J_signal_quality_report,J_signal_replay,J_strat_engine,J_validate_brief,J_weekend_review job
-    class T_backtest_reports,T_backtest_sweeps,T_backtest_trades,T_backtest_walk_forward_folds,T_bar_recompute_ledger,T_daily_rates,T_earnings_calendar,T_earnings_calibration,T_earnings_event_outcomes,T_earnings_history,T_earnings_options_snapshots,T_earnings_options_strategy_insights,T_earnings_options_strategy_winners,T_earnings_reactions,T_earnings_ticker_lean,T_earnings_upcoming_with_history,T_economic_events,T_etf_options_daily_greeks,T_etf_options_snapshots,T_exit_config_overrides,T_historical_signals,T_indicator_correlation,T_insider_transactions,T_insight_reports,T_insight_reports_history,T_insight_runs,T_intraday_bar_flag_coverage,T_intraday_bar_flags,T_job_runs,T_journal_entries,T_level_param_policy,T_market_data_daily,T_market_data_intraday,T_market_data_intraday_iwm,T_market_data_intraday_qqq,T_market_data_intraday_spy,T_model_routing,T_news_sentiment,T_options_daily_features,T_playbook_cards,T_premarket_analysis,T_premarket_analysis_history,T_ranker_runs,T_realtime_gex_15m,T_regime_combo_results,T_schema_apply_history,T_sec_filings,T_signal_alerts,T_signal_metrics,T_strat_levels,T_ticker_calibration,T_ticker_level_params,T_top_movers_daily,T_top_movers_intraday,T_trades,T_walk_forward_results,T_watchlist_history,T_watchlist_history_origin,T_watchlists tbl
+    class T_backtest_reports,T_backtest_sweeps,T_backtest_trades,T_backtest_walk_forward_folds,T_bar_recompute_ledger,T_daily_rates,T_earnings_calendar,T_earnings_calibration,T_earnings_event_outcomes,T_earnings_history,T_earnings_options_snapshots,T_earnings_options_strategy_insights,T_earnings_options_strategy_winners,T_earnings_reactions,T_earnings_ticker_lean,T_earnings_upcoming_with_history,T_economic_events,T_etf_options_daily_greeks,T_etf_options_snapshots,T_exit_config_overrides,T_historical_signals,T_indicator_correlation,T_insider_transactions,T_insight_reports,T_insight_reports_history,T_insight_runs,T_intraday_bar_flag_coverage,T_intraday_bar_flags,T_job_runs,T_journal_entries,T_level_param_policy,T_market_data_daily,T_market_data_intraday,T_market_data_intraday_iwm,T_market_data_intraday_qqq,T_market_data_intraday_spy,T_model_routing,T_news_sentiment,T_options_daily_features,T_playbook_cards,T_premarket_analysis,T_premarket_analysis_history,T_ranker_runs,T_realtime_gex_15m,T_regime_combo_results,T_replay,T_schema_apply_history,T_sec_filings,T_signal_alerts,T_signal_metrics,T_strat_levels,T_ticker_calibration,T_ticker_level_params,T_top_movers_daily,T_top_movers_intraday,T_trades,T_walk_forward_results,T_watchlist_history,T_watchlist_history_origin,T_watchlists tbl
 ```
 <!-- inventory:graph:end -->
 
