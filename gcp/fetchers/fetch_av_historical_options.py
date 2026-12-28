@@ -41,6 +41,38 @@ AV_BASE_URL = 'https://www.alphavantage.co/query'
 TICKERS = ['SPY', 'IWM', 'QQQ', 'SPX']
 _av_cfg = AlphaVantageConfig()
 
+# Both collector cursors count a date as ingested only when BOTH chain sides
+# are stored, and both run through query_to_dataframe_strict: a failed query
+# raises instead of reading as "absent".
+#
+# market_session = 'EOD' is load-bearing in both. The av-options-realtime
+# fetcher (Track 0, 2026-05-22) writes data_source='alphavantage' rows every
+# 5 min during RTH. Without this filter the existence check matches a REALTIME
+# row, declares EOD "already ingested", and silently freezes EOD for
+# SPY/IWM/QQQ — exactly what happened 2026-05-22 → 2026-06-11 (SPX, not in the
+# realtime set, kept working).
+SKIP_EXISTING_SQL = (
+    "SELECT COUNT(DISTINCT option_type) AS sides FROM etf_options_snapshots "
+    "WHERE ticker = :t AND snapshot_date = :d AND data_source = 'alphavantage' "
+    "AND market_session = 'EOD' AND option_type IN ('calls','puts')"
+)
+
+# The --from-latest watermark must reflect the latest EOD snapshot, NOT the
+# latest REALTIME one. Without the market_session = 'EOD' filter SPY/IWM/QQQ
+# watermarks track their daily REALTIME rows, so --from-latest starts at today
+# and never sweeps the missing EOD tail (the 2026-05-22 → 2026-06-11 freeze).
+WATERMARK_SQL = (
+    "SELECT ticker, MAX(snapshot_date) AS d FROM ("
+    "SELECT ticker, snapshot_date FROM etf_options_snapshots "
+    "WHERE ticker IN ({placeholders}) "
+    "AND data_source = 'alphavantage' "
+    "AND market_session = 'EOD' "
+    "AND option_type IN ('calls','puts') "
+    "GROUP BY ticker, snapshot_date "
+    "HAVING COUNT(DISTINCT option_type) = 2"
+    ") s GROUP BY ticker"
+)
+
 
 class CollectorRefusal(ValueError):
     """A fetched chain the collector will not persist; `reason` says why."""
@@ -174,20 +206,10 @@ def process_ticker(ticker: str, fetch_date: str, api_key: str,
                     skip_existing: bool = False):
     """Fetch AV options for one ticker/date → Cloud SQL."""
     if skip_existing and is_cloud_sql_configured():
-        from gcp.database import query_to_dataframe
-        # market_session = 'EOD' is load-bearing. The av-options-realtime
-        # fetcher (Track 0, 2026-05-22) writes data_source='alphavantage'
-        # rows every 5 min during RTH. Without this filter the existence
-        # check matches a REALTIME row, declares EOD "already ingested",
-        # and silently freezes EOD for SPY/IWM/QQQ — exactly what happened
-        # 2026-05-22 → 2026-06-11 (SPX, not in the realtime set, kept working).
-        hit = query_to_dataframe(
-            "SELECT 1 FROM etf_options_snapshots "
-            "WHERE ticker = :t AND snapshot_date = :d AND data_source = 'alphavantage' "
-            "AND market_session = 'EOD' LIMIT 1",
-            {"t": ticker, "d": fetch_date},
-        )
-        if not hit.empty:
+        from gcp.database import query_to_dataframe_strict
+        hit = query_to_dataframe_strict(
+            SKIP_EXISTING_SQL, {"t": ticker, "d": fetch_date})
+        if hit["sides"].iloc[0] == 2:
             log.info("  %s %s already ingested — skipping", ticker, fetch_date)
             return
 
@@ -230,9 +252,9 @@ def _trading_days(start: date, end: date) -> list[str]:
 def _resolve_start_from_latest(tickers: list[str]) -> date:
     """Compute the start date that catches up the WORST-COVERED ticker.
 
-    Strategy: SELECT MAX(snapshot_date) GROUP BY ticker, take MIN across
-    those per-ticker watermarks, return MIN + 1 day. Falls back to today
-    when no ticker has any rows yet.
+    Strategy: SELECT MAX(snapshot_date) GROUP BY ticker over the dates that
+    hold both chain sides, take MIN across those per-ticker watermarks,
+    return MIN + 1 day. Falls back to today when no ticker has such a date yet.
 
     Why MIN-of-per-ticker-MAX instead of a global MAX:
     1. Tail-behind ticker — if QQQ's last fetch failed but SPY/IWM/SPX
@@ -254,26 +276,15 @@ def _resolve_start_from_latest(tickers: list[str]) -> date:
     invoke explicitly with --start-date pointing at the gap; the
     monthly self-resume cron is for tail-coverage only.
     """
-    from gcp.database import query_to_dataframe
+    from gcp.database import query_to_dataframe_strict
 
     if not tickers:
         return market_today()
 
     placeholders = ",".join(f":t{i}" for i in range(len(tickers)))
     params = {f"t{i}": t for i, t in enumerate(tickers)}
-    # market_session = 'EOD' is load-bearing — see process_ticker(). The MAX
-    # watermark must reflect the latest EOD snapshot, NOT the latest REALTIME
-    # one. Without this filter SPY/IWM/QQQ watermarks track their daily
-    # REALTIME rows, so --from-latest starts at today and never sweeps the
-    # missing EOD tail (the 2026-05-22 → 2026-06-11 freeze).
-    df = query_to_dataframe(
-        f"SELECT ticker, MAX(snapshot_date) AS d FROM etf_options_snapshots "
-        f"WHERE ticker IN ({placeholders}) "
-        f"AND data_source = 'alphavantage' "
-        f"AND market_session = 'EOD' "
-        f"GROUP BY ticker",
-        params,
-    )
+    df = query_to_dataframe_strict(
+        WATERMARK_SQL.format(placeholders=placeholders), params)
 
     # Tickers with no rows don't appear in the GROUP BY output. They get
     # caught up implicitly: per-(ticker, date) skip-existing in

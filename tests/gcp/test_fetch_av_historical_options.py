@@ -377,14 +377,14 @@ def test_unexpected_response_logs_fixed_text_only(monkeypatch, caplog):
 
 
 def test_process_ticker_skip_existing_short_circuits(monkeypatch):
-    """`--skip-existing` queries Cloud SQL first; if a row exists, no
-    AV call is made (saves rate-limit budget on retries)."""
+    """`--skip-existing` queries Cloud SQL first; if both sides are stored,
+    no AV call is made (saves rate-limit budget on retries)."""
     from gcp.fetchers import fetch_av_historical_options as mod
 
     monkeypatch.setattr(mod, "is_cloud_sql_configured", lambda: True)
     monkeypatch.setattr(
-        "gcp.database.query_to_dataframe",
-        lambda *a, **k: pd.DataFrame([{"1": 1}]),  # row exists
+        "gcp.database.query_to_dataframe_strict",
+        lambda *a, **k: pd.DataFrame([{"sides": 2}]),  # both sides stored
     )
     # If AV is hit, this raises — proves the short-circuit works.
     monkeypatch.setattr(
@@ -410,16 +410,53 @@ def test_skip_existing_query_filters_eod_session(monkeypatch):
 
     def _capture(sql, params=None, *a, **k):
         captured["sql"] = sql
-        return pd.DataFrame([{"1": 1}])  # pretend a row exists → short-circuit
+        return pd.DataFrame([{"sides": 2}])  # both sides stored → short-circuit
 
     monkeypatch.setattr(mod, "is_cloud_sql_configured", lambda: True)
-    monkeypatch.setattr("gcp.database.query_to_dataframe", _capture)
+    monkeypatch.setattr("gcp.database.query_to_dataframe_strict", _capture)
     monkeypatch.setattr(
         mod.requests, "get",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not be called")),
     )
     mod.process_ticker("SPY", "2026-04-25", api_key="k", skip_existing=True)
     assert "market_session = 'EOD'" in captured["sql"]
+
+
+def test_skip_existing_does_not_skip_a_one_sided_date(monkeypatch):
+    """A date holding only calls (or only puts) is not ingested: refetch it."""
+    from gcp.fetchers import fetch_av_historical_options as mod
+
+    monkeypatch.setattr(mod, "is_cloud_sql_configured", lambda: True)
+    monkeypatch.setattr(
+        "gcp.database.query_to_dataframe_strict",
+        lambda *a, **k: pd.DataFrame([{"sides": 1}]),
+    )
+    calls = []
+    monkeypatch.setattr(
+        mod.requests, "get",
+        lambda *a, **k: calls.append(1) or _FakeResponse({
+            "message": "success", "endpoint": "Historical Options", "data": []
+        }),
+    )
+    mod.process_ticker("SPY", "2026-04-25", api_key="k", skip_existing=True)
+    assert calls == [1]
+
+
+def test_skip_existing_query_failure_raises(monkeypatch):
+    """A failed existence check must not read as "absent" (Rule 3.7)."""
+    from gcp.fetchers import fetch_av_historical_options as mod
+
+    def _fail(*a, **k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(mod, "is_cloud_sql_configured", lambda: True)
+    monkeypatch.setattr("gcp.database.query_to_dataframe_strict", _fail)
+    monkeypatch.setattr(
+        mod.requests, "get",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not be called")),
+    )
+    with pytest.raises(RuntimeError, match="db down"):
+        mod.process_ticker("SPY", "2026-04-25", api_key="k", skip_existing=True)
 
 
 def test_process_ticker_skips_when_av_returns_empty(monkeypatch):
@@ -518,7 +555,7 @@ def test_resolve_start_from_latest_uniform_coverage(monkeypatch):
     from gcp.fetchers import fetch_av_historical_options as mod
 
     monkeypatch.setattr(
-        "gcp.database.query_to_dataframe",
+        "gcp.database.query_to_dataframe_strict",
         lambda *a, **k: pd.DataFrame([
             {"ticker": "SPY", "d": pd.Timestamp("2026-04-13")},
             {"ticker": "IWM", "d": pd.Timestamp("2026-04-13")},
@@ -539,7 +576,7 @@ def test_resolve_start_from_latest_uses_min_of_per_ticker_max(monkeypatch):
     from gcp.fetchers import fetch_av_historical_options as mod
 
     monkeypatch.setattr(
-        "gcp.database.query_to_dataframe",
+        "gcp.database.query_to_dataframe_strict",
         lambda *a, **k: pd.DataFrame([
             {"ticker": "SPY", "d": pd.Timestamp("2026-04-30")},
             {"ticker": "IWM", "d": pd.Timestamp("2026-04-30")},
@@ -566,7 +603,7 @@ def test_resolve_start_from_latest_query_filters_eod_session(monkeypatch):
         # Simulate the DB AFTER the EOD filter is applied: latest EOD = 05-22.
         return pd.DataFrame([{"ticker": "SPY", "d": pd.Timestamp("2026-05-22")}])
 
-    monkeypatch.setattr("gcp.database.query_to_dataframe", _capture)
+    monkeypatch.setattr("gcp.database.query_to_dataframe_strict", _capture)
     out = mod._resolve_start_from_latest(["SPY"])
     assert "market_session = 'EOD'" in captured["sql"]
     assert out == date(2026, 5, 23)  # watermark + 1, proving it resumed from EOD
@@ -579,7 +616,7 @@ def test_resolve_start_from_latest_newly_added_ticker_excluded(monkeypatch):
     from gcp.fetchers import fetch_av_historical_options as mod
 
     monkeypatch.setattr(
-        "gcp.database.query_to_dataframe",
+        "gcp.database.query_to_dataframe_strict",
         lambda *a, **k: pd.DataFrame([
             {"ticker": "SPY", "d": pd.Timestamp("2026-04-30")},
             {"ticker": "IWM", "d": pd.Timestamp("2026-04-30")},
@@ -596,7 +633,7 @@ def test_resolve_start_from_latest_no_rows_at_all_falls_back_to_today(monkeypatc
     from gcp.fetchers import fetch_av_historical_options as mod
 
     monkeypatch.setattr(
-        "gcp.database.query_to_dataframe",
+        "gcp.database.query_to_dataframe_strict",
         lambda *a, **k: pd.DataFrame(columns=["ticker", "d"]),
     )
     freeze_market_clock(monkeypatch, THURSDAY_21_EST, mod)
@@ -609,7 +646,7 @@ def test_resolve_start_from_latest_filters_null_d(monkeypatch):
     from gcp.fetchers import fetch_av_historical_options as mod
 
     monkeypatch.setattr(
-        "gcp.database.query_to_dataframe",
+        "gcp.database.query_to_dataframe_strict",
         lambda *a, **k: pd.DataFrame([
             {"ticker": "SPY", "d": pd.Timestamp("2026-04-30")},
             {"ticker": "BAD", "d": pd.NaT},
@@ -617,6 +654,22 @@ def test_resolve_start_from_latest_filters_null_d(monkeypatch):
     )
     out = mod._resolve_start_from_latest(["SPY", "BAD"])
     assert out == date(2026, 5, 1)  # SPY's MAX+1, BAD ignored
+
+
+def test_watermark_sql_requires_both_sides(monkeypatch):
+    """A one-sided date must not advance the resume watermark."""
+    from gcp.fetchers import fetch_av_historical_options as mod
+
+    captured = {}
+
+    def _capture(sql, params=None, *a, **k):
+        captured["sql"] = sql
+        return pd.DataFrame([{"ticker": "SPY", "d": pd.Timestamp("2026-04-13")}])
+
+    monkeypatch.setattr("gcp.database.query_to_dataframe_strict", _capture)
+    mod._resolve_start_from_latest(["SPY"])
+    assert "HAVING COUNT(DISTINCT option_type) = 2" in captured["sql"]
+    assert "GROUP BY ticker, snapshot_date" in captured["sql"]
 
 
 def test_resolve_start_from_latest_no_tickers(monkeypatch):
@@ -641,7 +694,7 @@ def test_resolve_start_from_latest_sql_shape(monkeypatch):
             {"ticker": "SPY", "d": pd.Timestamp("2026-04-13")},
         ])
 
-    monkeypatch.setattr("gcp.database.query_to_dataframe", fake_query)
+    monkeypatch.setattr("gcp.database.query_to_dataframe_strict", fake_query)
     mod._resolve_start_from_latest(["SPY", "IWM", "QQQ"])
 
     assert "MAX(snapshot_date)" in captured["sql"]
