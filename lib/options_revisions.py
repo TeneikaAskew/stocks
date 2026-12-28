@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
+
+from lib.eastern_time import as_utc_instant, localize_assuming_utc
 
 #: What ``run_id`` leaves out of the run header: the run's own outputs, so that
 #: a retry with the same inputs is the same run.
@@ -44,9 +46,9 @@ def _canonical(value: Any) -> Any:
         return value
     if isinstance(value, datetime):  # before date: a datetime is one
         if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-        utc = value.astimezone(timezone.utc).replace(tzinfo=None)
-        return utc.isoformat(timespec="microseconds") + "Z"
+            value = localize_assuming_utc(value)
+        utc = as_utc_instant(value)
+        return utc.isoformat(timespec="microseconds").removesuffix("+00:00") + "Z"
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, bytes):
