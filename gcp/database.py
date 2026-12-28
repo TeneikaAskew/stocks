@@ -414,33 +414,36 @@ def _require_utc_ts(df: pd.DataFrame, table: str) -> None:
             )
 
 
-def upsert_dataframe(
+def _upsert_statement(tbl, batch: list[dict], conflict_cols: List[str],
+                      update_cols: List[str]):
+    """One chunk's INSERT ... ON CONFLICT statement (DO NOTHING when there is
+    nothing to update)."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    stmt = pg_insert(tbl).values(batch)
+    if update_cols:
+        return stmt.on_conflict_do_update(
+            index_elements=conflict_cols,
+            set_={col: stmt.excluded[col] for col in update_cols},
+        )
+    return stmt.on_conflict_do_nothing(index_elements=conflict_cols)
+
+
+def _prepare_upsert(
     df: pd.DataFrame,
     table: str,
     conflict_cols: List[str],
-    update_cols: Optional[List[str]] = None,
-    chunksize: int = 2000,
-) -> int:
-    """Upsert a DataFrame into a Cloud SQL table using ON CONFLICT DO UPDATE.
+    update_cols: Optional[List[str]],
+    chunksize: int,
+    bind,
+):
+    """Fit a non-empty DataFrame to its table before writing.
 
-    Parameters
-    ----------
-    df            : DataFrame to write
-    table         : Target table name
-    conflict_cols : Column(s) forming the UNIQUE constraint
-    update_cols   : Columns to overwrite on conflict (defaults to all non-conflict cols)
-    chunksize     : Rows per batch
-
-    Returns the total number of rows upserted.
+    `bind` (engine or connection) is used only to reflect a table that is not
+    cached yet. Returns (tbl, records, update_cols, effective_chunksize).
     """
-    _require_utc_ts(df, table)
-    if df.empty:
-        return 0
-
     import sqlalchemy
-    from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    engine = get_engine()
     # Reflection is a handful of information_schema round-trips (~0.5s
     # over pg8000 + Cloud SQL Connector). Batch jobs call upsert_dataframe
     # once per ticker × thousands of tickers (issue #751), so cache the
@@ -451,7 +454,7 @@ def upsert_dataframe(
     tbl = _REFLECTED_TABLES.get(table)
     if tbl is None:
         meta = sqlalchemy.MetaData()
-        meta.reflect(bind=engine, only=[table])
+        meta.reflect(bind=bind, only=[table])
         tbl = meta.tables[table]
         _REFLECTED_TABLES[table] = tbl
 
@@ -483,7 +486,6 @@ def upsert_dataframe(
     if update_cols is None:
         update_cols = [c for c in df.columns if c not in conflict_cols]
 
-    total = 0
     records = df.to_dict(orient='records')
     effective_chunksize = _max_safe_chunksize(len(df.columns), chunksize)
     if effective_chunksize < chunksize:
@@ -492,7 +494,38 @@ def upsert_dataframe(
             "from %d to %d to stay under pg8000's 65535 bind-param limit.",
             table, len(df.columns), chunksize, effective_chunksize,
         )
+    return tbl, records, update_cols, effective_chunksize
 
+
+def upsert_dataframe(
+    df: pd.DataFrame,
+    table: str,
+    conflict_cols: List[str],
+    update_cols: Optional[List[str]] = None,
+    chunksize: int = 2000,
+) -> int:
+    """Upsert a DataFrame into a Cloud SQL table using ON CONFLICT DO UPDATE.
+
+    Parameters
+    ----------
+    df            : DataFrame to write
+    table         : Target table name
+    conflict_cols : Column(s) forming the UNIQUE constraint
+    update_cols   : Columns to overwrite on conflict (defaults to all non-conflict cols)
+    chunksize     : Rows per batch
+
+    Returns the total number of rows upserted.
+    """
+    _require_utc_ts(df, table)
+    if df.empty:
+        return 0
+
+    engine = get_engine()
+    tbl, records, update_cols, effective_chunksize = _prepare_upsert(
+        df, table, conflict_cols, update_cols, chunksize, engine
+    )
+
+    total = 0
     # Re-checkout the connection per chunk so pool_pre_ping fires each
     # time. Pre-fix this function held one `engine.begin()` checkout
     # across every chunk, which meant the TLS session that died mid-job
@@ -508,21 +541,46 @@ def upsert_dataframe(
         # table — e.g. strat_features_1m at ~1M rows — doesn't double its memory
         # and OOM (the bug that killed the 2026-06-08 SPY rebuild).
         batch = _na_to_none_records(records[i: i + effective_chunksize])
-        stmt = pg_insert(tbl).values(batch)
-
-        if update_cols:
-            stmt = stmt.on_conflict_do_update(
-                index_elements=conflict_cols,
-                set_={col: stmt.excluded[col] for col in update_cols},
-            )
-        else:
-            stmt = stmt.on_conflict_do_nothing(index_elements=conflict_cols)
+        stmt = _upsert_statement(tbl, batch, conflict_cols, update_cols)
 
         with engine.begin() as conn:
             conn.execute(stmt)
         total += len(batch)
 
     logger.info("Upserted %d rows into %s", total, table)
+    return total
+
+
+def upsert_dataframe_on(
+    conn,
+    df: pd.DataFrame,
+    table: str,
+    conflict_cols: List[str],
+    update_cols: Optional[List[str]] = None,
+    chunksize: int = 2000,
+) -> int:
+    """`upsert_dataframe` on a caller-owned SQLAlchemy Connection.
+
+    Every chunk runs on `conn`; this function never begins, commits or rolls
+    back, so the rows persist or vanish with the caller's transaction.
+
+    Returns the number of rows sent.
+    """
+    _require_utc_ts(df, table)
+    if df.empty:
+        return 0
+
+    tbl, records, update_cols, effective_chunksize = _prepare_upsert(
+        df, table, conflict_cols, update_cols, chunksize, conn
+    )
+
+    total = 0
+    for i in range(0, len(records), effective_chunksize):
+        batch = _na_to_none_records(records[i: i + effective_chunksize])
+        conn.execute(_upsert_statement(tbl, batch, conflict_cols, update_cols))
+        total += len(batch)
+
+    logger.info("Wrote %d rows into %s (caller's transaction)", total, table)
     return total
 
 
