@@ -1090,7 +1090,7 @@ case "${1:-}" in
     setup|setup-notifier-secrets|setup-pg-dump-iam|migrate|build|build-research|\
     backfill|registry-cleanup|retire-legacy-images|pin-images|pin-floating|\
     cloudbuild-triggers|p7b-classifier|evaluate-ew-strikes|schedulers|pg-dump|audit-infra-drift|notifier|\
-    help|"") _NEEDS_DEPLOY_CREDS=0 ;;
+    retire-weekday-earnings|help|"") _NEEDS_DEPLOY_CREDS=0 ;;
     *) _NEEDS_DEPLOY_CREDS=1 ;;
 esac
 
@@ -4222,6 +4222,34 @@ _unschedule() {
     fi
 }
 
+# One-shot retirement of the two weekday earnings entries deploy_schedulers no
+# longer declares (FEAT-DEPLOY-001 spec C r2 Design 5, Close-out step 4).
+# `./gcp/deploy.sh retire-weekday-earnings` is run by the owner in the session
+# of r2's Close-out step 1, after its fetchers deploy, never before: until r2's
+# weekly history change is live, only the weekday run captures last week's
+# quarters. Each entry is deleted, then read back, and must answer NOT_FOUND;
+# nonzero on any failure. It builds no image and touches nothing else.
+retire_weekday_earnings() {
+    local NAME err failures=0
+    for NAME in daily-earnings-refresh-history daily-earnings-refresh-reactions; do
+        _unschedule "${NAME}" || failures=$((failures + 1))
+        if err=$(gcloud scheduler jobs describe "${NAME}" --location "${REGION}" \
+                --format="value(name)" 2>&1 >/dev/null); then
+            echo "  ERROR: ${NAME} still exists after the delete" >&2
+            failures=$((failures + 1))
+        elif [[ "${err}" == *NOT_FOUND* ]]; then
+            echo "  ${NAME}: NOT_FOUND"
+        else
+            echo "  ERROR: cannot read back ${NAME}: ${err%%$'\n'*}" >&2
+            failures=$((failures + 1))
+        fi
+    done
+    if [ "${failures}" -ne 0 ]; then
+        echo "ERROR: ${failures} failure(s) retiring the weekday earnings entries; see above" >&2
+        return 1
+    fi
+}
+
 # Create-or-update a plain ":run" scheduler and VERIFY it (schedule, time
 # zone, target and ENABLED state read back) before returning. Nonzero on any
 # mismatch. The time zone is read back since FEAT-DEPLOY-001 spec C r2: a
@@ -5494,6 +5522,7 @@ case "${1:-help}" in
     historical-signals) _run build_image deploy_historical_signals_watchlist ;;
     market-data) _run build_image deploy_fetch_market_data deploy_fetch_premarket_refresh ;;
     schedulers)  _PIN_AFTER=0; deploy_schedulers ;;
+    retire-weekday-earnings) _PIN_AFTER=0; retire_weekday_earnings ;;
     backfill)    _PIN_AFTER=0; shift; backfill_watchlist "$@" ;;
     apply-schema) _run build_image deploy_apply_schema_migrations apply_schema_via_build ;;
     pg-dump) _run build_image deploy_weekly_pg_dump ;;
@@ -5616,6 +5645,7 @@ case "${1:-help}" in
         echo "  historical-signals  Deploy only the nightly historical-signals-watchlist job"
         echo "  market-data         Deploy only fetch-market-data and fetch-premarket-refresh"
         echo "  schedulers Create/update all Cloud Scheduler triggers"
+        echo "  retire-weekday-earnings  Delete daily-earnings-refresh-history and -reactions (one-shot; spec C Close-out step 4)"
         echo "  backfill   Idempotently backfill data for every watchlist ticker."
         echo "             Pass --tickers AVGO,NVDA to override. Writes to Cloud SQL."
         echo "             Runs automatically after \`all\` only; run it on its own after \`fetchers\`."

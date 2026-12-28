@@ -668,3 +668,44 @@ def test_sunday_chain_replaces_the_five_sunday_entries(tmp_path):
     declared = set(re.findall(r'_schedule[a-z_]*\s+"([^"]+)"', FNS["deploy_schedulers"]))
     assert "earnings-sunday-chain" in declared and not (set(_SUNDAY_OLD + _WEEKDAY_OLD) & declared)
     assert "earnings-sunday-chain" in _created_by(_closure({"deploy_fetchers"}))
+
+
+# The weekday retirement target (FEAT-DEPLOY-001 spec C r2 Design 5, Close-out step 4).
+
+def _run_target(tmp_path, *args, **stub_env):
+    """Run `bash gcp/deploy.sh ARGS` against the recording stub; returns the
+    completed process and the recorded argv lists."""
+    binder = tmp_path / "bin"
+    binder.mkdir(parents=True)
+    g = binder / "gcloud"
+    g.write_text(_STATEFUL_GCLOUD)
+    g.chmod(g.stat().st_mode | stat.S_IEXEC)
+    env = dict(os.environ, PATH=f"{binder}:{os.environ['PATH']}", OUT=str(tmp_path),
+               PROJECT_ID="proj", **stub_env)
+    r = subprocess.run(["bash", "gcp/deploy.sh", *args], capture_output=True, text=True,
+                       env=env, cwd=str(REPO), timeout=120)
+    log = tmp_path / "argv.jsonl"
+    return r, [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def test_retire_weekday_earnings_target(tmp_path):
+    """./gcp/deploy.sh retire-weekday-earnings deletes the two weekday
+    entries, reads each back as NOT_FOUND, builds nothing, touches no other
+    scheduler or job, and fails when a delete fails (done_when[5]). On main
+    the target does not exist."""
+    r, argv = _run_target(tmp_path / "ok", "retire-weekday-earnings", STUB_EXISTING=",".join(_WEEKDAY_OLD))
+    assert r.returncode == 0, r.stdout[-800:] + r.stderr[-800:]
+    for name in _WEEKDAY_OLD:
+        delete = argv.index(next(a for a in argv if a[:4] == ["scheduler", "jobs", "delete", name]))
+        assert any(a[:4] == ["scheduler", "jobs", "describe", name] for a in argv[delete + 1:]), name
+        assert f"{name}: NOT_FOUND" in r.stdout, r.stdout
+    assert argv and all(a[:2] == ["scheduler", "jobs"] and a[2] in ("describe", "delete")
+                        and a[3] in _WEEKDAY_OLD for a in argv), argv
+
+    r, argv = _run_target(tmp_path / "fail", "retire-weekday-earnings", STUB_EXISTING=",".join(_WEEKDAY_OLD),
+                          STUB_FAIL_DELETE="daily-earnings-refresh-reactions")
+    assert r.returncode != 0 and "ERROR:" in r.stderr, r.stdout[-800:] + r.stderr[-800:]
+    assert "daily-earnings-refresh-history: NOT_FOUND" in r.stdout
+    assert all(a[:2] == ["scheduler", "jobs"] and a[3] in _WEEKDAY_OLD for a in argv), argv
+
+    assert "retire-weekday-earnings" in _flag_exempt_targets()
