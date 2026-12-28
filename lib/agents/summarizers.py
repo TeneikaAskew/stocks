@@ -520,14 +520,44 @@ def _session_premarket(ticker: str, session_date: date_type) -> Optional[dict]:
     dated session_date, written by fetch-premarket-refresh at 08:20 ET), with
     its fetch time and excluded-print counts when the table has those
     columns, or None. Never the newest row: a prior day's pre_* is not this
-    session's."""
+    session's.
+
+    Under a replay run (FEAT-REPLAY-001 Design 6) it is the run's
+    replay.premarket row of the 08:20 read, through the strict reader; a
+    missing row raises ReplayRowMissing."""
+    from gcp.replay_store import current_run, read_premarket
+
+    run = current_run()
+    if run is not None:
+        return read_premarket(_query_strict, run, ticker, session_date, 'refresh_0820')
     from lib.strat_levels import read_session_premarket
     return read_session_premarket(_query, ticker, session_date)
 
 
-def _live_level_basis(ticker: str, session_date: date_type) -> Optional[dict]:
+def _live_level_basis(ticker: str, session_date: date_type,
+                      as_of: Optional[datetime] = None) -> Optional[dict]:
     """The session's level_basis from its LIVE premarket_analysis row, or
-    None (no row, a replay row only, or the column not applied yet)."""
+    None (no row, a replay row only, or the column not applied yet).
+
+    Under a replay run it is the level_basis of the run's own canonical
+    replay.premarket_analysis row (ReplayRowMissing when there is none), and
+    a basis whose premarket was read at or after the run's instant `as_of`
+    (a late replay brief rebuilt the row) raises ReplayRowMissing rather
+    than be read."""
+    from gcp.replay_store import ReplayRowMissing, current_run, read_level_basis
+
+    run = current_run()
+    if run is not None:
+        basis = read_level_basis(_query_strict, run, ticker, session_date)
+        fetched = ((basis.get('premarket') or {}).get('fetched_at')
+                   if isinstance(basis.get('premarket'), dict) else None)
+        if isinstance(as_of, datetime) and fetched is not None:
+            import pandas as _pd
+            if _pd.Timestamp(fetched) >= _pd.Timestamp(as_of):
+                raise ReplayRowMissing(
+                    f"replay run {run}: the {ticker} {session_date} basis was read at "
+                    f"{fetched}, at or after the insight's instant {as_of.isoformat()}")
+        return basis
     from lib.strat_levels import read_live_level_basis
     return read_live_level_basis(_query, ticker, session_date)
 
@@ -550,8 +580,18 @@ def _calibrate_on_demand(ticker: str, session_date: date_type, level_params):
     from lib.level_calibration import calibrate_ticker
     from lib.strat_levels import load_level_params
 
+    from gcp.replay_store import ReplayWriteRefused, current_run
+
+    if current_run() is not None:
+        # A replay run never writes ticker_level_params: the insight fails
+        # rather than read the unavailable state (FEAT-REPLAY-001).
+        raise ReplayWriteRefused(
+            f'on-demand calibration of {ticker} for {session_date}',
+            ('ticker_level_params',), 'on-demand calibration')
     try:
         res = calibrate_ticker(ticker, session_date, query=_query_strict)
+    except ReplayWriteRefused:
+        raise
     except Exception as exc:  # noqa: BLE001 — the explicit unavailable state stands
         logger.warning("session_levels: on-demand calibration of %s for %s failed: %s",
                        ticker, session_date, exc)
@@ -600,7 +640,7 @@ def summarize_session_levels(
         if _has_no_level_param_rows(level_params):
             level_params = _calibrate_on_demand(ticker, session_date, level_params)
     premarket = _session_premarket(ticker, session_date)
-    basis = _live_level_basis(ticker, session_date)
+    basis = _live_level_basis(ticker, session_date, as_of=as_of if isinstance(as_of, datetime) else None)
     if basis is not None:
         sl = SessionLevels.from_basis(basis, params=level_params)
         if premarket is not None:
@@ -1691,7 +1731,15 @@ def summarize_catalysts(
 
     All four merged, deduped by (kind, date, name), sorted by date,
     capped at 8 entries (was 5 — news + SEC need more headroom).
+
+    When `as_of` is an instant (a datetime; FEAT-REPLAY-001 D8), the news
+    window ends at the instant itself, not the instant plus 23 hours 59
+    minutes, and an 8-K dated the instant's Eastern session day is left out
+    (sec_filings holds a date and no time, so it cannot be placed before or
+    after the instant). With `as_of` None or a date, every statement and
+    parameter is as before.
     """
+    instant = as_of if isinstance(as_of, datetime) else None
     today = as_of or datetime.now(timezone.utc).date()
     end = today + timedelta(days=lookahead_days)
     news_start = today - timedelta(days=news_lookback_days)
@@ -1720,36 +1768,49 @@ def summarize_catalysts(
 
     # Catalyst-tagged news. Topics are stored as TEXT[] of AV's
     # snake_case slugs. Filter to high-conviction articles only.
+    news_end = (
+        "  AND published_ts < CAST(:as_of AS timestamptz) " if instant is not None
+        else "  AND published_ts <= CAST(:end AS timestamptz) + INTERVAL '23 hours 59 minutes' "
+    )
     news_sql = (
         "SELECT published_ts, title, topics, relevance_score, "
         "       overall_sentiment_score, overall_sentiment_label "
         "FROM news_sentiment "
         "WHERE ticker = :ticker "
         "  AND published_ts >= CAST(:start AS timestamptz) "
-        "  AND published_ts <= CAST(:end AS timestamptz) + INTERVAL '23 hours 59 minutes' "
+        + news_end +
         "  AND relevance_score >= 0.7 "
         "  AND topics && ARRAY['mergers_and_acquisitions','earnings','ipo','economy_monetary']::TEXT[] "
         "ORDER BY published_ts DESC LIMIT 6"
     )
-    news_df = _query(
-        news_sql,
-        {"ticker": ticker.upper(), "start": str(news_start), "end": str(today)},
-    )
+    news_params = {"ticker": ticker.upper(), "start": str(news_start)}
+    if instant is not None:
+        news_params["as_of"] = instant
+    else:
+        news_params["end"] = str(today)
+    news_df = _query(news_sql, news_params)
 
+    sec_end = (
+        "  AND filing_date < CAST(:session AS date) " if instant is not None
+        else "  AND filing_date <= CAST(:end AS date) "
+    )
     sec_sql = (
         "SELECT filing_date, form, items "
         "FROM sec_filings "
         "WHERE ticker = :ticker "
         "  AND form = '8-K' "
         "  AND filing_date >= CAST(:start AS date) "
-        "  AND filing_date <= CAST(:end AS date) "
+        + sec_end +
         "  AND items && ARRAY['1.01','2.01','5.02','7.01','8.01']::TEXT[] "
         "ORDER BY filing_date DESC LIMIT 5"
     )
-    sec_df = _query(
-        sec_sql,
-        {"ticker": ticker.upper(), "start": str(sec_start), "end": str(today)},
-    )
+    sec_params = {"ticker": ticker.upper(), "start": str(sec_start)}
+    if instant is not None:
+        from lib.eastern_time import market_date  # noqa: PLC0415
+        sec_params["session"] = str(market_date(instant))
+    else:
+        sec_params["end"] = str(today)
+    sec_df = _query(sec_sql, sec_params)
 
     out: list[dict] = []
     if econ_df is not None and not econ_df.empty:
@@ -1973,12 +2034,18 @@ def summarize_news_sentiment(
 
 
 def retrieve_similar_journal(
-    ticker: str, query_embedding: list[float], k: int = 5
+    ticker: str, query_embedding: list[float], k: int = 5, *,
+    as_of: Optional[datetime] = None,
 ) -> list[JournalRef]:
     """Find journal entries whose embedding is closest to the query.
 
     Uses pgvector cosine distance (`<=>`). Returns `JournalRef` objects
     (not raw rows) so downstream agents receive typed data.
+
+    With `as_of` (an instant; FEAT-REPLAY-001 D8) only entries whose exit_ts
+    and created_at are before it are read: a replay of a morning must not
+    learn the return_pct of a trade closed after it. Without it the statement
+    is as before.
     """
     if not query_embedding or len(query_embedding) == 0:
         return []
@@ -1998,10 +2065,15 @@ def retrieve_similar_journal(
         # the GLOBAL insights reflection — only owner-less (legacy/system) rows
         # feed the cross-user memory. Per-user insights are a separate follow-up.
         "WHERE embedding IS NOT NULL AND ticker = :ticker AND user_email IS NULL "
-        "ORDER BY embedding <=> CAST(:vec AS vector) ASC "
+        + ("AND exit_ts < CAST(:as_of AS timestamptz) "
+           "AND created_at < CAST(:as_of AS timestamptz) " if as_of is not None else "")
+        + "ORDER BY embedding <=> CAST(:vec AS vector) ASC "
         "LIMIT :k"
     )
-    df = _query_strict(sql, {"vec": vec_literal, "ticker": ticker.upper(), "k": k})
+    params = {"vec": vec_literal, "ticker": ticker.upper(), "k": k}
+    if as_of is not None:
+        params["as_of"] = as_of
+    df = _query_strict(sql, params)
     if df.empty:
         return []
     out: list[JournalRef] = []
@@ -2079,6 +2151,8 @@ def build_context_bundle(
         "catalysts": lambda: summarize_catalysts(ticker, as_of),
         "sentiment": lambda: summarize_news_sentiment(ticker, as_of),
     }
+    from gcp.replay_store import ReplayConfigError, ReplayRowMissing, ReplayWriteRefused
+
     failed: list[str] = []
     failed_reasons: dict[str, str] = {}
     for name, fn in sections.items():
@@ -2093,7 +2167,10 @@ def build_context_bundle(
                 reason = result.get("reason")
                 if isinstance(reason, str) and reason:
                     failed_reasons[name] = reason
-        except (LevelParamsUnavailable, LevelRuleVersionUnknown):
+        except (LevelParamsUnavailable, LevelRuleVersionUnknown,
+                ReplayWriteRefused, ReplayRowMissing, ReplayConfigError):
+            # A replay run's refused write, missing row or bad setting is the
+            # run's failure, never a degraded section (FEAT-REPLAY-001).
             # INTERNAL (CLAUDE.md 3.7): the parameter tables cannot be read,
             # or the session's level_basis names a rule version this image
             # does not know or cannot read. Not a degraded section, which

@@ -144,3 +144,105 @@ def test_a_failed_on_demand_run_keeps_params_unavailable(world, caplog):
     sl = SessionLevels.from_basis(out["level_basis"])
     assert sl.long.reason == "params_unavailable" and sl.short.reason == "params_unavailable"
     assert "on-demand calibration of NEWT" in caplog.text
+
+
+# -- under a replay run (FEAT-REPLAY-001) --------------------------------------
+# The job's real engine writer on a fenced connection (gcp.database's engine
+# over a recording driver, tests.gcp.replay_fixtures.RecordingDb): the
+# calibration's INSERT INTO ticker_level_params is outside schema replay.
+
+REAL_ENGINE_WRITER = job._engine_writer  # the world fixture patches it
+
+
+@pytest.fixture
+def fenced(world, monkeypatch):
+    """`world` under replay run wk-calib, with the real engine writer and a
+    count of every refusal the fence raised, a swallowed one included."""
+    from gcp import replay_store
+    from tests.gcp.replay_fixtures import RecordingDb
+
+    monkeypatch.setattr(job, "_engine_writer", REAL_ENGINE_WRITER)
+    refused = []
+    real_check = replay_store._check
+
+    def check(sql, temps, where):
+        try:
+            return real_check(sql, temps, where)
+        except replay_store.ReplayWriteRefused as exc:
+            refused.append(exc)
+            raise
+
+    monkeypatch.setattr(replay_store, "_check", check)
+    db = RecordingDb()
+    db.install(monkeypatch)
+    with replay_store.run_context("wk-calib"):
+        world.update(db=db, refused=refused)
+        yield world
+
+
+def test_under_a_run_the_on_demand_calibration_is_refused_before_it_runs(fenced, monkeypatch):
+    from gcp.replay_store import ReplayWriteRefused
+    import lib.level_calibration as calibration
+
+    called = []
+    real = calibration.calibrate_ticker
+    monkeypatch.setattr(calibration, "calibrate_ticker",
+                        lambda *a, **k: called.append(a) or real(*a, **k))
+    sentinel = object()
+    with pytest.raises(ReplayWriteRefused) as caught:
+        summarizers._calibrate_on_demand(NEW, SESSION, sentinel)
+    assert caught.value.targets == ("ticker_level_params",)
+    assert called == [] and fenced["db"].driver_log == []
+    assert fenced["writes"] == [] and _rows(fenced["pdb"]).empty
+
+
+def test_under_a_run_the_insight_levels_read_fails_on_the_calibration(fenced):
+    from gcp.replay_store import ReplayWriteRefused
+
+    with pytest.raises(ReplayWriteRefused):
+        summarizers.summarize_session_levels(NEW, as_of=SESSION, loader=fenced["loader"])
+    assert fenced["db"].driver_log == [] and _rows(fenced["pdb"]).empty
+
+
+def test_under_a_run_the_job_re_raises_the_refused_write(fenced):
+    from gcp.replay_store import ReplayWriteRefused
+    from lib.level_calibration import calibrate_ticker
+
+    with pytest.raises(ReplayWriteRefused) as caught:
+        calibrate_ticker(NEW, SESSION, query=summarizers._query_strict)
+    assert "ticker_level_params" in caught.value.targets
+    assert len(fenced["refused"]) == 1 and fenced["refused"][0] is caught.value
+    assert not [s for s in fenced["db"].driver_log if "ticker_level_params" in s]
+    assert _rows(fenced["pdb"]).empty
+
+
+def test_under_a_run_the_job_stops_at_the_first_refused_ticker(fenced):
+    from gcp.replay_store import ReplayWriteRefused
+
+    seen = []
+    policy = job.read_policy_rows(summarizers._query_strict, pd.Timestamp(SESSION))
+
+    def query(sql, params=None):
+        seen.append((params or {}).get("ticker"))
+        return summarizers._query_strict(sql, params)
+
+    with pytest.raises(ReplayWriteRefused):
+        job.run([NEW, "LATER"], [pd.Timestamp(SESSION)], query=query,
+                write=job._engine_writer(), policy_rows=policy, source="on_demand")
+    assert "LATER" not in seen
+
+
+def test_under_a_run_an_engine_from_before_the_run_ends_the_job(world, monkeypatch):
+    import gcp.database as database
+    from gcp import replay_store
+    from tests.gcp.replay_fixtures import RecordingDb
+
+    monkeypatch.setattr(job, "_engine_writer", REAL_ENGINE_WRITER)
+    RecordingDb().install(monkeypatch)
+    with database.get_engine().connect():
+        pass  # a pooled connection made before the run, so never fenced
+    policy = job.read_policy_rows(summarizers._query_strict, pd.Timestamp(SESSION))
+    with replay_store.run_context("wk-calib"):
+        with pytest.raises(replay_store.ReplayConfigError):
+            job.run([NEW], [pd.Timestamp(SESSION)], query=summarizers._query_strict,
+                    write=job._engine_writer(), policy_rows=policy, source="on_demand")

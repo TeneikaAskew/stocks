@@ -58,6 +58,7 @@ from lib.strat_levels import (  # noqa: E402
     ATR_COLUMNS, POLICY_ATR_BASIS, LevelParamsUnavailable, entry_buffer_key, policy_atr_basis,
     policy_in_force,
 )
+from gcp.replay_store import ReplayConfigError, ReplayWriteRefused  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -397,6 +398,10 @@ def run(tickers: List[str], effective_dates: List[date], *, query: QueryFn, writ
                                 ticker, part[0].date(), part[-1].date(),
                                 start + len(part), len(dates))
         except Exception as exc:  # noqa: BLE001 — logged, ticker skipped, run exits non-zero
+            if isinstance(exc, (ReplayWriteRefused, ReplayConfigError)):
+                # A replay run's refused write or misbuilt engine ends the
+                # run; it is never one more skipped ticker (FEAT-REPLAY-001).
+                raise
             logger.error("calibrate-level-params: %s failed, skipped (%d rows written before "
                          "the failure stay): %s", ticker, written, exc)
             res.rows_written += written

@@ -75,6 +75,55 @@ def test_upsert_dataframe_on_refuses_naive_intraday_ts():
     assert conn.statements == []
 
 
+@pytest.mark.parametrize("helper", ["upsert_dataframe", "upsert_dataframe_on"])
+def test_a_replay_run_writes_only_the_replay_schema(monkeypatch, helper):
+    """The fence of tests/gcp/test_replay_store.py, for both upserts: with
+    REPLAY_RUN_ID set, a live table is refused before anything is reflected or
+    sent, and a replay table is written."""
+    from gcp.replay_store import ReplayWriteRefused
+
+    conn = _CallerOwnedConnection()
+    reflected = []
+
+    class _Engine:
+        @contextmanager
+        def begin(self):
+            yield conn
+
+    engine = _Engine()
+
+    def reflect(bind, table):
+        reflected.append((bind, table))
+        schema, name = db._split_table(table)
+        return sqlalchemy.Table(
+            name, sqlalchemy.MetaData(),
+            sqlalchemy.Column("ticker", sqlalchemy.String),
+            sqlalchemy.Column("snapshot_date", sqlalchemy.Date),
+            sqlalchemy.Column("total_vex", sqlalchemy.Float),
+            schema=schema,
+        )
+
+    monkeypatch.setenv("REPLAY_RUN_ID", "wk-test")
+    monkeypatch.setattr(db, "_REFLECTED_TABLES", {})
+    monkeypatch.setattr(db, "_reflect_table", reflect)
+    monkeypatch.setattr(db, "get_engine", lambda: engine)
+    leading = (conn,) if helper == "upsert_dataframe_on" else ()
+
+    def write(table):
+        return getattr(db, helper)(*leading, _rows(), table, ["ticker", "snapshot_date"])
+
+    with pytest.raises(ReplayWriteRefused) as caught:
+        write("daily_vex")
+    assert caught.value.where == helper
+    assert caught.value.targets == ("daily_vex",)
+    assert conn.statements == [] and reflected == []
+
+    assert write("replay.daily_vex") == 3
+    assert [str(s.table) for s in conn.statements] == ["replay.daily_vex"]
+    bind = conn if helper == "upsert_dataframe_on" else engine
+    assert reflected == [(bind, "replay.daily_vex")]
+
+
 def test_upsert_dataframe_still_commits_per_chunk(daily_vex, monkeypatch):
     transactions = []
 

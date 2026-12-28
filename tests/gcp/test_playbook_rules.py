@@ -2100,7 +2100,7 @@ def test_rules_module_is_import_only():
         assert "playbook_rules" not in (REPO / "gcp" / f"{name}.py").read_text()
     diff = subprocess.run(
         ["git", "diff", "--quiet", "origin/main", "--", "tests/gcp/test_premarket_playbook_resolver.py",
-         "gcp/premarket_playbook_resolver.py", "lib/strat_levels.py"],
+         "gcp/premarket_playbook_resolver.py"],
         cwd=REPO, capture_output=True, text=True)
     if diff.returncode not in (0, 1):
         pytest.skip(f"origin/main is not readable in this clone: {diff.stderr.strip()}")

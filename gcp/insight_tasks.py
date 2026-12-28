@@ -141,7 +141,17 @@ def enqueue_insight_task(
     to run the work another way: `UNKNOWN` means a child may already be
     running it, and acting on that as if it were a failure is how one
     run_id ends up executing twice.
+
+    Under a replay run (REPLAY_RUN_ID, FEAT-REPLAY-001) it refuses with
+    ReplayConfigError: a child is the live job's container, which would
+    write outside this process's write fence (#2077 gap 1).
     """
+    from gcp.replay_store import ReplayConfigError, current_run  # noqa: PLC0415
+
+    run = current_run()
+    if run is not None:
+        raise ReplayConfigError(
+            f"replay run {run!r}: the insight runs in process, never as an enqueued child")
     try:
         from google.cloud import tasks_v2  # type: ignore
         from google.api_core import exceptions as gexc  # type: ignore

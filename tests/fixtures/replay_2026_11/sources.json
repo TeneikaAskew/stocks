@@ -1,0 +1,42 @@
+{
+ "branch": "spike/fullpull-replay-experiment-2026-11-17",
+ "built_from": {
+  "IWM_2026-11-13.json.gz": "fresh/IWM_2026-11.csv, Eastern date 2026-11-13, vendor naive Eastern stamps",
+  "IWM_2026-11-16.json.gz": "fresh/IWM_2026-11.csv, Eastern date 2026-11-16, vendor naive Eastern stamps",
+  "QQQ_2026-11-13.json.gz": "fresh/QQQ_2026-11.csv, Eastern date 2026-11-13, vendor naive Eastern stamps",
+  "QQQ_2026-11-16.json.gz": "fresh/QQQ_2026-11.csv, Eastern date 2026-11-16, vendor naive Eastern stamps",
+  "SPY_2026-11-13.json.gz": "fresh/SPY_2026-11.csv, Eastern date 2026-11-13, vendor naive Eastern stamps",
+  "SPY_2026-11-16.json.gz": "fresh/SPY_2026-11.csv, Eastern date 2026-11-16, vendor naive Eastern stamps",
+  "daily_rows.json": "stored/ref_result_001.csv, dates 2026-11-12, 2026-11-13, 2026-11-16",
+  "published.json": "stored/ref_result_002.csv, latest scheduled or live row before 09:30 ET"
+ },
+ "commit": "8f237f9d29f0eb8a9a49b6a7d7eb2884bde44f1a",
+ "committed_files": {
+  "IWM_2026-11-13.json.gz": "92d649708fdafd567cdfec15244d6772d959f4375de8717aa2d66f2005258677",
+  "IWM_2026-11-16.json.gz": "0278be6d65562023ff7d2a310dd9ebbf933ceb4e7c571fd8564d666fc82a6a2b",
+  "QQQ_2026-11-13.json.gz": "fc20f18a90fed18f5d194146628a1989b84c36f1540d15117810510a8b364494",
+  "QQQ_2026-11-16.json.gz": "02745e654eae90530cc2c5101017d90d8e1301bee78ae73d769fd0f73e4f0a31",
+  "SPY_2026-11-13.json.gz": "9f33a129083599debcd83cc6bf927bdb42de4da4078fbb7de2189b0d2cb12536",
+  "SPY_2026-11-16.json.gz": "14f16bd22aa2918e72375192f2bf3bf0c96ef0fad6f40cfc29dd0ed05c0bab40",
+  "daily_rows.json": "a59042ae3f7a427d6daaf1251b9df8440936074ddba73ade6e4afdd6a0d4a1f7",
+  "published.json": "42d9ce70f80306992e4d181f0f1d5d38a58304401eed0d23deacac9369d2bfc7"
+ },
+ "executions": {
+  "bars": "db-query-gdxsf",
+  "daily_rows": "db-query-fhjzq",
+  "history_rows": "db-query-fhjzq",
+  "pull_requested_at": {
+   "IWM": "2026-11-17T12:20:37.742033+00:00",
+   "QQQ": "2026-11-17T12:20:35.857678+00:00",
+   "SPY": "2026-11-17T12:20:33.944869+00:00"
+  }
+ },
+ "source_files": {
+  "fresh/IWM_2026-11.csv": "fa3150aa7d2e70eee48ab9b833b1db49fcaa2c9754650fc3e33cab987be2eaf1",
+  "fresh/QQQ_2026-11.csv": "fcaa294dbed4b893e1b70149a6bf265c1d63dc085b3ea0a68edbf6544545c37a",
+  "fresh/SPY_2026-11.csv": "83907446e6d2c003cb0073ce1f60dfe616aa61daea456ebb67e5453eee20e4a8",
+  "fresh/pull_2026-11.json": "f3124e36ace3e91bcbf6c60a6898817043b2b9aa89fa9663de8eec6ec6aa8a1b",
+  "stored/ref_result_001.csv": "2834159248e8b499c8b09ac2d3696fff500bb7fa0cf099e46d88310e0481b52b",
+  "stored/ref_result_002.csv": "1fa4b8b18cf5076a9bf3cf057d1adb95f3a5db5e5fcb4e449791c91d014002b0"
+ }
+}
