@@ -569,3 +569,23 @@ def test_compute_earnings_reactions_declares_its_sizing_on_both_branches(tmp_pat
     for a in created + both:
         assert (_flag(a, "--task-timeout"), _flag(a, "--max-retries"), _flag(a, "--memory"),
                 _flag(a, "--cpu")) == ("19800", "0", "2Gi", "1"), a
+
+
+def test_earnings_sunday_chain_declares_its_sizing_on_both_branches(tmp_path):
+    """The chain job (spec C r2 Design 4, Deploy): 512Mi, 1 CPU, no retry, an
+    18,000 s timeout and its own project and region on both branches, no
+    database secret, and deployed with the fetchers."""
+    created = _run_deploy_fn(tmp_path / "create", "deploy_earnings_sunday_chain")
+    assert [a[2:4] for a in created] == [["create", "earnings-sunday-chain"]]
+    both = _run_deploy_fn(tmp_path / "update", "deploy_earnings_sunday_chain",
+                          STUB_FAIL_RUN_CREATE="1")
+    assert [a[2:4] for a in both] == [["create", "earnings-sunday-chain"],
+                                      ["update", "earnings-sunday-chain"]]
+    for a in created + both:
+        assert (_flag(a, "--memory"), _flag(a, "--cpu"), _flag(a, "--max-retries"),
+                _flag(a, "--task-timeout"), _flag(a, "--service-account"), _flag(a, "--command"),
+                _flag(a, "--set-env-vars")) == (
+            "512Mi", "1", "0", "18000", "sa@proj.iam.gserviceaccount.com",
+            "python,-m,gcp.earnings_sunday_chain", "GCP_PROJECT=proj,GCP_REGION=us-east1"), a
+        assert not any(x.startswith("--set-secrets") for x in a), a
+    assert "earnings-sunday-chain" in _created_by(_closure({"deploy_fetchers"}))

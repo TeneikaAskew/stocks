@@ -3033,6 +3033,40 @@ deploy_compute_earnings_reactions() {
         --quiet
 }
 
+deploy_earnings_sunday_chain() {
+    echo "Deploying earnings-sunday-chain job..."
+    # FEAT-DEPLOY-001 spec C r2 Design 4: fired by the earnings-sunday-chain
+    # scheduler entry at 19:30 ET Sunday, it starts compute-earnings-reactions
+    # and then earnings-long-watchlist, refresh-earnings-views, earnings-sweep
+    # (--options-insights) and premarket-brief, each after the one before has
+    # completed and not before its old cron time (gcp/earnings_sunday_chain.py).
+    # Capacity: 5 run_job calls a Sunday and one operation poll every 30 s
+    # while an execution runs; on time it runs 19:30 to about 21:02, mostly
+    # waiting for the not-before times. 18,000 s covers the worst case: the
+    # reaction wait (at most 10,800 s, to 22:30), the four readers' waits
+    # (their task timeouts plus 300 s each, 6,600 s) and five 30 s polls of
+    # slack, 17,550 s. About $0.11 a run at 1 vCPU and 0.5 GiB, $0.46 a month.
+    # It reads no database and no secret: GCP_PROJECT and GCP_REGION only,
+    # and trading-runner@ holds roles/run.developer (run.jobs.runWithOverrides,
+    # run.executions.get, run.operations.get), so no IAM change.
+    gcloud run jobs create earnings-sunday-chain \
+        --image "${IMAGE_REF:?build_image has not run in this invocation}" --region "${REGION}" \
+        --memory 512Mi --cpu 1 --max-retries 0 \
+        --task-timeout 18000 \
+        --service-account "${SA_EMAIL}" \
+        --command "python,-m,gcp.earnings_sunday_chain" \
+        --set-env-vars "GCP_PROJECT=${PROJECT_ID},GCP_REGION=${REGION}" \
+        --quiet 2>/dev/null || \
+    gcloud run jobs update earnings-sunday-chain \
+        --image "${IMAGE_REF:?build_image has not run in this invocation}" --region "${REGION}" \
+        --memory 512Mi --cpu 1 --max-retries 0 \
+        --task-timeout 18000 \
+        --service-account "${SA_EMAIL}" \
+        --command "python,-m,gcp.earnings_sunday_chain" \
+        --set-env-vars "GCP_PROJECT=${PROJECT_ID},GCP_REGION=${REGION}" \
+        --quiet
+}
+
 
 # ── refresh-earnings-views (frontend data prep, 2026-06-02) ───────────────────
 # Two modes via --args="--mode=weekly" or --args="--mode=daily":
@@ -3226,6 +3260,7 @@ deploy_fetchers() {
     deploy_fetch_earnings_calendar
     deploy_fetch_earnings_history
     deploy_compute_earnings_reactions
+    deploy_earnings_sunday_chain
     deploy_fetch_premarket_refresh
     deploy_fetch_sec_filings
     deploy_fetch_insider_transactions
