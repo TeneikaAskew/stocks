@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -128,13 +129,20 @@ def sources() -> dict:
 # its production path; the connection the engine makes is the replay store's
 # fence around the fake, exactly as gcp.database builds it under a run.
 
-_SESSION_ANSWERS = (
-    ('pg_catalog.version()', ['version'], [('PostgreSQL 16.0 on x86_64-pc-linux-gnu',)]),
-    ('current_schema()', ['current_schema'], [('public',)]),
-    ('show standard_conforming_strings', ['standard_conforming_strings'], [('on',)]),
-    ('show transaction isolation level', ['transaction_isolation'], [('read committed',)]),
-    ("current_setting('transaction_isolation')", ['current_setting'], [('read committed',)]),
-)
+# The dialect's own session statements, each a whole statement (lower case,
+# spaces collapsed): a read that only contains one of these texts is the
+# test's to answer.
+_SESSION_ANSWERS = {
+    'select pg_catalog.version()': (['version'], [('PostgreSQL 16.0 on x86_64-pc-linux-gnu',)]),
+    'select current_schema()': (['current_schema'], [('public',)]),
+    'show standard_conforming_strings': (['standard_conforming_strings'], [('on',)]),
+    'show transaction isolation level': (['transaction_isolation'], [('read committed',)]),
+    "select current_setting('transaction_isolation')": (['current_setting'], [('read committed',)]),
+}
+
+
+def _session_answer(sql: str):
+    return _SESSION_ANSWERS.get(' '.join(sql.lower().split()).rstrip(';').rstrip())
 
 
 class FakeCursor:
@@ -232,9 +240,9 @@ class RecordingDb:
 
     def answer(self, sql, params):
         low = ' '.join(sql.lower().split())
-        for needle, columns, rows in _SESSION_ANSWERS:
-            if needle in low:
-                return columns, rows
+        session = _session_answer(sql)
+        if session is not None:
+            return session
         if low.startswith(('select', 'with', '(select')):
             for needle, fn in self.routes:
                 if needle.lower() in low:
@@ -432,7 +440,15 @@ def schema_columns(table: str) -> list:
     return [(name, _sa_type(kind)) for name, kind in declared.items()]
 
 
-_CATALOG_LOOKUP = 'SELECT pg_catalog.pg_class.relname'
+# pandas.read_sql's has_table lookup, as SQLAlchemy's PostgreSQL dialect
+# writes it, matched as a whole statement (spaces collapsed).
+_CATALOG_LOOKUP = re.compile(
+    r'SELECT pg_catalog\.pg_class\.relname FROM pg_catalog\.pg_class JOIN pg_catalog\.pg_namespace '
+    r'ON pg_catalog\.pg_namespace\.oid = pg_catalog\.pg_class\.relnamespace '
+    r'WHERE pg_catalog\.pg_class\.relname IN \(__\[POSTCOMPILE_table_names\]\) '
+    r'AND pg_catalog\.pg_class\.relkind = ANY \(ARRAY\[[^\]]*\]\) '
+    r'AND pg_catalog\.pg_table_is_visible\(pg_catalog\.pg_class\.oid\) '
+    r'AND pg_catalog\.pg_namespace\.nspname != %s::VARCHAR')
 
 
 class _DriverCursor(FakeCursor):
@@ -463,8 +479,10 @@ class DriverDb:
     the bound values, on a raw cursor the driver's text and parameters. It
     returns a DataFrame, a (columns, rows) pair, or None (no result set). It
     is called for an executemany too, with the rows, and its answer is not
-    used. pandas' table lookup before each read is answered here (no table
-    of that name) and the pool's pre-ping too; both are only recorded.
+    used. Three kinds of statement, each matched as a whole statement, are
+    answered here and only recorded: the dialect's session statements on a
+    new connection, the pool's pre-ping, and pandas' table lookup before
+    each read (no table of that name).
 
     The record:
       statements       (channel, sql as written, params) of every statement
@@ -494,6 +512,7 @@ class DriverDb:
         self.rollbacks = 0
         self.catalog_lookups = 0
         self.pings = 0
+        self.session_statements = 0
         self._pending = threading.local()
 
     # what the fake driver asks
@@ -505,16 +524,16 @@ class DriverDb:
         return sql, params
 
     def answer(self, sql, params, channel='engine'):
-        low = ' '.join(sql.lower().split())
-        for needle, columns, rows in _SESSION_ANSWERS:
-            if needle in low:
-                return columns, rows
         written, named = self._written(sql, params)
         self.statements.append((channel, written, named))
+        session = _session_answer(written)
+        if session is not None:
+            self.session_statements += 1   # the dialect's, on a new connection
+            return session
         if written.strip() in (';', 'SELECT 1', 'select 1'):
             self.pings += 1   # the pool's pre-ping on a checkout
             return None, []
-        if written.lstrip().startswith(_CATALOG_LOOKUP):
+        if _CATALOG_LOOKUP.fullmatch(' '.join(written.split())):
             # pandas.read_sql asks whether its text names a table before
             # every read (pandas.io.sql.read_sql, has_table): none does.
             self.catalog_lookups += 1

@@ -892,3 +892,56 @@ def test_an_engine_built_before_the_run_refuses_its_connections(monkeypatch):
             with engine.connect():
                 pass
     engine.dispose()
+
+
+# -- the recorders below gcp.database (tests/gcp/replay_fixtures) --------------
+# A read is answered by the test and recorded, whatever it names; only the
+# dialect's own session statements, the pool's ping and pandas' table lookup,
+# each matched as a whole statement, are answered by the recorder.
+
+_SESSION_READS = (
+    "SELECT current_schema() AS s, close FROM market_data_daily WHERE ticker = :t",
+    "SELECT pg_catalog.version() AS v, close FROM market_data_daily WHERE ticker = :t",
+    "SELECT current_setting('transaction_isolation') AS i, close FROM market_data_daily "
+    "WHERE ticker = :t",
+    "SELECT pg_catalog.pg_class.relname, close FROM pg_catalog.pg_class, market_data_daily "
+    "WHERE ticker = :t",
+)
+
+
+@pytest.mark.parametrize('sql', _SESSION_READS)
+def test_the_driver_recorder_answers_and_records_every_read(monkeypatch, sql):
+    import pandas as pd
+
+    import gcp.database as database
+    from tests.gcp import replay_fixtures as fx
+
+    monkeypatch.delenv('REPLAY_RUN_ID', raising=False)
+    seen = []
+
+    def answer(text, params, channel):
+        seen.append(text)
+        return pd.DataFrame({'answer': ['the test'], 'close': [1.0]})
+    db = fx.DriverDb(answer=answer).install(monkeypatch)
+    frame = database.query_to_dataframe_strict(sql, {'t': 'SPY'})
+    assert list(frame['answer']) == ['the test']
+    assert seen == [sql]
+    assert sql in db.texts
+    # the dialect's own session statements are recorded too
+    for session in ('select pg_catalog.version()', 'select current_schema()',
+                    'show transaction isolation level', 'show standard_conforming_strings'):
+        assert session in db.texts, session
+
+
+@pytest.mark.parametrize('sql', _SESSION_READS[:3])
+def test_the_route_recorder_answers_a_read_from_its_route(monkeypatch, sql):
+    import gcp.database as database
+    from tests.gcp import replay_fixtures as fx
+
+    monkeypatch.delenv('REPLAY_RUN_ID', raising=False)
+    db = fx.RecordingDb(routes=[('FROM market_data_daily', lambda s, p: (['answer', 'close'],
+                                                                       [('the test', 1.0)]))])
+    db.install(monkeypatch)
+    frame = database.query_to_dataframe_strict(sql, {'t': 'SPY'})
+    assert list(frame['answer']) == ['the test']
+    assert any('FROM market_data_daily' in s for s in db.driver_log)
