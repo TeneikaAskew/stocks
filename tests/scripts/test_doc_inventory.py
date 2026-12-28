@@ -260,21 +260,27 @@ def test_reconcile_against_snapshot_reports_the_known_deltas():
     assert "p2-build-gamma-levels" not in rec["jobs_live_only"]
     assert "compute-spx-greeks-backfill" in rec["jobs_repo_only"]
     # signal-quality-report-hourly was retired by #1005 and its paused live
-    # entry deleted on 2026-09-07, so schedulers reconcile exactly — except
-    # earnings-sweep-sunday, added 2026-09-14 (issue #1091: the watchlist's
-    # 14-day freshness gate assumed a weekly winners refresh nothing
-    # scheduled). Repo-only until `./gcp/deploy.sh schedulers` runs against
-    # the project; drop it from this list once a fresher snapshot carries it.
+    # entry deleted on 2026-09-07.
     # evaluate-ew-strikes-daily and its job were retired from deploy.sh on
     # 2026-11-01 (FEAT-DEPLOY-001, EarningsWhispers retirement); the 2026-09-07
     # snapshot still carries both, so they read live-only until the separately
     # authorized deletion runs and a fresher snapshot is taken.
+    # Spec C (FEAT-DEPLOY-001, earnings reactions timeout r2): the five Sunday
+    # entries earnings-sunday-chain replaces and the two weekday entries
+    # retire-weekday-earnings deletes are live in the 2026-09-07 snapshot and
+    # no longer declared, so they read live-only until the owner's close-out
+    # and a fresher snapshot (earnings-sweep-sunday, added 2026-09-14, was
+    # never in that snapshot and is no longer declared); the chain's entry is
+    # repo-only until the owner's deploy.
     # Both late premarket entries are repo-only until the owner's deploy and a
     # fresher snapshot (FEAT-DEPLOY-001, late premarket run).
     assert rec["schedulers_paused"] == []
-    assert rec["schedulers_live_only"] == ["evaluate-ew-strikes-daily"]
+    assert rec["schedulers_live_only"] == [
+        "daily-earnings-refresh-history", "daily-earnings-refresh-reactions",
+        "earnings-long-watchlist-sunday", "evaluate-ew-strikes-daily", "premarket-brief-sunday",
+        "refresh-earnings-views-weekly", "weekly-earnings-refresh-reactions"]
     assert "evaluate-ew-strikes" in rec["jobs_live_only"]
-    assert rec["schedulers_repo_only"] == ["earnings-sweep-sunday", "premarket-brief-late", "premarket-refresh-late"]
+    assert rec["schedulers_repo_only"] == ["earnings-sunday-chain", "premarket-brief-late", "premarket-refresh-late"]
     assert rec["schedulers_cron_drift"] == []
     assert rec["counts"]["jobs_live"] == live["counts"]["jobs"]
 
