@@ -305,6 +305,15 @@ class _RecordingConnection:
     def tpc_rollback(self, *a):
         self.log.append(('tpc_rollback', None))
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):   # a driver whose with-block ends the transaction or session
+        self.log.append(('exit', None))
+
+    def reset(self):   # psycopg2: rolls back and discards the session's temporary tables
+        self.log.append(('reset', None))
+
 
 LIVE_TEMP_ROW = "INSERT INTO strat_levels (ticker, as_of, level_name, price) VALUES ('SPY', now(), 'X', 1)"
 
@@ -335,6 +344,28 @@ def test_an_on_commit_drop_temp_name_is_not_held_past_its_transaction(end):
         cur.execute(LIVE_TEMP_ROW)
     assert caught.value.targets == ('strat_levels',)
     assert len(raw.log) == sent
+
+
+@pytest.mark.parametrize('end', ['with_block', 'reset'])
+def test_a_driver_side_end_forgets_the_temp_names(end):
+    """A with-block's exit (psycopg2 commits there, pg8000 closes) and
+    psycopg2's reset() end what the fence tracked: the live name is refused
+    again."""
+    from gcp.replay_store import ReplayWriteRefused, fence
+
+    raw = _RecordingConnection()
+    conn = fence(raw, 'wk-test')
+    if end == 'with_block':
+        with conn:
+            conn.cursor().execute('CREATE TEMP TABLE strat_levels (a int)')
+            conn.cursor().execute(LIVE_TEMP_ROW)
+    else:
+        conn.cursor().execute('CREATE TEMP TABLE strat_levels (a int)')
+        conn.commit()
+        conn.reset()
+    assert ('exit', None) in raw.log or ('reset', None) in raw.log
+    with pytest.raises(ReplayWriteRefused):
+        conn.cursor().execute(LIVE_TEMP_ROW)
 
 
 def test_a_temp_table_lives_with_its_session_and_dies_with_a_rollback():

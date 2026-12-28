@@ -387,3 +387,52 @@ def test_the_fence_on_a_real_driver_connection(db_engine):
         conn.close()
     with db_engine.connect() as c:
         assert c.execute(live).scalar() == before
+
+
+def _psycopg2_fenced():
+    import psycopg2
+
+    from gcp.replay_store import fence
+
+    raw = psycopg2.connect(
+        user=os.environ['DB_USER'], password=os.environ['DB_PASS'], host=os.environ['DB_HOST'],
+        port=int(os.environ.get('DB_PORT', '5432')), dbname=os.environ['DB_NAME'])
+    return fence(raw, 'it-fence')
+
+
+@pytest.mark.parametrize('end', ['with_block', 'reset'])
+def test_a_psycopg2_transaction_or_session_end_forgets_its_temp_names(db_engine, end):
+    """psycopg2 ends a transaction in `with conn:` (its own __exit__ commits)
+    and a session's temporary tables in conn.reset(); after either, the
+    fence refuses the live name again and the live table is untouched."""
+    from gcp.replay_store import ReplayWriteRefused
+
+    row = ("INSERT INTO strat_levels (ticker, as_of, level_name, price) "
+           "VALUES ('SPY', now(), 'FENCE_TEST', 1)")
+    live = sqlalchemy.text("SELECT count(*) FROM public.strat_levels WHERE level_name = 'FENCE_TEST'")
+    with db_engine.connect() as c:
+        before = c.execute(live).scalar()
+    conn = _psycopg2_fenced()
+    try:
+        if end == 'with_block':
+            with conn:
+                cur = conn.cursor()
+                cur.execute('CREATE TEMPORARY TABLE strat_levels (LIKE public.strat_levels '
+                            'INCLUDING DEFAULTS) ON COMMIT DROP')
+                cur.execute(row)   # the temporary table, inside its transaction
+        else:
+            cur = conn.cursor()
+            cur.execute('CREATE TEMPORARY TABLE strat_levels (LIKE public.strat_levels '
+                        'INCLUDING DEFAULTS)')
+            conn.commit()
+            cur.execute(row)       # the committed temporary table, still there
+            conn.commit()
+            conn.reset()           # discards the session's temporary tables
+        with pytest.raises(ReplayWriteRefused) as caught:
+            conn.cursor().execute(row)
+        assert caught.value.targets == ('strat_levels',)
+    finally:
+        conn.rollback()
+        conn.close()
+    with db_engine.connect() as c:
+        assert c.execute(live).scalar() == before

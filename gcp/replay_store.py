@@ -684,6 +684,11 @@ class _FencedConnection:
         self._replay_txn_commit_drop.clear()
         object.__setattr__(self, '_replay_block', False)
 
+    def _replay_forget(self) -> None:
+        """The session's temporary tables are gone (or may be): forget every name."""
+        self._replay_temp.clear()
+        self._replay_end(committed=False)
+
     def commit(self):
         try:
             out = self._replay_conn.commit()
@@ -710,6 +715,15 @@ class _FencedConnection:
         found = getattr(self._replay_conn, name)
         if name in _CURSORLESS:
             return lambda *args, **kwargs: _refuse_cursorless(name, *args, **kwargs)
+        if name == 'reset':
+            # psycopg2's reset() rolls back and discards the session's
+            # temporary tables.
+            def reset(*args, **kwargs):
+                try:
+                    return found(*args, **kwargs)
+                finally:
+                    self._replay_forget()
+            return reset
         return found
 
     def __setattr__(self, name, value):
@@ -719,8 +733,28 @@ class _FencedConnection:
         self._replay_conn.__enter__()
         return self
 
-    def __exit__(self, *exc):
-        return self._replay_conn.__exit__(*exc)
+    def __exit__(self, exc_type, exc, tb):
+        # The driver's own exit runs: psycopg2 commits there (rolls back on
+        # an exception) and keeps the connection, pg8000 closes it. The
+        # fence ends the transaction the same way, or forgets every name.
+        try:
+            out = self._replay_conn.__exit__(exc_type, exc, tb)
+        except BaseException:
+            self._replay_forget()
+            raise
+        if _open_psycopg2(self._replay_conn):
+            self._replay_end(committed=exc_type is None)
+        else:
+            self._replay_forget()
+        return out
+
+
+def _open_psycopg2(conn) -> bool:
+    try:
+        import psycopg2.extensions  # noqa: PLC0415
+    except ImportError:
+        return False
+    return isinstance(conn, psycopg2.extensions.connection) and not conn.closed
 
 
 def fence(conn, run_id: str):
