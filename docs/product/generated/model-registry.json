@@ -441,13 +441,8 @@
   },
   {
    "job": "`fetch-earnings-history`",
-   "scheduler": "`daily-earnings-refresh-history` · `weekly-earnings-refresh-history`",
+   "scheduler": "`weekly-earnings-refresh-history`",
    "why_it_is_not_model_bearing": "Inputs only — Reported EPS / surprise → `earnings_history`. Ingest. A predicate-only import of `EARNINGS_NOT_RETIRED_SQL` from `lib.earnings_reactions` excludes retired calendar sources; it does not call scoring, classification or recommendation functions and does not make this ingest job a model. Its rows are the EPS inputs of `compute-earnings-reactions`, whose `earnings_reactions` rows MODEL-EARN-001 reads."
-  },
-  {
-   "job": "`compute-earnings-reactions`",
-   "scheduler": "`daily-earnings-refresh-reactions` · `weekly-earnings-refresh-reactions`",
-   "why_it_is_not_model_bearing": "Inputs only — derives post-event statistics and source/maturity evidence into existing `earnings_reactions`; no upcoming position decision. Its `lib.earnings_reactions` imports reach clock/calendar, price-basis/native-input qualification and sampled daily closing descriptors, not playability, lean, classifier or recommendation calls. Reproduce with the actual producer import/call sites and `tests/gcp/test_compute_earnings_reactions.py::test_native_pre10_prefix_is_qualified_by_actual_producer_not_short_path`; the separate brief is the native classifier consumer; MODEL-EARN-001 is the model that reads them. No original-PIT or forecast claim"
   },
   {
    "job": "`fetch-economic-events`",
@@ -2400,15 +2395,6 @@
    "serves": "MODEL-GAMMA-001"
   },
   {
-   "cron_america_new_york": "`0 20 * * 0`",
-   "job": "`refresh-earnings-views`",
-   "models": [
-    "MODEL-EARN-001"
-   ],
-   "scheduler": "`refresh-earnings-views-weekly`",
-   "serves": "MODEL-EARN-001"
-  },
-  {
    "cron_america_new_york": "`30 7 * * 1-5`",
    "job": "`refresh-earnings-views`",
    "models": [
@@ -2416,6 +2402,17 @@
    ],
    "scheduler": "`refresh-earnings-views-daily`",
    "serves": "MODEL-EARN-001 (declared via `_schedule_args`)"
+  },
+  {
+   "cron_america_new_york": "`30 19 * * 0`",
+   "job": "`earnings-sunday-chain`",
+   "models": [
+    "MODEL-BRIEF-001",
+    "MODEL-EARN-001",
+    "MODEL-WATCH-001"
+   ],
+   "scheduler": "`earnings-sunday-chain`",
+   "serves": "MODEL-EARN-001, MODEL-WATCH-001 and MODEL-BRIEF-001: starts, each after the one before has completed and not before its time, `compute-earnings-reactions` (19:30), `earnings-long-watchlist` (19:45, MODEL-WATCH-001), `refresh-earnings-views` in its default `--mode=weekly` (20:00, MODEL-EARN-001), `earnings-sweep --options-insights` (20:30, MODEL-EARN-001, writes `earnings_calibration`) and `premarket-brief` (21:00, MODEL-BRIEF-001, the Sunday weekly brief); `gcp/earnings_sunday_chain.py`"
   },
   {
    "cron_america_new_york": "`15 21 * * 1-5`",
@@ -2438,19 +2435,6 @@
    ],
    "scheduler": "`premarket-brief-daily`",
    "serves": "MODEL-BRIEF-001 — and the MODEL-IND-001 / MODEL-STRAT-001 / MODEL-LEVEL-001 / mean-reversion condition helpers it imports at `gcp/premarket_brief.py:25-28`, plus MODEL-EARN-001 at `:615`. Also a second live LLM path: `lib.agents.summarizers` (`:131`), `lib.agents.trade_planner` (`:1416`) and, via `gcp/brief_explanations.py:114-115`, `lib.agents.llm_client`"
-  },
-  {
-   "cron_america_new_york": "`0 21 * * 0`",
-   "job": "`premarket-brief`",
-   "models": [
-    "MODEL-BRIEF-001",
-    "MODEL-EARN-001",
-    "MODEL-IND-001",
-    "MODEL-LEVEL-001",
-    "MODEL-STRAT-001"
-   ],
-   "scheduler": "`premarket-brief-sunday`",
-   "serves": "MODEL-BRIEF-001: the same job, weekend refresh"
   },
   {
    "cron_america_new_york": "`20 9 * * 1-5`",
@@ -2504,15 +2488,6 @@
    "serves": "MODEL-MOM-001 / MODEL-MR-001 / MODEL-IND-001 replayed over history — `MarketAnalyzer` (`scripts/run_historical_signals.py:40`), `lib.signals.generate_signals` (`:366`). The producer of `historical_signals`"
   },
   {
-   "cron_america_new_york": "`30 20 * * 0`",
-   "job": "`earnings-sweep`",
-   "models": [
-    "MODEL-EARN-001"
-   ],
-   "scheduler": "`earnings-sweep-sunday`",
-   "serves": "MODEL-EARN-001 — writes `earnings_calibration`; applying is the default (`--no-apply` opts out). Declared in `gcp/deploy.sh:4707`, absent from the live fleet — confirmed 2026-09-18 against `gcloud scheduler jobs list`, and pinned by `tests/scripts/test_doc_inventory.py:235`"
-  },
-  {
    "cron_america_new_york": "`35 8 * * 1-5`",
    "job": "`earnings-reactions-brief`",
    "models": [
@@ -2529,15 +2504,6 @@
    ],
    "scheduler": "`phase6-playbook-daily`",
    "serves": "MODEL-PLAY-001 — per-ticker entry cards, `\"IF ALL CONFIRMED -> {direction} ENTRY\"` (`scripts/analysis/phase6_playbook.py:305`), upserted to `playbook_cards` and served by `/api/playbook`. Registered 2026-09-18; it was the deliberate exclusion quoted above"
-  },
-  {
-   "cron_america_new_york": "`45 19 * * 0`",
-   "job": "`earnings-long-watchlist`",
-   "models": [
-    "MODEL-WATCH-001"
-   ],
-   "scheduler": "`earnings-long-watchlist-sunday`",
-   "serves": "MODEL-WATCH-001 — ranks upcoming reporters by prior long-side wins, `HAVING COUNT(DISTINCT (structure, event_date)) >= :min_wins` (`gcp/earnings_long_watchlist.py:169`), Discord embed"
   },
   {
    "cron_america_new_york": "`0 9 * * 6`",
@@ -2628,7 +2594,7 @@
  ],
  "sources": {
   "docs/EXPERIMENT_REGISTRY.md": "105991ce782b1ce0d006befb3aee257247e65aa7",
-  "docs/product/07-MODEL-REGISTRY.md": "d56a9508902ec3e9000da1574df9ebb182179810",
+  "docs/product/07-MODEL-REGISTRY.md": "b752ad2ff528db40ef63df637a8ed73bc133ae8a",
   "scripts/gate/export_model_registry.py": "74e5fdc5bb2e7bf11894b3de2601c4dc8428122d"
  },
  "tables": [
@@ -2728,7 +2694,7 @@
     "Job",
     "Serves"
    ],
-   "rows": 35,
+   "rows": 32,
    "section": "Model and Algorithm Registry / Experiment traceability / Which of these actually run"
   },
   {
@@ -2737,7 +2703,7 @@
     "Job",
     "Why it is not model-bearing"
    ],
-   "rows": 20,
+   "rows": 19,
    "section": "Model and Algorithm Registry / Experiment traceability / Which of these actually run / Deliberately not model-bearing"
   },
   {

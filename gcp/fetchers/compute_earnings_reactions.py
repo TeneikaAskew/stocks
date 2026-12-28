@@ -29,6 +29,7 @@ import math
 import os
 import sys
 import time
+from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Optional
@@ -611,6 +612,72 @@ def _request_failure(exc: Exception) -> str:
     return request_failure_reason(exc)
 
 
+# The vendor-failure stop (FEAT-DEPLOY-001 spec C r2 Design 2, #2060, #2083).
+# One budget records every vendor request the run makes, by request kind: the
+# name of the function that sends it (fetch_splits today; r2's
+# fetch_daily_series records in the same budget under its own kind). It is
+# spent when one kind fails 3 times in a row or the run has 10 request
+# failures across kinds, so a brownout costs at most 10 timed-out requests.
+VENDOR_CONSECUTIVE_FAILURE_LIMIT = 3
+VENDOR_TOTAL_FAILURE_LIMIT = 10
+
+
+def is_request_failure(exc: BaseException) -> bool:
+    """True when the exception names an HTTP or transport failure, the reason
+    _request_failure builds. A parsed vendor refusal (Information, Note,
+    Error Message) or an unparseable reply is that ticker's own answer."""
+    return str(getattr(exc, 'reason', '')).startswith('request_failed')
+
+
+class VendorRequestBudget:
+    """Paces, counts and classifies the run's vendor requests.
+
+    `call(kind, fetch, *args)` sleeps `delay_between_calls` before every
+    request but the run's first, sends it, and records the outcome under
+    `kind`: a return resets that kind's consecutive count and no other; an
+    exception for which is_request_failure holds adds one to that kind's
+    consecutive count and to the run's total. Every exception is re-raised
+    unchanged, and a refusal changes no count. It logs nothing, so no request
+    URL or exception text reaches a log line through it (#2085).
+    """
+
+    def __init__(self, delay_between_calls: float, *,
+                 consecutive_limit: int = VENDOR_CONSECUTIVE_FAILURE_LIMIT,
+                 total_limit: int = VENDOR_TOTAL_FAILURE_LIMIT):
+        self.delay_between_calls = delay_between_calls
+        self.consecutive_limit = consecutive_limit
+        self.total_limit = total_limit
+        self.requests = 0
+        self.total = 0
+        self.consecutive: dict[str, int] = defaultdict(int)
+
+    @property
+    def longest_run(self) -> int:
+        """The largest consecutive failure count of any request kind."""
+        return max(self.consecutive.values(), default=0)
+
+    @property
+    def spent(self) -> bool:
+        return self.longest_run >= self.consecutive_limit or self.total >= self.total_limit
+
+    def call(self, kind: str, fetch, *args):
+        if self.spent:
+            # INTERNAL misuse: a caller checks `spent` before it asks.
+            raise RuntimeError('vendor request budget spent')
+        if self.requests > 0:
+            time.sleep(self.delay_between_calls)
+        self.requests += 1
+        try:
+            value = fetch(*args)
+        except Exception as exc:
+            if is_request_failure(exc):
+                self.consecutive[kind] += 1
+                self.total += 1
+            raise
+        self.consecutive[kind] = 0
+        return value
+
+
 def fetch_splits(ticker: str, api_key: str) -> Splits:
     """The ticker's split history from AlphaVantage SPLITS, for one run.
 
@@ -632,14 +699,19 @@ def fetch_splits(ticker: str, api_key: str) -> Splits:
     try:
         resp = requests.get(AV_BASE_URL, params=params, timeout=30)
         resp.raise_for_status()
-        data = resp.json()
     except requests.RequestException as exc:
         # The text of an HTTP or transport error carries the request URL,
         # apikey included, and the reason is logged: name the failure by its
         # HTTP status or exception class only, and chain nothing, so no
         # printed traceback carries the key (Codex on #2047).
         raise SplitsUnavailable(_request_failure(exc)) from None
+    try:
+        data = resp.json()
     except ValueError as exc:
+        # Parsed on its own: requests' JSONDecodeError is also a
+        # RequestException, and a reply whose body is not JSON is the
+        # vendor's answer for this ticker, not a request failure the stop
+        # counts (spec C r2 Design 2).
         raise SplitsUnavailable(f'reply_not_json: {exc}'[:160]) from exc
     if not isinstance(data, dict):
         raise SplitsUnavailable('reply_not_an_object')
@@ -771,15 +843,27 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
                          receipt_sink=None, api_key=None, counts: dict | None = None) -> int:
     """Build earnings_reactions rows for the given tickers, upsert.
 
-    Each ticker's splits are read once from AlphaVantage SPLITS (`api_key`,
-    default ALPHA_VANTAGE_API_KEY) and held for the run (FEAT-DATA-001, no
-    adjusted prices). An event whose loaded window holds a split, or whose
-    ticker's split evidence could not be read, is skipped by name and its
-    stored row left as it is; the price gate checks every other window.
+    The splits of each ticker whose event reaches the split check are read
+    once from AlphaVantage SPLITS (`api_key`, default ALPHA_VANTAGE_API_KEY),
+    at the first such event, and held for the ticker's later events
+    (FEAT-DATA-001, no adjusted prices; FEAT-DEPLOY-001 spec C r2 Design 1).
+    A ticker none of whose events reaches the check makes no request. An
+    event whose loaded window holds a split, or whose ticker's split
+    evidence could not be read, is skipped by name and its stored row left
+    as it is; the price gate checks every other window.
 
-    `counts`, when given, is filled with `split_tickers` (tickers whose
-    SPLITS was requested) and `splits_unavailable` (those whose request
-    failed), which the job's entry point turns into its exit code.
+    Every vendor request goes through one VendorRequestBudget, which paces
+    it and counts its failures (spec C r2 Design 2). Once the budget is
+    spent the run sends no further request and reads no further window:
+    every event of every ticker not yet reached is refused by name with
+    split_status_unavailable, one ERROR line `vendor_requests_stopped ...`
+    names those tickers, and the rows already computed are still upserted.
+
+    `counts`, when given, is filled with `split_tickers` (SPLITS requests
+    made), `splits_unavailable` (tickers whose split evidence is
+    unavailable, the stopped ones included) and `vendor_requests_stopped`
+    (the budget was spent), which the job's entry point turns into its exit
+    code.
 
     Returns the number of rows produced.
     """
@@ -787,7 +871,7 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
         api_key = os.environ.get('ALPHA_VANTAGE_API_KEY', '')
     if counts is None:
         counts = {}
-    counts.update(split_tickers=0, splits_unavailable=0)
+    counts.update(split_tickers=0, splits_unavailable=0, vendor_requests_stopped=False)
     eps_df = fetch_earnings_history_for_tickers(tickers)
     if eps_df.empty:
         log.warning("No earnings_history rows for %s", tickers)
@@ -828,34 +912,37 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
     log.info("processing %d tickers × ~%d earnings rows each",
              n_tickers, len(eps_df) // max(n_tickers, 1))
 
-    split_delay = AlphaVantageConfig().delay_between_calls
+    # The budget owns the pacing: it sleeps before every request but the
+    # run's first, whatever the request kind.
+    budget = VendorRequestBudget(AlphaVantageConfig().delay_between_calls)
+    stopped: list[str] = []
     for ti, (ticker, ticker_eps) in enumerate(ticker_groups, start=1):
-        # The ticker's split evidence, one SPLITS call per ticker per run,
-        # paced like every other AlphaVantage consumer. An outage is named
-        # per event below, never read as "no split" (CLAUDE.md 3.7).
-        if ti > 1:
-            time.sleep(split_delay)
-        counts['split_tickers'] += 1
-        try:
-            splits = fetch_splits(ticker, api_key)
-        except SplitsUnavailable as exc:
-            # Every event of this ticker is refused by name; nothing is
-            # written, a stored row stays as it is, and no daily window is
-            # read for it. The other tickers go on.
-            counts['splits_unavailable'] += 1
-            skipped += len(ticker_eps)
-            _emit_event_receipts([_event_receipt(eps.to_dict(), 'price_inputs',
-                'split_status_unavailable', 'write_skipped')
-                for _, eps in ticker_eps.iterrows()], receipt_sink)
-            log.warning("ticker=%s splits=unavailable processed=%d/%d skipped=%d (%s)",
-                        ticker, ti, n_tickers, len(ticker_eps), exc.reason)
-            continue
-
+        if budget.spent:
+            # The stop: no further vendor request and no window query. Every
+            # event of this and every later ticker is refused by name, never
+            # read as "no split" (CLAUDE.md 3.7).
+            for stop_ticker, stop_eps in ticker_groups[ti - 1:]:
+                stopped.append(stop_ticker)
+                counts['splits_unavailable'] += 1
+                skipped += len(stop_eps)
+                _emit_event_receipts([_event_receipt(eps.to_dict(), 'price_inputs',
+                    'split_status_unavailable', 'write_skipped')
+                    for _, eps in stop_eps.iterrows()], receipt_sink)
+            break
         # Collect every reported_date this ticker has, then bulk-fetch
-        # the daily bars in one query covering the full date span.
+        # the daily bars in one query covering the full date span. The
+        # windows are read before the split list, so the split list is
+        # requested only for an event that can be checked (spec C r2
+        # Design 1).
         dates_for_ticker = ticker_eps['reported_date'].tolist()
         windows = fetch_daily_windows_for_ticker_dates(ticker, dates_for_ticker)
 
+        # The ticker's split evidence: one SPLITS request at the first event
+        # that reaches the split check, paced like every other AlphaVantage
+        # consumer, and held for the ticker's later events. An outage is
+        # named per event below, never read as "no split" (CLAUDE.md 3.7).
+        splits: Splits | None = None
+        splits_failure: SplitsUnavailable | None = None
         ticker_kept = 0
         ticker_skipped = 0
         for _, eps in ticker_eps.iterrows():
@@ -891,6 +978,23 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
                     continue
                 daily = daily[daily['date'].map(lambda day: session_closes[day] <= clock)].copy()
                 daily = daily.reset_index(drop=True)
+            if not daily.empty and splits is None and splits_failure is None:
+                counts['split_tickers'] += 1
+                try:
+                    splits = budget.call('fetch_splits', fetch_splits, ticker, api_key)
+                except SplitsUnavailable as exc:
+                    counts['splits_unavailable'] += 1
+                    splits_failure = exc
+                    log.warning("ticker=%s splits=unavailable processed=%d/%d (%s)",
+                                ticker, ti, n_tickers, exc.reason)
+            if not daily.empty and splits_failure is not None:
+                # This and every later checkable event of the ticker is
+                # refused by name; nothing is written and a stored row stays
+                # as it is. Events refused earlier keep their own reason.
+                ticker_skipped += 1
+                _emit_event_receipts([_event_receipt(eps.to_dict(), 'price_inputs',
+                    'split_status_unavailable', 'write_skipped')], receipt_sink)
+                continue
             if not daily.empty and any(daily['date'].min() < effective <= daily['date'].max()
                                        for effective, _ in splits.events):
                 # A split inside the loaded window: the bars before it are on
@@ -951,13 +1055,25 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
         # Per-ticker progress log, every ticker. CLAUDE.md Rule 0.4:
         # "Observable progress: log per-group counts so a 30-minute job is
         # debuggable, not a black box."
-        log.info("ticker=%s splits=%d processed=%d/%d kept=%d skipped=%d (cum rows=%d)",
-                 ticker, len(splits.events), ti, n_tickers,
-                 ticker_kept, ticker_skipped, len(rows))
+        log.info("ticker=%s splits=%s processed=%d/%d kept=%d skipped=%d (cum rows=%d)",
+                 ticker, (len(splits.events) if splits is not None
+                          else 'unavailable' if splits_failure is not None
+                          else 'not_requested'),
+                 ti, n_tickers, ticker_kept, ticker_skipped, len(rows))
 
+    if budget.spent:
+        # Counts and ticker symbols only: no request URL, no exception text
+        # (#2085).
+        counts['vendor_requests_stopped'] = True
+        log.error("vendor_requests_stopped consecutive=%d total=%d remaining=%d tickers=%s",
+                  budget.longest_run, budget.total, len(stopped), ','.join(stopped))
+    # The failed requests against the requests made, and the tickers the stop
+    # refused apart from them, so the line never reads more unavailable
+    # tickers than requests (reviewer's L1 on spec C). counts keeps the spec's
+    # splits_unavailable, the stopped tickers included.
     (log.warning if counts['splits_unavailable'] else log.info)(
-        "splits_unavailable=%d of %d tickers", counts['splits_unavailable'],
-        counts['split_tickers'])
+        "splits_unavailable=%d of %d tickers requested, %d tickers not requested after the stop",
+        counts['splits_unavailable'] - len(stopped), counts['split_tickers'], len(stopped))
     log.info("Computed %d reaction rows (skipped=%d, unknown event timing=%d)",
              len(rows), skipped, unknown_timing)
 
@@ -1003,10 +1119,10 @@ def _resolve_tickers(args) -> list[str]:
     the brief showed "no historical analog" for major reporters like
     AMZN/MSFT/META despite us having their data.
 
-    The prices come from the database, but each ticker with events also
-    costs one AlphaVantage SPLITS call per run (fetch_splits, paced), so
-    the run time grows with the number of tickers. Coverage matches
-    earnings_history automatically.
+    The prices come from the database, but each ticker whose event reaches
+    the split check also costs one AlphaVantage SPLITS call per run
+    (fetch_splits, paced), so the run time grows with the number of
+    tickers. Coverage matches earnings_history automatically.
     """
     if args.tickers:
         return [t.strip().upper() for t in args.tickers.split(',') if t.strip()]
@@ -1094,9 +1210,12 @@ def _filter_already_have_reactions(
 def main() -> int:
     """The job's entry point; returns its exit code.
 
-    1 when ALPHA_VANTAGE_API_KEY is missing (before anything is read), or
-    when every ticker's SPLITS request failed, so no reaction could be
-    checked; else 0. A partial outage exits 0 with each refused event named.
+    1 in three cases: ALPHA_VANTAGE_API_KEY is missing (before anything is
+    read); the vendor request budget was spent, so the run stopped its
+    requests and named the rest unavailable (a stopped run is a failed run,
+    FEAT-DEPLOY-001 spec C r2 Design 2); or every SPLITS request the run
+    made failed, so no reaction could be checked. Else 0: a partial outage
+    that did not spend the budget exits 0 with each refused event named.
     """
     parser = argparse.ArgumentParser(
         description="Populate earnings_reactions from earnings_history × market_data_daily"
@@ -1149,6 +1268,8 @@ def main() -> int:
     counts: dict = {}
     n = populate_for_tickers(tickers, dry_run=args.dry_run, api_key=api_key, counts=counts)
     print(f"compute_earnings_reactions: {n} rows {'computed' if args.dry_run else 'upserted'}")
+    if counts['vendor_requests_stopped']:
+        return 1
     if counts['split_tickers'] and counts['splits_unavailable'] == counts['split_tickers']:
         log.error("SPLITS unavailable for all %d tickers: no reaction could be split-checked",
                   counts['split_tickers'])
