@@ -1,5 +1,5 @@
-"""Real-SQL tests for the publication step and the visibility of the options
-revision ledger (FEAT-OPTION-001).
+"""Real-SQL tests for the publication step, the visibility and the as-of readers
+of the options revision ledger (FEAT-OPTION-001).
 
 Run against an ephemeral Postgres loaded with `gcp/schema.sql`; see
 `tests/integration/conftest.py`.
@@ -9,16 +9,25 @@ from __future__ import annotations
 import logging
 import traceback
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
+import pandas as pd
 import pytest
 import sqlalchemy
 
 from gcp import options_chain_recovery as recovery
+from lib import options_revisions
 from lib.eastern_time import as_eastern_time, utc_now
-from lib.options_revisions import Visibility, revision_visible
+from lib.options_exec_backtest import iv_lookup
+from lib.options_exec_backtest.iv_lookup import IVLookup
+from lib.options_revisions import (
+    Visibility,
+    read_partition_as_of,
+    revision_visible,
+)
 from tests.integration.test_options_recovery_pg import (  # noqa: F401 (fixture)
     COMPUTED_AT,
+    DEPENDENT_DATE,
     LEDGER_TABLES,
     SOURCE_DATE,
     _altered_capture,
@@ -317,3 +326,356 @@ def test_driver_encoding_error_is_a_database_error_without_its_text(
     # The driver stopped mid-message: that connection is not handed out again.
     monkeypatch.undo()
     assert _run(recovery_db).committed is True
+
+
+# ── as-of readers ─────────────────────────────────────────────────────
+
+SNAPSHOTS = "etf_options_snapshots"
+MUTATED = Visibility.unavailable("unrecorded_mutation")
+_CHANGE_ONE = f"UPDATE {SNAPSHOTS} SET last_price = 99 WHERE strike = 665"
+
+
+@pytest.fixture
+def published_db(recovery_db):
+    """A committed and published SPY recovery that deleted one stale contract."""
+    _insert_contract(recovery_db, 1.0)
+    _publish(recovery_db, _run(recovery_db).run_id)
+    return recovery_db
+
+
+def _read(engine, table: str = SNAPSHOTS, *, ticker: str = "SPY", as_of=None):
+    """An as-of read of every row of the partition."""
+    condition = ("bar_date = :dependent" if table.startswith("strat_features_")
+                 else "snapshot_date = :source")
+    return read_partition_as_of(
+        engine, ticker=ticker, snapshot_date=SOURCE_DATE,
+        as_of=as_of or _wall_time(engine), table=table,
+        pk_cols=recovery._KEY_COLS[table],
+        select_sql=f"SELECT * FROM {table} WHERE ticker = :ticker AND {condition}",
+        params={"ticker": ticker} | (
+            {"dependent": DEPENDENT_DATE} if "dependent" in condition
+            else {"source": SOURCE_DATE}))
+
+
+def _assert_hidden(read, visibility=MUTATED) -> None:
+    assert (read.visibility, read.frame) == (visibility, None)
+
+
+def _last_prices(engine) -> list:
+    with engine.connect() as other:
+        return other.execute(sqlalchemy.text(
+            f"SELECT last_price FROM {SNAPSHOTS} WHERE strike = 665")).scalars().all()
+
+
+def test_reader_scopes_and_keys_are_the_recovery_s(recovery_db):
+    scope = recovery.RunScope(("SPY",), SOURCE_DATE, DEPENDENT_DATE)
+    for table in recovery.WRITE_SET:
+        condition, params = recovery._partition(table, scope)
+        assert options_revisions._partition_condition(table) == (
+            condition.replace("ANY(:tickers)", ":t")
+            .replace(":d", ":dependent" if params["d"] == DEPENDENT_DATE else ":d"))
+    assert iv_lookup._SNAPSHOT_KEY == recovery._KEY_COLS[SNAPSHOTS]
+
+
+def test_every_table_of_a_two_ticker_run_validates(recovery_db):
+    scope = recovery.RunScope(("SPY", "IWM"), SOURCE_DATE, DEPENDENT_DATE)
+    result = _run(recovery_db, scope=scope)
+    for ticker in scope.tickers:
+        _publish(recovery_db, result.run_id, ticker)
+
+    read = {}
+    for table in recovery.WRITE_SET:
+        for ticker in scope.tickers:
+            answer = _read(recovery_db, table, ticker=ticker)
+            assert (answer.visibility, answer.run_id) == (
+                Visibility.ok(), result.run_id), (table, ticker)
+            assert set(answer.frame["ticker"]) == {ticker}
+            read[table] = read.get(table, 0) + len(answer.frame)
+    assert read == result.rows_written
+
+
+def test_unrepaired_partition_is_read_without_a_manifest(recovery_db):
+    _insert_contract(recovery_db, 700.0)
+
+    read = _read(recovery_db)
+
+    assert (read.visibility, read.run_id) == (Visibility.ok(), None)
+    assert read.frame["strike"].tolist() == [700.0]
+
+
+def test_unpublished_and_earlier_clocks_read_nothing(recovery_db):
+    before = _wall_time(recovery_db)
+    run_id = _run(recovery_db).run_id
+    _assert_hidden(_read(recovery_db), UNPUBLISHED)
+
+    _publish(recovery_db, run_id)
+
+    _assert_hidden(_read(recovery_db, as_of=before),
+                   Visibility.unavailable("before_publication"))
+
+
+def test_changed_value_under_unchanged_key_is_unrecorded_mutation(published_db):
+    assert len(_read(published_db).frame) == 8
+
+    _execute(published_db, _CHANGE_ONE)
+
+    _assert_hidden(_read(published_db))
+    # Validation is per consumed table: the others are still the recorded ones.
+    assert _read(published_db, "daily_vex").visibility == Visibility.ok()
+
+
+def test_new_key_is_unrecorded_mutation(published_db):
+    _insert_contract(published_db, 700.0)
+
+    _assert_hidden(_read(published_db))
+
+
+def test_missing_key_is_unrecorded_mutation(published_db):
+    _execute(published_db, f"DELETE FROM {SNAPSHOTS} WHERE strike = 665")
+
+    _assert_hidden(_read(published_db))
+
+
+def test_resurrected_deleted_key_is_unrecorded_mutation(published_db):
+    _insert_contract(published_db, 1.0)
+
+    _assert_hidden(_read(published_db))
+
+
+def test_key_payload_reassignment_is_unrecorded_mutation(published_db):
+    """Two rows swap their whole contents: the same keys and the same hashes."""
+    with published_db.connect() as other:
+        columns = [c["name"] for c in sqlalchemy.inspect(other).get_columns(SNAPSHOTS)]
+        first, second = other.execute(sqlalchemy.text(
+            f"SELECT id FROM {SNAPSHOTS} ORDER BY strike, option_type LIMIT 2"
+        )).scalars().all()
+    content = [c for c in columns
+               if c not in (*recovery._KEY_COLS[SNAPSHOTS], "id", "inserted_at")]
+    before = _stored(published_db)[SNAPSHOTS]
+
+    _execute(
+        published_db,
+        f"UPDATE {SNAPSHOTS} a SET " + ", ".join(f"{c} = b.{c}" for c in content)
+        + f" FROM {SNAPSHOTS} b WHERE (a.id, b.id) IN ((:x, :y), (:y, :x))",
+        x=first, y=second)
+
+    assert _stored(published_db)[SNAPSHOTS] != before
+    _assert_hidden(_read(published_db))
+
+
+def test_bookkeeping_change_is_not_a_mutation(published_db):
+    _execute(published_db, f"UPDATE {SNAPSHOTS} SET inserted_at = now()")
+
+    assert _read(published_db).visibility == Visibility.ok()
+
+
+@pytest.mark.parametrize("gap", ["", " WHERE table_name = 'etf_options_snapshots'"])
+def test_published_revision_without_its_manifest_is_unrecorded_mutation(
+        published_db, gap):
+    _execute(published_db, "DELETE FROM options_recovery_manifest" + gap)
+
+    _assert_hidden(_read(published_db))
+    # Nor does an empty partition match a revision that recorded nothing.
+    _execute(published_db, f"DELETE FROM {SNAPSHOTS}")
+    _assert_hidden(_read(published_db))
+
+
+def _change_after(engine, statement_part: str, sql: str):
+    """Commit *sql* on a second connection once the reader has run its first
+    statement that contains *statement_part*."""
+    committed = []
+
+    def compete(conn, cursor, statement, parameters, context, executemany):
+        if statement_part in statement and not committed:
+            committed.append(statement)
+            _execute(engine, sql)
+
+    sqlalchemy.event.listen(engine, "after_cursor_execute", compete)
+    return committed, lambda: sqlalchemy.event.remove(
+        engine, "after_cursor_execute", compete)
+
+
+@pytest.mark.parametrize("statement_part", [
+    "FROM options_partition_revisions", "FROM options_recovery_manifest"],
+    ids=["before_validation", "after_validation"])
+def test_competitor_commit_after_snapshot_start_is_invisible(
+        published_db, statement_part):
+    validated = _read(published_db).frame
+    as_of = _wall_time(published_db)
+    committed, stop = _change_after(published_db, statement_part, _CHANGE_ONE)
+
+    try:
+        read = _read(published_db, as_of=as_of)
+    finally:
+        stop()
+
+    assert len(committed) == 1
+    assert set(_last_prices(published_db)) == {99.0}  # B's change is in
+    assert read.visibility == Visibility.ok()
+    pd.testing.assert_frame_equal(read.frame, validated)
+    _assert_hidden(_read(published_db))  # and the next snapshot sees it
+
+
+def test_current_read_shows_later_values(published_db):
+    assert 99.0 not in _last_prices(published_db)
+
+    _execute(published_db, _CHANGE_ONE)
+
+    assert set(_last_prices(published_db)) == {99.0}
+
+
+def test_ledger_and_manifest_rows_are_byte_identical_after_reads(published_db):
+    stored = _stored(published_db)
+
+    assert _read(published_db).visibility == Visibility.ok()
+    _read(published_db, as_of=COMPUTED_AT - timedelta(days=365))
+    _preload(published_db, as_of=_wall_time(published_db))
+    assert _stored(published_db) == stored
+
+    _execute(published_db, _CHANGE_ONE)
+    _assert_hidden(_read(published_db))
+    after = _stored(published_db)
+    assert {t: after[t] for t in LEDGER_TABLES} == {
+        t: stored[t] for t in LEDGER_TABLES}
+
+
+def _record_statements(engine):
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    sqlalchemy.event.listen(engine, "before_cursor_execute", record)
+    return statements, lambda: sqlalchemy.event.remove(
+        engine, "before_cursor_execute", record)
+
+
+@pytest.fixture
+def unreadable_ledger(published_db):
+    rename = "ALTER TABLE {} RENAME TO {}"
+    _execute(published_db, rename.format(LEDGER_TABLES[0], "hidden_ledger"))
+    yield published_db
+    _execute(published_db, rename.format("hidden_ledger", LEDGER_TABLES[0]))
+
+
+def test_reader_stops_at_an_unreadable_ledger(unreadable_ledger):
+    as_of = _wall_time(unreadable_ledger)
+    statements, stop = _record_statements(unreadable_ledger)
+
+    try:
+        read = _read(unreadable_ledger, as_of=as_of)
+    finally:
+        stop()
+
+    _assert_hidden(read, Visibility.unavailable("ledger_unreadable"))
+    assert "options_partition_revisions" in statements[-1]
+
+
+# ── the IV lookup ─────────────────────────────────────────────────────
+
+EARLIER_DATE = date(2026, 10, 7)
+TRIGGER = pd.Timestamp("2026-10-09 14:00", tz="UTC")
+
+
+def _preload(engine, **kwargs) -> IVLookup:
+    return IVLookup.preload(engine, "SPY", "2026-10-09", "2026-10-09", **kwargs)
+
+
+def _insert_earlier_chain(engine) -> None:
+    """The previous date's EOD contract for the same expiration."""
+    _execute(
+        engine,
+        f"INSERT INTO {SNAPSHOTS} (ticker, snapshot_ts, snapshot_date, "
+        " market_session, option_type, expiration, strike, implied_volatility, "
+        " underlying_price, data_source) "
+        "VALUES ('SPY', '2026-10-07T20:00:00Z', :d, 'EOD', 'calls', "
+        " '2026-10-09', 665, 0.2, 665, 'alphavantage')", d=EARLIER_DATE)
+
+
+def _loaded_dates(lookup: IVLookup) -> set:
+    return set(lookup.df["snapshot_date"]) if len(lookup.df) else set()
+
+
+def test_iv_lookup_preload_drops_unavailable_dates_when_as_of_given(recovery_db):
+    _insert_earlier_chain(recovery_db)
+    before = _wall_time(recovery_db)
+    run_id = _run(recovery_db).run_id
+
+    unpublished = _preload(recovery_db, as_of=before)
+    _publish(recovery_db, run_id)
+    early = _preload(recovery_db, as_of=before)
+    published = _preload(recovery_db, as_of=_wall_time(recovery_db))
+    _execute(recovery_db, _CHANGE_ONE)
+    mutated = _preload(recovery_db, as_of=_wall_time(recovery_db))
+
+    for lookup, reason in ((unpublished, "unpublished"),
+                           (early, "before_publication"),
+                           (mutated, "unrecorded_mutation")):
+        assert lookup.unavailable_dates == {SOURCE_DATE: reason}
+        assert _loaded_dates(lookup) == {EARLIER_DATE}
+        # The older chain must not stand in for the hidden one.
+        assert lookup.find(TRIGGER, 665.0, "long") is None
+        assert lookup.find(TRIGGER - pd.Timedelta(days=1), 665.0, "long",
+                           expiration_dte=1) is not None
+    assert published.unavailable_dates == {}
+    assert _loaded_dates(published) == {EARLIER_DATE, SOURCE_DATE}
+    assert published.find(TRIGGER, 665.0, "long").snapshot_ts.date() == SOURCE_DATE
+
+
+def test_iv_lookup_records_a_repaired_date_whose_rows_are_gone(published_db):
+    _execute(published_db, f"DELETE FROM {SNAPSHOTS}")
+
+    lookup = _preload(published_db, as_of=_wall_time(published_db))
+
+    assert lookup.unavailable_dates == {SOURCE_DATE: "unrecorded_mutation"}
+    assert lookup.df.empty
+
+
+def test_iv_lookup_reads_in_one_snapshot(published_db):
+    as_of = _wall_time(published_db)
+    committed, stop = _change_after(published_db, f"FROM {SNAPSHOTS}", _CHANGE_ONE)
+
+    try:
+        lookup = _preload(published_db, as_of=as_of)
+    finally:
+        stop()
+
+    assert len(committed) == 1
+    assert lookup.unavailable_dates == {}
+    assert 99.0 not in set(lookup.df["last_price"])
+
+
+def test_iv_lookup_hides_every_date_of_an_unreadable_ledger(unreadable_ledger):
+    _insert_earlier_chain(unreadable_ledger)
+
+    lookup = _preload(unreadable_ledger, as_of=_wall_time(unreadable_ledger))
+
+    assert lookup.unavailable_dates == dict.fromkeys(
+        (EARLIER_DATE, SOURCE_DATE), "ledger_unreadable")
+    assert lookup.df.empty
+
+
+def test_iv_lookup_checks_its_as_of_arguments(recovery_db):
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _preload(recovery_db, as_of=datetime(2026, 12, 28, 12, 0))
+    with pytest.raises(ValueError, match="^not a ticker$"):
+        IVLookup.preload(recovery_db, "spy", "2026-10-09", "2026-10-09",
+                         as_of=COMPUTED_AT)
+
+
+def test_iv_lookup_preload_without_as_of_is_unchanged(recovery_db):
+    _run(recovery_db)  # unpublished: a current read consults no ledger
+    _execute(recovery_db, _CHANGE_ONE)
+    statements, stop = _record_statements(recovery_db)
+
+    try:
+        lookup = _preload(recovery_db)
+    finally:
+        stop()
+
+    # Besides the catalog lookup that pandas makes, the one select.
+    (statement,) = [s for s in statements if "pg_catalog" not in s]
+    assert f"FROM {SNAPSHOTS}" in statement
+    assert _loaded_dates(lookup) == {SOURCE_DATE}
+    assert 99.0 in set(lookup.df["last_price"])
+    assert lookup.unavailable_dates == {}

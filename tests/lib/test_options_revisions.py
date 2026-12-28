@@ -6,6 +6,7 @@ from decimal import Decimal
 import numpy as np
 import pandas as pd
 import pytest
+import sqlalchemy
 
 from lib.options_revisions import (
     HASH_EXCLUDED_COLUMNS,
@@ -16,6 +17,7 @@ from lib.options_revisions import (
     manifest_sha256,
     partition_content_sha256,
     pk_json,
+    read_partition_as_of,
     revision_visible,
     row_content_sha256,
     run_id_for,
@@ -241,3 +243,40 @@ def test_visibility_carries_its_reason():
     assert Visibility.ok() == Visibility(True, None)
     hidden = Visibility.unavailable("unpublished")
     assert (hidden.visible, hidden.reason) == (False, "unpublished")
+
+
+class _NoConnection:
+    def connect(self):
+        raise AssertionError("the arguments must be checked before the database")
+
+
+def _read(engine, **changed):
+    return read_partition_as_of(engine, **{
+        "ticker": "SPY", "snapshot_date": date(2026, 10, 8),
+        "as_of": datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc),
+        "table": "daily_vex", "pk_cols": ("ticker", "snapshot_date"),
+        "select_sql": "SELECT 1 AS one", "params": {}, **changed})
+
+
+def test_read_partition_rejects_naive_as_of():
+    with pytest.raises(ValueError, match="timezone-aware"):
+        _read(_NoConnection(), as_of=datetime(2026, 12, 28, 12, 0))
+
+
+@pytest.mark.parametrize(
+    "ticker", ["", "spy", "SPY\n", "SPY' OR 1", "ABCDEFGHIJK", "\ud800"])
+def test_read_partition_rejects_a_malformed_ticker(ticker):
+    with pytest.raises(ValueError, match="^not a ticker$"):
+        _read(_NoConnection(), ticker=ticker)
+
+
+def test_read_partition_rejects_a_table_no_recovery_writes():
+    with pytest.raises(ValueError, match="no recovered partition"):
+        _read(_NoConnection(), table="daily_vex; DROP TABLE daily_vex")
+
+
+def test_read_partition_without_repeatable_read_returns_no_data():
+    read = _read(sqlalchemy.create_engine("sqlite://"))
+
+    assert read.visibility == Visibility.unavailable("unrecorded_mutation")
+    assert (read.frame, read.run_id) == (None, None)

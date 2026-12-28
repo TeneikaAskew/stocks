@@ -7,13 +7,16 @@ UTC), a date as ``YYYY-MM-DD`` and bytes as lowercase hex. A value with no such
 form raises rather than being coerced.
 
 ``revision_visible`` tells an as-of reader whether a partition's stored rows
-were published by its clock. Current reads consult no ledger.
+were published by its clock. ``read_partition_as_of`` also checks, in the one
+snapshot it reads the data from, that they are still the recorded ones. Current
+reads consult no ledger.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -230,3 +233,151 @@ def revision_visible(conn, ticker: str, snapshot_date: date,
     if as_of < as_utc_instant(published[0]):
         return Visibility.unavailable("before_publication")
     return Visibility.ok()
+
+
+# ── as-of reads ───────────────────────────────────────────────────────
+
+_TICKER = re.compile(r"[A-Z0-9.^-]{1,10}")
+
+_BY_SOURCE_DATE = "ticker = :t AND snapshot_date = :d"
+
+#: The rows of one repaired partition in each table a recovery writes, as
+#: ``gcp.options_chain_recovery`` scopes them. The features are those of the
+#: session that follows the source date.
+_PARTITION_CONDITIONS = {
+    "etf_options_snapshots": (
+        f"{_BY_SOURCE_DATE} AND data_source = 'alphavantage' "
+        "AND market_session = 'EOD'"),
+    **dict.fromkeys(("gamma_levels_eod", "daily_vex", "options_daily_features",
+                     "etf_options_daily_greeks"), _BY_SOURCE_DATE),
+    **{f"strat_features_{label}": "ticker = :t AND bar_date = :dependent"
+       for label in ("1m", "5m", "15m", "30m", "60m", "4h")},
+}
+
+
+def _partition_condition(table: str) -> str:
+    if table not in _PARTITION_CONDITIONS:
+        raise ValueError(f"{table!r} holds no recovered partition")
+    return _PARTITION_CONDITIONS[table]
+
+
+@dataclass(frozen=True)
+class PartitionRead:
+    """The answer of an as-of read.
+
+    ``frame`` is None unless the partition is visible. ``run_id`` names the
+    published revision the rows were validated against, None without one.
+    """
+
+    visibility: Visibility
+    frame: pd.DataFrame | None
+    run_id: str | None
+
+
+def require_ticker(ticker: str) -> str:
+    """*ticker*, or ValueError when it does not have the form of one."""
+    if not _TICKER.fullmatch(ticker):
+        raise ValueError("not a ticker")
+    return ticker
+
+
+def hold_one_snapshot(conn) -> bool:
+    """Make the connection's next transaction read one snapshot throughout;
+    False when its database cannot."""
+    try:
+        conn.execution_options(isolation_level="REPEATABLE READ")
+    except (sqlalchemy.exc.ArgumentError, NotImplementedError):
+        return False
+    return True
+
+
+def validate_partition(conn, run_id: str, table: str, pk_cols: Sequence[str],
+                       live_rows: Iterable[Mapping[str, Any]], *,
+                       ticker: str) -> bool:
+    """Whether *live_rows* are exactly the ticker's rows the run recorded.
+
+    They are the partition's complete rows of the table. A changed, new,
+    missing or resurrected row is a difference, and so is a run without
+    manifest entries for the ticker in this table.
+    """
+    # The manifest is the run's; each key starts with its ticker.
+    own_keys = pk_json({"ticker": ticker}, ["ticker"]).removesuffix("]") + ","
+    entries = conn.execute(
+        sqlalchemy.text(
+            "SELECT pk_json, disposition, content_sha256_after "
+            "FROM options_recovery_manifest WHERE run_id = :r "
+            "AND table_name = :table AND starts_with(pk_json, :own_keys)"),
+        {"r": run_id, "table": table, "own_keys": own_keys}).all()
+    if not entries:
+        return False
+    recorded = {key: content for key, disposition, content in entries
+                if disposition != "deleted"}
+    sqltypes = {column["name"]: str(column["type"]).upper()
+                for column in sqlalchemy.inspect(conn).get_columns(table)}
+    live = {pk_json(typed_row({col: row[col] for col in pk_cols}, sqltypes), pk_cols):
+            content_hash_for_row(row, pk_cols, sqltypes) for row in live_rows}
+    return live == recorded
+
+
+def partition_visibility(conn, *, ticker: str, snapshot_date: date,
+                         as_of: datetime, table: str, pk_cols: Sequence[str]
+                         ) -> tuple[Visibility, str | None]:
+    """Whether an as-of reader may use the table's rows of the partition, and
+    the run they were validated against.
+
+    Call it, and select the data, in one transaction of a connection that
+    ``hold_one_snapshot`` accepted. After ``ledger_unreadable`` that
+    transaction is aborted: issue nothing more in it.
+    """
+    condition = _partition_condition(table)
+    visibility = revision_visible(conn, ticker, snapshot_date, as_of)
+    if not visibility.visible:
+        return visibility, None
+    revision = conn.execute(
+        sqlalchemy.text(
+            "SELECT run_id, CAST(run_header -> 'scope' ->> 'dependent_date' "
+            " AS date) AS dependent_date FROM options_partition_revisions "
+            "WHERE ticker = :t AND snapshot_date = :d"),
+        {"t": ticker, "d": snapshot_date}).one_or_none()
+    if revision is None:  # never repaired
+        return visibility, None
+    scope = {"t": ticker, "d": snapshot_date, "dependent": revision.dependent_date}
+    statement = sqlalchemy.text(f"SELECT * FROM {table} WHERE {condition}")
+    live_rows = conn.execute(
+        statement, {name: scope[name] for name in statement.compile().params}
+    ).mappings()
+    if not validate_partition(conn, revision.run_id, table, pk_cols, live_rows,
+                              ticker=ticker):
+        log.warning("options_revisions: %s of %s %s is not as run %s recorded it",
+                    table, ticker, snapshot_date, revision.run_id)
+        return Visibility.unavailable("unrecorded_mutation"), None
+    return visibility, revision.run_id
+
+
+def read_partition_as_of(engine, *, ticker: str, snapshot_date: date,
+                         as_of: datetime, table: str, pk_cols: Sequence[str],
+                         select_sql: str, params: Mapping[str, Any]
+                         ) -> PartitionRead:
+    """What *select_sql* returns, if the partition may be used at *as_of*.
+
+    The visibility check, the validation and the select share one snapshot, so
+    the data is exactly what was validated: *select_sql* must select from the
+    partition's rows of *table* only. *snapshot_date* is the source date, for
+    the feature tables too. *pk_cols* is the key the recovery records the table
+    by, in its order. A malformed ticker, a naive *as_of* and a table no
+    recovery writes raise ValueError before the database is reached.
+    """
+    require_ticker(ticker)
+    as_of = as_utc_instant(as_of)
+    _partition_condition(table)
+    with engine.connect() as conn:
+        if not hold_one_snapshot(conn):
+            return PartitionRead(
+                Visibility.unavailable("unrecorded_mutation"), None, None)
+        visibility, run_id = partition_visibility(
+            conn, ticker=ticker, snapshot_date=snapshot_date, as_of=as_of,
+            table=table, pk_cols=pk_cols)
+        if not visibility.visible:
+            return PartitionRead(visibility, None, None)
+        frame = pd.read_sql(sqlalchemy.text(select_sql), conn, params=dict(params))
+    return PartitionRead(visibility, frame, run_id)
