@@ -26,8 +26,8 @@ import logging
 import sys
 import time
 from contextlib import contextmanager
-from datetime import date, datetime, time as clock
-from typing import Callable, Optional, Sequence
+from datetime import date, datetime, time as clock, timedelta
+from typing import Callable, NamedTuple, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -37,13 +37,15 @@ from gcp.bar_recompute import ALLOWED_TICKERS, bars_basis, code_version
 from gcp.fetchers.fetch_alphavantage_intraday import (
     FETCH_OK, _av_cfg, fetch_month, get_api_keys,
 )
-from gcp.fetchers.fetch_market_data import minute_bars_request
+from gcp.fetchers.fetch_market_data import PREMARKET_COLUMNS, minute_bars_request, premarket_snapshot
 from gcp.fetchers.intraday_bar_flags import judge_month, read_window, session_digests
+from gcp.fetchers.premarket_as_read import read_record
 from lib import bar_prints
 from lib.eastern_time import (
-    eastern_bounds_utc, eastern_index_to_utc, intraday_month_window, market_date,
-    market_today, sessions_between, utc_now,
+    as_eastern_time, eastern_bounds_utc, eastern_index_to_utc, intraday_month_window,
+    localize_assuming_utc, market_date, market_today, require_aware, sessions_between, utc_now,
 )
+from lib.strat_levels import load_level_params
 
 log = logging.getLogger(__name__)
 
@@ -465,12 +467,212 @@ def _read_replay_bars(run_id: str, ticker: str, start: datetime, end: datetime) 
     return frame[cols]
 
 
-def fix_flags(run_id: str) -> int:
-    """The flags half of `fix`: for each ticker of the run, one strict read
-    of the live coverage rows of RULE_VERSION over the target months, then
-    for each target month one strict read of the run's bars over its read
-    window and one transaction replacing the run's flag and coverage rows of
-    that ticker-month."""
+# -- fix: the premarket reads ---------------------------------------------------------
+
+class MorningRead(NamedTuple):
+    """One premarket read of a session: its kind, its cutoff instant, where
+    its bars come from and, for an as-read read, the object."""
+    read_kind: str
+    cutoff: datetime
+    bar_source: str
+    object_name: Optional[str]
+
+
+_LATE_SLOT = clock(9, 20)
+# The refresh schedule `20 8 * * 1-5` (gcp/deploy.sh): the early read's
+# cutoff when the run recorded none and no object exists.
+_EARLY_DEFAULT = clock(8, 20)
+_EARLY_HORIZON = clock(8, 30)
+_LATE_HORIZON = clock(9, 30)
+_NIGHTLY = clock(9, 30)
+
+
+def _at(session: date, wall: clock) -> datetime:
+    return eastern_bounds_utc(session, wall, wall)[0]
+
+
+def _object_instant(name: str) -> datetime:
+    stamp = name.rsplit('/', 1)[-1].split('.', 1)[0]
+    return localize_assuming_utc(datetime.strptime(stamp, '%Y%m%dT%H%M%S%fZ'))
+
+
+def _instant_of(value) -> Optional[datetime]:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    return require_aware(pd.Timestamp(value).to_pydatetime(), name='fetched_at')
+
+
+def morning_reads(session: date, published: list[dict], objects: list[str]) -> list[MorningRead]:
+    """The reads of a session (pure; Choice 11). A published row or an
+    object is the early refresh's when the Eastern time of its instant
+    (the basis premarket.fetched_at, or the object's name) is before 09:20,
+    the late refresh's otherwise. A slot's read uses the published basis's
+    fetched_at as its cutoff, from the object at that instant when there is
+    one (as_read), else from the pull (vendor_revised); with no published
+    instant, the latest object of the slot before 08:30 (early) or 09:30
+    (late); with neither, the early read is 08:20:00 ET from the pull and
+    there is no late read. nightly_0930 is 09:30:00 ET from the pull."""
+    def slot(instant: datetime) -> str:
+        return 'late' if as_eastern_time(instant).time() >= _LATE_SLOT else 'early'
+
+    stamps = [_instant_of(p.get('fetched_at')) for p in published]
+    stamps = [t for t in stamps if t is not None]
+    held = sorted((_object_instant(n), n) for n in objects)
+    reads = []
+    for name, kind, horizon in (('early', 'refresh_0820', _EARLY_HORIZON),
+                                ('late', 'refresh_0920', _LATE_HORIZON)):
+        mine = [t for t in stamps if slot(t) == name]
+        slot_objects = [(t, n) for t, n in held if slot(t) == name]
+        if mine:
+            cutoff = max(mine)
+            match = [n for t, n in slot_objects if t == cutoff]
+            reads.append(MorningRead(kind, cutoff, 'as_read' if match else 'vendor_revised',
+                                     match[0] if match else None))
+            continue
+        before = [(t, n) for t, n in slot_objects if t < _at(session, horizon)]
+        if before:
+            cutoff, chosen = before[-1]
+            reads.append(MorningRead(kind, cutoff, 'as_read', chosen))
+        elif name == 'early':
+            reads.append(MorningRead(kind, _at(session, _EARLY_DEFAULT), 'vendor_revised', None))
+    reads.append(MorningRead('nightly_0930', _at(session, _NIGHTLY), 'vendor_revised', None))
+    return reads
+
+
+def prior_inputs(daily: pd.DataFrame, session: date) -> dict:
+    """The stored close, open, atr_14 and atr_5 of the last market_data_daily
+    row before `session` with a close (pure; Choice 10, the refresh's rule)."""
+    def number(value):
+        return float(value) if value is not None and pd.notna(value) else None
+
+    rows = daily[(daily['date'] < session) & daily['close'].notna()]
+    if rows.empty:
+        return {'close': None, 'open': None, 'atr_14': None, 'atr_5': None}
+    row = rows.sort_values('date').iloc[-1]
+    return {key: number(row.get(key)) for key in ('close', 'open', 'atr_14', 'atr_5')}
+
+
+def premarket_read(ticker: str, session: date, bars: pd.DataFrame, prior: dict, level_params,
+                   cutoff: datetime, *, recorded_filter: Optional[dict] = None) -> dict:
+    """One replay.premarket row: premarket_snapshot over the session's bars
+    stamped from 04:00 ET and before `cutoff`, read at the cutoff. Status ok,
+    or no_premarket_bars with every value NULL when the snapshot is None."""
+    start = _at(session, clock(4))
+    read = bars[(bars['ts'] >= start) & (bars['ts'] < cutoff)].reset_index(drop=True)
+    snap = premarket_snapshot(
+        ticker, session, read[['ts', 'open', 'high', 'low', 'close', 'volume']],
+        prior, level_params, cutoff, recorded_filter=recorded_filter)
+    basis_rows = read if 'inserted_at' in read else read.assign(inserted_at=pd.NaT)
+    row = {'ticker': ticker, 'date': session, 'cutoff': cutoff,
+           'status': 'ok' if snap is not None else 'no_premarket_bars',
+           'prior_inputs': dict(prior), 'bars_basis': bars_basis(basis_rows)}
+    for column in PREMARKET_COLUMNS:
+        row[column] = None if snap is None else snap[column]
+    return row
+
+
+def _record_bars(data: bytes) -> pd.DataFrame:
+    _header, bars = read_record(data)
+    bars['ts'] = eastern_index_to_utc(pd.DatetimeIndex(bars['ts']))
+    return bars
+
+
+def premarket_rows(ticker: str, session: date, pull_bars: pd.DataFrame,
+                   reads: Sequence[MorningRead], read_object: Callable[[str], bytes],
+                   prior: dict, level_params, *,
+                   recorded_filter: Optional[dict] = None) -> list[dict]:
+    """The session's replay.premarket rows, each read from its own source:
+    an as_read read from its object's bars, every other read (nightly_0930
+    always) from the pull."""
+    rows = []
+    for read in reads:
+        if read.bar_source == 'as_read':
+            data = read_object(read.object_name)
+            if data is None:
+                raise replay_store.ReplayRowMissing(f'the as-read object {read.object_name} is gone')
+            bars = _record_bars(data)
+        else:
+            bars = pull_bars
+        row = premarket_read(ticker, session, bars, prior, level_params, read.cutoff,
+                             recorded_filter=recorded_filter)
+        row.update({'read_kind': read.read_kind, 'bar_source': read.bar_source,
+                    'as_read_object': read.object_name})
+        rows.append(row)
+    return rows
+
+
+PUBLISHED_SQL = (
+    "SELECT ticker, analysis_date, run_kind, written_at, level_basis "
+    "FROM premarket_analysis_history WHERE ticker = ANY(:tickers) "
+    "AND analysis_date >= :first AND analysis_date <= :last "
+    "AND run_kind IN ('scheduled', 'live')"
+)
+DAILY_SQL = (
+    "SELECT date, open, close, atr_14, atr_5 FROM market_data_daily "
+    "WHERE ticker = :t AND date < :last AND date >= :since ORDER BY date"
+)
+PREMARKET_ROW_COLUMNS = (
+    'replay_run_id', 'ticker', 'date', 'read_kind', 'cutoff', 'bar_source', 'as_read_object',
+    'status', *PREMARKET_COLUMNS, 'prior_inputs', 'bars_basis')
+_JSON_PREMARKET = ('pre_filter_params', 'prior_inputs', 'bars_basis')
+DELETE_PREMARKET_SQL = (
+    "DELETE FROM replay.premarket WHERE replay_run_id = :r AND ticker = :t "
+    "AND date >= :first AND date <= :last"
+)
+INSERT_PREMARKET_SQL = (
+    "INSERT INTO replay.premarket (" + ", ".join(PREMARKET_ROW_COLUMNS) + ") VALUES ("
+    + ", ".join(f"CAST(:{c} AS JSONB)" if c in _JSON_PREMARKET else ":" + c
+                for c in PREMARKET_ROW_COLUMNS) + ")"
+)
+RUN_FIXED_SQL = (
+    "UPDATE replay.runs SET status = 'fixed', bar_source = CAST(:bar_source AS JSONB), "
+    "updated_at = NOW() WHERE replay_run_id = :r"
+)
+_DAILY_LOOKBACK_DAYS = 400
+
+
+def _published_by(frame: pd.DataFrame) -> dict:
+    """(ticker, session) -> the scheduled or live rows written before 09:30
+    ET, each as {'fetched_at', 'run_kind', 'written_at'} (Decision 8)."""
+    out: dict = {}
+    for row in frame.itertuples(index=False):
+        session = pd.Timestamp(row.analysis_date).date()
+        written = require_aware(pd.Timestamp(row.written_at).to_pydatetime(), name='written_at')
+        if written >= _at(session, clock(9, 30)):
+            continue
+        basis = row.level_basis
+        if isinstance(basis, str):
+            basis = json.loads(basis)
+        premarket = (basis or {}).get('premarket') if isinstance(basis, dict) else None
+        fetched = premarket.get('fetched_at') if isinstance(premarket, dict) else None
+        out.setdefault((str(row.ticker), session), []).append(
+            {'fetched_at': fetched, 'run_kind': row.run_kind, 'written_at': written})
+    return out
+
+
+def _db_value(column: str, value):
+    if column in _JSON_PREMARKET:
+        return None if value is None else json.dumps(value, sort_keys=True, default=str)
+    item = getattr(value, 'item', None)
+    if callable(item) and type(value).__module__ == 'numpy':
+        return item()
+    return value
+
+
+def fix(run_id: str) -> int:
+    """Apply the live data fixes to the run's bars (spec Design 4).
+
+    Per ticker: one strict read of the live coverage rows of RULE_VERSION and
+    one bounded strict daily read; per ticker and target month one strict
+    read of the run's bars over the month's read window and one transaction
+    replacing the run's flag and coverage rows of that ticker-month; per
+    ticker-session one listing of its premarket-as-read objects; per ticker
+    one transaction replacing its replay.premarket rows. Once a run: one
+    strict read of the published history rows and load_level_params once a
+    distinct session. Then replay.runs records the bar source of each
+    session and status fixed."""
     import sqlalchemy  # noqa: PLC0415
 
     with replay_store.run_context(run_id):
@@ -478,62 +680,103 @@ def fix_flags(run_id: str) -> int:
         if run is None:
             log.error('fix refused: no run %s in replay.runs', run_id)
             return 1
-        requested = sessions_between(run['first_session'], run['last_session'])
-        months = target_months(run['first_session'], run['last_session'])
+        if run['status'] not in ('pulled', 'fixed', 'compared'):
+            log.error('fix refused: run %s is %s, not pulled', run_id, run['status'])
+            return 1
+        first, last = run['first_session'], run['last_session']
+        requested = sessions_between(first, last)
+        months = target_months(first, last)
+        bucket = replay_store.replay_bucket()
         now = utc_now()
         code = code_version()
         engine = database.get_engine()
+        published = _published_by(database.query_to_dataframe_strict(
+            PUBLISHED_SQL, {'tickers': run['tickers'], 'first': first, 'last': last}))
+        params = {s: load_level_params(database.query_to_dataframe_strict, run['tickers'], s)
+                  for s in requested}
+        bar_source: dict = {}
         for ticker in run['tickers']:
             live = database.query_to_dataframe_strict(LIVE_COVERAGE_SQL, {
                 't': ticker, 'v': bar_prints.RULE_VERSION,
                 'first': date(*months[0], 1), 'last': date(*months[-1], 1)})
             checked = {(pd.Timestamp(r.month).year, pd.Timestamp(r.month).month): _instant(r.checked_at)
                        for r in live.itertuples(index=False)}
+            daily = database.query_to_dataframe_strict(DAILY_SQL, {
+                't': ticker, 'last': last, 'since': first - timedelta(days=_DAILY_LOOKBACK_DAYS)})
+            daily['date'] = [pd.Timestamp(d).date() for d in daily['date']]
+            premarket: list[dict] = []
             for month in months:
                 start, end = read_window(month)
                 m_start, m_end = intraday_month_window(*month)
                 bars = _read_replay_bars(run_id, ticker, start, end)
                 cut = checked.get(month)
                 flags, coverage = judge_replay_month(bars, month, cut, requested)
-                key = {'r': run_id, 't': ticker, 'v': bar_prints.RULE_VERSION,
-                       'm_start': m_start, 'm_end': m_end}
-                rows = [{
-                    'replay_run_id': run_id, 'ticker': ticker, 'interval': '1min',
-                    'ts': f.ts.to_pydatetime(), 'side': f.side,
-                    'rule_version': bar_prints.RULE_VERSION, 'print_kind': f.print_kind,
-                    'session_part': f.session_part, 'observed': float(f.observed),
-                    'reference': float(f.reference), 'bound': float(f.bound),
-                    'scale': float(f.scale), 'excess_bp': float(f.excess_bp),
-                    'read_start': start, 'read_end': end, 'detected_at': now, 'checked_at': now,
-                    'run_id': run_id, 'judged_with': f.judged_with,
-                } for f in flags.itertuples(index=False)]
-                read = bars if cut is None else bars[bars['ts'] < cut]
-                cover = {
-                    'replay_run_id': run_id, 'ticker': ticker, 'interval': '1min',
-                    'ts': m_start, 'rule_version': bar_prints.RULE_VERSION,
-                    'month': date(month[0], month[1], 1), 'read_start': start, 'read_end': end,
-                    'params': json.dumps(dict(bar_prints.PARAMS), sort_keys=True),
-                    'bars_in_month': coverage['bars_in_month'],
-                    'bars_judged': coverage['bars_judged'],
-                    'first_judged_ts': _instant(coverage['first_judged_ts']),
-                    'last_judged_ts': _instant(coverage['last_judged_ts']),
-                    **{k: coverage[k] for k in coverage if k.startswith('flags_')},
-                    'bars_basis': json.dumps(bars_basis(read), sort_keys=True, default=str),
-                    'session_sha256': json.dumps(session_digests(read), sort_keys=True),
-                    'code_version': json.dumps(code, sort_keys=True),
-                    'run_id': run_id, 'checked_at': now, 'cut_at': coverage['cut_at'],
-                    'cut_source': coverage['cut_source'], 'full_pass': coverage['full_pass'],
-                }
-                with engine.begin() as conn:
-                    conn.execute(sqlalchemy.text(DELETE_FLAGS_SQL), key)
-                    conn.execute(sqlalchemy.text(DELETE_COVERAGE_SQL), key)
-                    if rows:
-                        conn.execute(sqlalchemy.text(INSERT_FLAGS_SQL), rows)
-                    conn.execute(sqlalchemy.text(INSERT_COVERAGE_SQL), cover)
-                log.info('fix flags run=%s ticker=%s month=%04d-%02d flags=%d full_pass=%s cut=%s',
-                         run_id, ticker, month[0], month[1], len(rows), coverage['full_pass'],
-                         coverage['cut_source'])
+                _write_flags(engine, sqlalchemy, run_id, ticker, month, start, end, m_start, m_end,
+                             bars, cut, flags, coverage, now, code)
+                for session in (s for s in requested if (s.year, s.month) == month):
+                    names = bucket.names(f'{replay_store.AS_READ_PREFIX}/{session.isoformat()}/{ticker}/')
+                    reads = morning_reads(session, published.get((ticker, session), []), names)
+                    rows = premarket_rows(ticker, session, bars, reads, bucket.read,
+                                          prior_inputs(daily, session),
+                                          params[session].get(ticker))
+                    premarket.extend(rows)
+                    bar_source.setdefault(session.isoformat(), {})[ticker] = reads[0].bar_source
+            values = [{c: _db_value(c, {**row, 'replay_run_id': run_id}.get(c))
+                       for c in PREMARKET_ROW_COLUMNS} for row in premarket]
+            with engine.begin() as conn:
+                conn.execute(sqlalchemy.text(DELETE_PREMARKET_SQL),
+                             {'r': run_id, 't': ticker, 'first': first, 'last': last})
+                if values:
+                    conn.execute(sqlalchemy.text(INSERT_PREMARKET_SQL), values)
+            log.info('fix premarket run=%s ticker=%s rows=%d no_premarket_bars=%d', run_id, ticker,
+                     len(values), sum(v['status'] == 'no_premarket_bars' for v in values))
+        database.execute_sql(RUN_FIXED_SQL, {
+            'r': run_id, 'bar_source': json.dumps(bar_source, sort_keys=True)})
         return 0
+
+
+def _write_flags(engine, sqlalchemy, run_id, ticker, month, start, end, m_start, m_end,
+                 bars, cut, flags, coverage, now, code) -> None:
+    """One transaction replacing the run's flag and coverage rows of one
+    ticker-month."""
+    key = {'r': run_id, 't': ticker, 'v': bar_prints.RULE_VERSION,
+           'm_start': m_start, 'm_end': m_end}
+    rows = [{
+        'replay_run_id': run_id, 'ticker': ticker, 'interval': '1min',
+        'ts': f.ts.to_pydatetime(), 'side': f.side,
+        'rule_version': bar_prints.RULE_VERSION, 'print_kind': f.print_kind,
+        'session_part': f.session_part, 'observed': float(f.observed),
+        'reference': float(f.reference), 'bound': float(f.bound),
+        'scale': float(f.scale), 'excess_bp': float(f.excess_bp),
+        'read_start': start, 'read_end': end, 'detected_at': now, 'checked_at': now,
+        'run_id': run_id, 'judged_with': f.judged_with,
+    } for f in flags.itertuples(index=False)]
+    read = bars if cut is None else bars[bars['ts'] < cut]
+    cover = {
+        'replay_run_id': run_id, 'ticker': ticker, 'interval': '1min',
+        'ts': m_start, 'rule_version': bar_prints.RULE_VERSION,
+        'month': date(month[0], month[1], 1), 'read_start': start, 'read_end': end,
+        'params': json.dumps(dict(bar_prints.PARAMS), sort_keys=True),
+        'bars_in_month': coverage['bars_in_month'],
+        'bars_judged': coverage['bars_judged'],
+        'first_judged_ts': _instant(coverage['first_judged_ts']),
+        'last_judged_ts': _instant(coverage['last_judged_ts']),
+        **{k: coverage[k] for k in coverage if k.startswith('flags_')},
+        'bars_basis': json.dumps(bars_basis(read), sort_keys=True, default=str),
+        'session_sha256': json.dumps(session_digests(read), sort_keys=True),
+        'code_version': json.dumps(code, sort_keys=True),
+        'run_id': run_id, 'checked_at': now, 'cut_at': coverage['cut_at'],
+        'cut_source': coverage['cut_source'], 'full_pass': coverage['full_pass'],
+    }
+    with engine.begin() as conn:
+        conn.execute(sqlalchemy.text(DELETE_FLAGS_SQL), key)
+        conn.execute(sqlalchemy.text(DELETE_COVERAGE_SQL), key)
+        if rows:
+            conn.execute(sqlalchemy.text(INSERT_FLAGS_SQL), rows)
+        conn.execute(sqlalchemy.text(INSERT_COVERAGE_SQL), cover)
+    log.info('fix flags run=%s ticker=%s month=%04d-%02d flags=%d full_pass=%s cut=%s',
+             run_id, ticker, month[0], month[1], len(rows), coverage['full_pass'],
+             coverage['cut_source'])
 
 
 # -- command line -------------------------------------------------------------------
@@ -551,6 +794,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument('--tickers', required=True, help='comma separated: SPY,QQQ,IWM')
     p.add_argument('--from', dest='first', required=True, type=_date)
     p.add_argument('--to', dest='last', required=True, type=_date)
+    f = sub.add_parser('fix', help='apply the live data fixes to the run (flags, premarket)')
+    f.add_argument('--run-id', required=True)
     return parser
 
 
@@ -561,6 +806,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             if args.command == 'pull':
                 return pull(args.run_id, [t for t in args.tickers.split(',') if t.strip()],
                             args.first, args.last, today=_today(), sleep=time.sleep)
+            if args.command == 'fix':
+                return fix(args.run_id)
     except replay_store.ReplayConfigError as exc:
         log.error('%s refused: %s', args.command, exc)
         return 2

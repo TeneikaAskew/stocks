@@ -50,6 +50,10 @@ REPLAY_TABLES: tuple[str, ...] = (
 OBJECT_PREFIX = 'replay/v1'
 AS_READ_PREFIX = 'premarket-as-read/v1'
 
+# The premarket reads of a session (spec Design 4): the 08:20 and 09:20
+# refreshes' reads and the nightly's 09:30 read.
+READ_KINDS = ('refresh_0820', 'refresh_0920', 'nightly_0930')
+
 
 class ReplayConfigError(ValueError):
     """A replay was started wrong: a malformed run id, a run id that
@@ -72,6 +76,11 @@ class ReplayWriteRefused(RuntimeError):
 
     def __reduce__(self):
         return (type(self), (self.statement, self.targets, self.where))
+
+
+class ReplayRowMissing(LookupError):
+    """A row the run should hold is not there (the fix or the brief was not
+    run for it): never read as 'no data'."""
 
 
 # -- the run context ------------------------------------------------------------
@@ -125,6 +134,62 @@ def replay_table(live: str) -> str:
     """The schema replay mirror of a live table. KeyError for a table with
     no mirror."""
     return MIRRORS[live]
+
+
+# -- the run's own reads ----------------------------------------------------------
+
+_PREMARKET_VALUES = (
+    'pre_high', 'pre_low', 'pre_vwap', 'pre_volume', 'gap_pct', 'pre_range_atr',
+    'pre_fetched_at', 'pre_excluded_stale_prints', 'pre_excluded_spikes',
+    'pre_filter_status', 'pre_filter_params')
+READ_PREMARKET_SQL = (
+    "SELECT status, " + ", ".join(_PREMARKET_VALUES) + " FROM replay.premarket "
+    "WHERE replay_run_id = :r AND ticker = :t AND date = :d AND read_kind = :k"
+)
+READ_LEVEL_BASIS_SQL = (
+    "SELECT level_basis FROM replay.premarket_analysis "
+    "WHERE replay_run_id = :r AND ticker = :t AND analysis_date = :d"
+)
+
+
+def read_premarket(query_fn, run_id: str, ticker: str, session, read_kind: str) -> Optional[dict]:
+    """The session premarket the run's fix computed for `read_kind`, in the
+    shape lib.strat_levels.premarket_snapshot_from_row returns. None when the
+    row says no_premarket_bars (the session had no premarket bar before the
+    cutoff); ReplayRowMissing when there is no row. `query_fn` must raise on
+    failure (gcp.database.query_to_dataframe_strict)."""
+    import json  # noqa: PLC0415
+
+    from lib.strat_levels import premarket_snapshot_from_row  # noqa: PLC0415
+
+    if read_kind not in READ_KINDS:
+        raise ReplayConfigError(f'read kind {read_kind!r} is not one of {READ_KINDS}')
+    frame = query_fn(READ_PREMARKET_SQL, {'r': run_id, 't': ticker, 'd': session, 'k': read_kind})
+    if frame is None or frame.empty:
+        raise ReplayRowMissing(
+            f'replay.premarket holds no {read_kind} row for run {run_id} {ticker} {session}: '
+            'run `fix` for the run first')
+    row = frame.iloc[0].to_dict()
+    if row['status'] == 'no_premarket_bars':
+        return None
+    params = row.get('pre_filter_params')
+    if isinstance(params, str):
+        row['pre_filter_params'] = json.loads(params)
+    return premarket_snapshot_from_row(row, session)
+
+
+def read_level_basis(query_fn, run_id: str, ticker: str, session) -> dict:
+    """The level_basis of the run's canonical replay.premarket_analysis row
+    for the ticker and session; ReplayRowMissing when there is none."""
+    import json  # noqa: PLC0415
+
+    frame = query_fn(READ_LEVEL_BASIS_SQL, {'r': run_id, 't': ticker, 'd': session})
+    if frame is None or frame.empty or frame.iloc[0]['level_basis'] is None:
+        raise ReplayRowMissing(
+            f'replay.premarket_analysis holds no level basis for run {run_id} {ticker} {session}: '
+            'run the replay brief for the session first')
+    basis = frame.iloc[0]['level_basis']
+    return json.loads(basis) if isinstance(basis, str) else dict(basis)
 
 
 # -- the statement classifier --------------------------------------------------

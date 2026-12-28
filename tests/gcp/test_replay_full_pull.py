@@ -436,8 +436,10 @@ def test_fetch_month_without_an_observer_is_unchanged(monkeypatch):
     assert 'on_response' not in src
 
 
-@pytest.mark.parametrize('argv_tail', [['pull', '--tickers', 'SPY', '--from', '2026-11-16',
-                                        '--to', '2026-11-16']])
+@pytest.mark.parametrize('argv_tail', [
+    ['pull', '--tickers', 'SPY', '--from', '2026-11-16', '--to', '2026-11-16'],
+    ['fix'],
+])
 def test_the_cli_fences_its_connections(monkeypatch, pull_env, argv_tail):
     import pg8000.dbapi
 
@@ -447,6 +449,14 @@ def test_the_cli_fences_its_connections(monkeypatch, pull_env, argv_tail):
     db, storage, install_vendor = pull_env
     install_vendor({('SPY', '2026-11'): fx.vendor_body('SPY', _spy_four_bars()),
                     ('SPY', '2026-10'): fx.one_bar_body('SPY', '2026-10-30 19:59:00')})
+    if argv_tail[0] == 'fix':
+        run = _run_row(tickers=('SPY',), first=date(2026, 11, 16), last=date(2026, 11, 16))
+        db.routes = [('FROM replay.runs', lambda sql, p: (list(run), [tuple(run.values())])),
+                     ('FROM intraday_bar_flag_coverage', lambda sql, p: (['month', 'checked_at'], [])),
+                     ('FROM replay.intraday_bars', lambda sql, p: (
+                         ['ts', 'open', 'high', 'low', 'close', 'volume', 'inserted_at'], []))]
+        _fix_routes(db, monkeypatch)
+        fx.install_bucket(monkeypatch, storage)
     made = []
 
     def driver(**kw):
@@ -593,18 +603,45 @@ def _fix_db(monkeypatch, run=None, coverage=None, bars=None):
     return db
 
 
+def _fix_routes(db, monkeypatch, published_rows=()):
+    from gcp import replay_full_pull
+
+    def published(sql, params):
+        return ['ticker', 'analysis_date', 'run_kind', 'written_at', 'level_basis'], list(published_rows)
+
+    def daily(sql, params):
+        cols = ['date', 'open', 'close', 'atr_14', 'atr_5']
+        ticker = next(p for p in params if p in fx.TICKERS)
+        frame = fx.daily_rows(ticker)
+        return cols, [tuple(r) for r in frame[cols].itertuples(index=False)]
+
+    def level_params(sql, params):
+        return ['ticker'], []
+
+    db.routes = [('FROM premarket_analysis_history', published),
+                 ('FROM market_data_daily', daily),
+                 ('FROM ticker_level_params', level_params), *db.routes]
+
+    def load_level_params(query, tickers, session):
+        query('SELECT ticker FROM ticker_level_params', {})
+        return {}
+    monkeypatch.setattr(replay_full_pull, 'load_level_params', load_level_params)
+    return fx.install_bucket(monkeypatch, fx.FakeStorage())
+
+
 def test_fix_flags_io_shape(monkeypatch):
     from gcp import replay_full_pull
 
     frame = _seven_bars()
     db = _fix_db(monkeypatch, run=_run_row(first=date(2026, 11, 16), last=date(2026, 11, 16)),
                  bars={'frame': frame})
-    commits = db.commits
-    assert replay_full_pull.fix_flags(RUN) == 0
+    _fix_routes(db, monkeypatch)
+    assert replay_full_pull.fix(RUN) == 0
     reads = [t for t, _ in db.statements]
     assert sum('FROM intraday_bar_flag_coverage' in t for t in reads) == 3
     assert sum('FROM replay.intraday_bars' in t for t in reads) == 3
-    assert db.commits - commits == 3
+    flag_transactions = [s for s in db.driver_log if s.startswith('DELETE FROM replay.intraday_bar_flags ')]
+    assert len(flag_transactions) == 3
     flag_writes = db.inserted_rows('replay.intraday_bar_flags')
     assert flag_writes and {r['replay_run_id'] for r in flag_writes} == {RUN}
     assert {r['judged_with'] for r in flag_writes} == {'cut'}     # no live coverage: no cut
@@ -612,4 +649,224 @@ def test_fix_flags_io_shape(monkeypatch):
     assert len(coverage) == 3 and {c['cut_source'] for c in coverage} == {'none'}
     from gcp.replay_store import write_targets
     targets = {t for s in db.driver_log for t in (write_targets(s) or ())}
-    assert targets == {'replay.intraday_bar_flags', 'replay.intraday_bar_flag_coverage'}
+    assert targets == {'replay.intraday_bar_flags', 'replay.intraday_bar_flag_coverage',
+                       'replay.premarket', 'replay.runs'}
+
+
+# -- the premarket reads, each from its own source (Task 7: D5) ------------------
+
+from datetime import time as _clock  # noqa: E402
+
+from lib.eastern_time import eastern_bounds_utc as _bounds  # noqa: E402
+
+
+def _et(session, hh, mm, ss=0, us=0):
+    from lib.eastern_time import ET
+    return datetime(session.year, session.month, session.day, hh, mm, ss, us, tzinfo=ET).astimezone(timezone.utc)
+
+
+def _prior(ticker, session):
+    from gcp.replay_full_pull import prior_inputs
+    return prior_inputs(fx.daily_rows(ticker), session)
+
+
+@pytest.mark.parametrize('ticker, high, low', [
+    ('SPY', 752.90, 747.96), ('QQQ', 675.49, 668.33), ('IWM', 276.97, 275.74)])
+def test_premarket_reads_are_premarket_snapshot_at_each_cutoff(ticker, high, low):
+    from gcp.fetchers.fetch_market_data import PREMARKET_COLUMNS, premarket_snapshot
+    from gcp.replay_full_pull import premarket_read
+
+    session = date(2026, 11, 16)
+    bars = fx.fresh_bars(ticker, session)
+    prior = _prior(ticker, session)
+    rf = fx.recorded_filter(ticker, session)
+    cutoff = fx.published_cutoff(ticker, session)
+    row = premarket_read(ticker, session, bars, prior, None, cutoff, recorded_filter=rf)
+    snap = premarket_snapshot(ticker, session, bars[bars['ts'] < cutoff].reset_index(drop=True),
+                              prior, None, cutoff, recorded_filter=rf)
+    assert row['status'] == 'ok'
+    assert {c: row[c] for c in PREMARKET_COLUMNS} == snap
+    assert (row['pre_high'], row['pre_low']) == (high, low)
+    assert row['cutoff'] == cutoff
+
+    # a bar stamped at the cutoff instant is not read
+    at = _et(session, 8, 20)
+    spiked = bars.copy()
+    spiked.loc[spiked['ts'] == pd.Timestamp(at), 'high'] = 9999.0
+    before = premarket_read(ticker, session, bars, prior, None, at, recorded_filter=rf)
+    after = premarket_read(ticker, session, spiked, prior, None, at, recorded_filter=rf)
+    assert before['pre_high'] == after['pre_high']
+
+
+def _as_read_record(ticker, session, fetched_at, bars_eastern):
+    from gcp.fetchers import premarket_as_read
+    from gcp.fetchers.fetch_market_data import minute_bars_request
+
+    frame = bars_eastern.set_index('ts').rename(columns={
+        'open': 'Open', 'high': 'High', 'low': 'Low', 'close': 'Close', 'volume': 'Volume'})
+    return premarket_as_read.build_record(
+        ticker=ticker, session_date=session, fetched_at=fetched_at, bars=frame,
+        vendor_params=minute_bars_request(ticker, f'{session:%Y-%m}'), snapshot=None,
+        execution=None, task_attempt=None)
+
+
+def test_each_read_kind_reads_its_own_source():
+    from gcp.fetchers import premarket_as_read
+    from gcp.replay_full_pull import morning_reads, premarket_rows
+
+    session = date(2026, 11, 13)
+    fetched_at = fx.published_cutoff('SPY', session)
+    eastern = fx.eastern_bars('SPY', session)
+    from lib.eastern_time import utc_to_eastern_naive
+    cut_eastern = pd.Timestamp(utc_to_eastern_naive(pd.DatetimeIndex([fetched_at]))[0])
+    record = _as_read_record('SPY', session, fetched_at, eastern[eastern['ts'] < cut_eastern])
+    name = premarket_as_read.object_name('SPY', session, fetched_at)
+    published = [{'fetched_at': fetched_at, 'run_kind': 'scheduled'}]
+    reads = morning_reads(session, published, [name])
+    assert [(r.read_kind, r.bar_source, r.object_name) for r in reads] == [
+        ('refresh_0820', 'as_read', name), ('nightly_0930', 'vendor_revised', None)]
+
+    pull = fx.fresh_bars('SPY', session)
+    prior = _prior('SPY', session)
+    rf = fx.recorded_filter('SPY', session)
+    rows = premarket_rows('SPY', session, pull, reads, {name: record}.__getitem__, prior, None,
+                          recorded_filter=rf)
+    by_kind = {r['read_kind']: r for r in rows}
+    early, nightly = by_kind['refresh_0820'], by_kind['nightly_0930']
+    assert early['pre_high'] == 759.75
+    assert early['pre_filter_params']['confirmed']['raw_high'] == 759.86
+    assert early['as_read_object'] == name and early['bar_source'] == 'as_read'
+    assert nightly['pre_high'] == 762.67
+    assert nightly['pre_filter_params']['confirmed']['raw_high'] == 762.6931
+    assert nightly['as_read_object'] is None
+
+    # a nightly read is never computed from a record
+    other = eastern.copy()
+    other.loc[other['ts'] == pd.Timestamp('2026-11-13 09:00'), 'high'] = 9999.0
+    record2 = _as_read_record('SPY', session, fetched_at, other[other['ts'] < cut_eastern])
+    rows2 = premarket_rows('SPY', session, pull, reads, {name: record2}.__getitem__, prior, None,
+                           recorded_filter=rf)
+    nightly2 = {r['read_kind']: r for r in rows2}['nightly_0930']
+    assert {k: nightly2[k] for k in ('pre_high', 'pre_low', 'pre_vwap')} == {
+        k: nightly[k] for k in ('pre_high', 'pre_low', 'pre_vwap')}
+
+
+def test_morning_reads():
+    from gcp.fetchers import premarket_as_read
+    from gcp.replay_full_pull import morning_reads
+
+    session = date(2026, 11, 16)
+    early = _et(session, 8, 20, 58)
+    reads = morning_reads(session, [{'fetched_at': early}], [])
+    assert [(r.read_kind, r.cutoff, r.bar_source, r.object_name) for r in reads] == [
+        ('refresh_0820', early, 'vendor_revised', None),
+        ('nightly_0930', _et(session, 9, 30), 'vendor_revised', None)]
+
+    name = premarket_as_read.object_name('SPY', session, early)
+    reads = morning_reads(session, [{'fetched_at': early}], [name])
+    assert (reads[0].bar_source, reads[0].object_name) == ('as_read', name)
+
+    late = _et(session, 9, 20, 49)
+    reads = morning_reads(session, [{'fetched_at': early}, {'fetched_at': late}], [])
+    assert [r.read_kind for r in reads] == ['refresh_0820', 'refresh_0920', 'nightly_0930']
+    assert reads[1].cutoff == late and reads[1].bar_source == 'vendor_revised'
+
+    reads = morning_reads(session, [], [])
+    assert reads[0].cutoff == _et(session, 8, 20) and reads[0].bar_source == 'vendor_revised'
+    assert [r.read_kind for r in reads] == ['refresh_0820', 'nightly_0930']
+
+    # with no published fetched_at: the latest object of the slot before 08:30 / 09:30
+    first = premarket_as_read.object_name('SPY', session, _et(session, 8, 20, 1))
+    second = premarket_as_read.object_name('SPY', session, _et(session, 8, 25, 0))
+    too_late = premarket_as_read.object_name('SPY', session, _et(session, 8, 40, 0))
+    nine = premarket_as_read.object_name('SPY', session, _et(session, 9, 20, 3))
+    reads = morning_reads(session, [{'fetched_at': None}], [first, second, too_late, nine])
+    assert [(r.read_kind, r.object_name) for r in reads] == [
+        ('refresh_0820', second), ('refresh_0920', nine), ('nightly_0930', None)]
+    assert reads[0].cutoff == _et(session, 8, 25)
+
+
+def test_prior_inputs_read_only_rows_before_the_session():
+    from gcp.replay_full_pull import prior_inputs
+
+    session = date(2026, 11, 16)
+    daily = fx.daily_rows('SPY')
+    base = prior_inputs(daily, session)
+    changed = daily.copy()
+    own = changed['date'] == session
+    for col in ('close', 'open'):
+        changed.loc[own, col] = changed.loc[own, col] * 2
+    changed.loc[own, 'atr_14'] = 99.0
+    assert prior_inputs(changed, session) == base
+
+    def query(sql, params):
+        assert 'date < :d' in sql and 'close IS NOT NULL' in sql
+        rows = daily[(daily['date'] < params['d']) & daily['close'].notna()]
+        return rows.sort_values('date', ascending=False).head(1)
+
+    import gcp.fetchers.fetch_premarket_refresh as refresh
+    import gcp.database as database
+    original = database.query_to_dataframe
+    database.query_to_dataframe = query
+    try:
+        assert refresh._prior_session_from_db('SPY', session) == base
+    finally:
+        database.query_to_dataframe = original
+    assert base == {'close': 754.37, 'open': daily.loc[daily['date'] == date(2026, 11, 13), 'open'].iloc[0],
+                    'atr_14': daily.loc[daily['date'] == date(2026, 11, 13), 'atr_14'].iloc[0],
+                    'atr_5': daily.loc[daily['date'] == date(2026, 11, 13), 'atr_5'].iloc[0]}
+
+
+def test_no_premarket_bars_is_a_row_not_a_gap():
+    from gcp.fetchers.fetch_market_data import PREMARKET_COLUMNS
+    from gcp.replay_full_pull import premarket_read
+    from gcp.replay_store import ReplayRowMissing, read_premarket
+
+    session = date(2026, 11, 16)
+    bars = fx.fresh_bars('SPY', session)
+    rth = bars[bars['ts'] >= pd.Timestamp(_et(session, 9, 30))]
+    row = premarket_read('SPY', session, rth, _prior('SPY', session), None, _et(session, 8, 20))
+    assert row['status'] == 'no_premarket_bars'
+    assert all(row[c] is None for c in PREMARKET_COLUMNS)
+
+    stored = {('wk-test', 'SPY', session, 'refresh_0820'): row}
+
+    def query(sql, params):
+        key = (params['r'], params['t'], params['d'], params['k'])
+        found = stored.get(key)
+        cols = ['status', *PREMARKET_COLUMNS]
+        if found is None:
+            return pd.DataFrame(columns=cols)
+        return pd.DataFrame([[found[c] for c in cols]], columns=cols)
+
+    assert read_premarket(query, 'wk-test', 'SPY', session, 'refresh_0820') is None
+    with pytest.raises(ReplayRowMissing):
+        read_premarket(query, 'wk-test', 'QQQ', session, 'refresh_0820')
+    ok = premarket_read('SPY', session, bars, _prior('SPY', session), None,
+                        fx.published_cutoff('SPY', session),
+                        recorded_filter=fx.recorded_filter('SPY', session))
+    stored[('wk-test', 'SPY', session, 'refresh_0820')] = ok
+    snap = read_premarket(query, 'wk-test', 'SPY', session, 'refresh_0820')
+    assert snap['pre_high'] == 752.90 and snap['date'] == session.isoformat()
+    assert snap['pre_filter_status'] == 'ok'
+
+
+def test_fix_premarket_io_shape(monkeypatch):
+    from gcp import replay_full_pull
+
+    sessions = [date(2026, 11, d) for d in (9, 10, 11, 12, 13, 16)]
+    db = _fix_db(monkeypatch, run=_run_row(first=sessions[0], last=sessions[-1]))
+    storage = _fix_routes(db, monkeypatch)
+    assert replay_full_pull.fix(RUN) == 0
+    texts = [t for t, _ in db.statements]
+    assert sum('FROM premarket_analysis_history' in t for t in texts) == 1
+    assert sum('FROM market_data_daily' in t for t in texts) == 3
+    assert sum('FROM ticker_level_params' in t for t in texts) == 6
+    assert len(storage.listings) == 18
+    upserts = [s for s in db.driver_log if s.startswith('INSERT INTO replay.premarket ')]
+    assert len(upserts) == 3
+    written = db.inserted_rows('replay.premarket')
+    assert len(written) == 3 * 6 * 2          # refresh_0820 and nightly_0930 per ticker-session
+    assert {r['status'] for r in written} == {'no_premarket_bars'}
+    fixed = [b for t, b in db.statements if t.startswith("UPDATE replay.runs SET status = 'fixed'")]
+    assert len(fixed) == 1
