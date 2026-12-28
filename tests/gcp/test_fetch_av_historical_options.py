@@ -14,6 +14,7 @@ No live AV API, no live Cloud SQL/GCS — every external call is patched.
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from datetime import date
 
@@ -352,6 +353,80 @@ def test_main_failure_log_carries_no_key_or_url(monkeypatch, caplog):
             assert "apikey=" not in text
 
 
+def _database_error():
+    """What SQLAlchemy raises when the server refuses a vendor value: the
+    server's text, the statement's parameters and the detail all hold it."""
+    import sqlalchemy
+
+    text = f'invalid input syntax for type date: "{SENTINEL}"'
+    return sqlalchemy.exc.DataError(
+        "INSERT INTO etf_options_snapshots VALUES (:e)", {"e": SENTINEL},
+        Exception({"S": "ERROR", "C": "22007", "M": text}))
+
+
+def test_main_database_error_log_carries_no_vendor_text(monkeypatch, caplog):
+    """The vendor's expiration reaches the upsert as it came, and the server
+    quotes the value it refuses."""
+    from gcp.fetchers import fetch_av_historical_options as mod
+
+    row = {"strike": "670.0", "expiration": SENTINEL, "last": "1.0"}
+
+    def fail(*a, **k):
+        raise _database_error()
+
+    _argv_for_main(monkeypatch)
+    monkeypatch.setattr(mod.requests, "get", lambda *a, **k: _FakeResponse({
+        "endpoint": "Historical Options", "message": "success",
+        "data": [{**row, "type": "call"}, {**row, "type": "put"}]}))
+    monkeypatch.setattr(mod, "is_cloud_sql_configured", lambda: True)
+    monkeypatch.setattr(mod, "upsert_dataframe", fail)
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(SystemExit) as excinfo:
+        mod.main()
+
+    assert excinfo.value.code == 1
+    assert any(r.getMessage() == "  ✗ SPY 2026-10-08 failed: DataError "
+               "(SQLSTATE 22007)" for r in caplog.records)
+    for record in caplog.records:
+        _assert_no_traceback(record)
+        assert SENTINEL not in record.getMessage() + repr(record.args)
+
+
+def test_fetch_failure_log_carries_no_text_of_other_errors(monkeypatch, caplog):
+    from gcp.fetchers import fetch_av_historical_options as mod
+
+    def fail(*a, **k):
+        raise ValueError(f"cannot parse {SENTINEL}")
+
+    monkeypatch.setattr(mod.requests, "get", lambda *a, **k: _FakeResponse({
+        "endpoint": "Historical Options", "message": "success",
+        "data": [{"type": "call"}]}))
+    monkeypatch.setattr(mod, "_normalize_av_response", fail)
+    caplog.set_level(logging.DEBUG, logger=mod.log.name)
+
+    assert mod.fetch_av_options("SPY", "2026-10-08", "fake-key").empty
+
+    (record,) = [r for r in caplog.records if r.name == mod.log.name]
+    _assert_no_traceback(record)
+    assert record.getMessage() == (
+        "  AV options fetch failed for SPY 2026-10-08: ValueError")
+
+
+@pytest.mark.parametrize("make, reason", [
+    (lambda mod: mod.IncompleteChainError("calls_only"), "incomplete_chain"),
+    (lambda mod: mod.DuplicateContractError(2), "duplicate_contracts"),
+    (lambda mod: requests.ConnectionError(SENTINEL),
+     "request_failed: ConnectionError"),
+    (lambda mod: _database_error(), "DataError (SQLSTATE 22007)"),
+    (lambda mod: RuntimeError(SENTINEL), "RuntimeError"),
+], ids=["one_sided", "duplicates", "request", "database", "other"])
+def test_failure_reason_names_the_failure_without_its_text(make, reason):
+    from gcp.fetchers import fetch_av_historical_options as mod
+
+    assert mod.failure_reason(make(mod)) == reason
+
+
 class _PoisonInformation:
     def __str__(self):
         raise AssertionError("provider Information must not be stringified")
@@ -610,7 +685,7 @@ def test_resolve_start_from_latest_query_filters_eod_session(monkeypatch):
 
 
 def test_resolve_start_from_latest_newly_added_ticker_excluded(monkeypatch):
-    """A ticker with no rows yet drops out of the GROUP BY entirely.
+    """A ticker with no rows yet is absent from the watermarks.
     The remaining tickers' MIN(MAX) is used and the new ticker gets
     swept into the date range via per-(ticker, date) skip-existing."""
     from gcp.fetchers import fetch_av_historical_options as mod
@@ -668,8 +743,16 @@ def test_watermark_sql_requires_both_sides(monkeypatch):
 
     monkeypatch.setattr("gcp.database.query_to_dataframe_strict", _capture)
     mod._resolve_start_from_latest(["SPY"])
-    assert "HAVING COUNT(DISTINCT option_type) = 2" in captured["sql"]
-    assert "GROUP BY ticker, snapshot_date" in captured["sql"]
+    recursion, _, outside = captured["sql"].rpartition(") SELECT ")
+    assert recursion.startswith("WITH RECURSIVE walk ")
+    for side in ("calls", "puts"):
+        assert re.search(r"EXISTS \(SELECT 1 FROM etf_options_snapshots c [^()]*"
+                         rf"AND c\.market_session = 'EOD' "
+                         rf"AND c\.option_type = '{side}'\)", recursion)
+    # The walk ends inside the recursion: a filter or LIMIT outside bounds
+    # the rows returned, not the rows read.
+    assert recursion.endswith("WHERE NOT w.complete")
+    assert outside == "ticker, d FROM walk WHERE complete"
 
 
 def test_resolve_start_from_latest_no_tickers(monkeypatch):
@@ -682,7 +765,8 @@ def test_resolve_start_from_latest_no_tickers(monkeypatch):
 
 
 def test_resolve_start_from_latest_sql_shape(monkeypatch):
-    """Verifies the SQL call uses GROUP BY + alphavantage filter + bind params."""
+    """The SQL call binds one parameter per ticker and reads the
+    alphavantage rows from the newest date down."""
     from gcp.fetchers import fetch_av_historical_options as mod
 
     captured = {}
@@ -697,7 +781,7 @@ def test_resolve_start_from_latest_sql_shape(monkeypatch):
     monkeypatch.setattr("gcp.database.query_to_dataframe_strict", fake_query)
     mod._resolve_start_from_latest(["SPY", "IWM", "QQQ"])
 
-    assert "MAX(snapshot_date)" in captured["sql"]
-    assert "GROUP BY ticker" in captured["sql"]
+    assert "ARRAY[:t0,:t1,:t2]" in captured["sql"]
+    assert "ORDER BY s.snapshot_date DESC LIMIT 1" in captured["sql"]
     assert "data_source = 'alphavantage'" in captured["sql"]
     assert captured["params"] == {"t0": "SPY", "t1": "IWM", "t2": "QQQ"}

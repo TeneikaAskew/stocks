@@ -17,6 +17,7 @@ Usage:
 import argparse
 import logging
 import os
+import re
 import sys
 from datetime import datetime, date, timedelta
 from pathlib import Path
@@ -61,16 +62,33 @@ SKIP_EXISTING_SQL = (
 # latest REALTIME one. Without the market_session = 'EOD' filter SPY/IWM/QQQ
 # watermarks track their daily REALTIME rows, so --from-latest starts at today
 # and never sweeps the missing EOD tail (the 2026-05-22 → 2026-06-11 freeze).
+#
+# A ticker with a complete newest date must not cost its whole history, so the
+# query walks backward from the newest EOD date, one index descent per date, and
+# the walk itself stops at the first date with both sides: a LIMIT outside the
+# recursion would not bound the scan. A ticker without such a date has no row.
 WATERMARK_SQL = (
-    "SELECT ticker, MAX(snapshot_date) AS d FROM ("
-    "SELECT ticker, snapshot_date FROM etf_options_snapshots "
-    "WHERE ticker IN ({placeholders}) "
-    "AND data_source = 'alphavantage' "
-    "AND market_session = 'EOD' "
-    "AND option_type IN ('calls','puts') "
-    "GROUP BY ticker, snapshot_date "
-    "HAVING COUNT(DISTINCT option_type) = 2"
-    ") s GROUP BY ticker"
+    "WITH RECURSIVE walk (ticker, d, complete) AS ("
+    "SELECT t.ticker, CAST('infinity' AS date), FALSE "
+    "FROM unnest(CAST(ARRAY[{placeholders}] AS varchar[])) AS t (ticker) "
+    "UNION ALL "
+    "SELECT w.ticker, p.d, "
+    "EXISTS (SELECT 1 FROM etf_options_snapshots c "
+    "WHERE c.ticker = w.ticker AND c.snapshot_date = p.d "
+    "AND c.data_source = 'alphavantage' "
+    "AND c.market_session = 'EOD' AND c.option_type = 'calls') "
+    "AND EXISTS (SELECT 1 FROM etf_options_snapshots c "
+    "WHERE c.ticker = w.ticker AND c.snapshot_date = p.d "
+    "AND c.data_source = 'alphavantage' "
+    "AND c.market_session = 'EOD' AND c.option_type = 'puts') "
+    "FROM walk w CROSS JOIN LATERAL ("
+    "SELECT s.snapshot_date AS d FROM etf_options_snapshots s "
+    "WHERE s.ticker = w.ticker AND s.snapshot_date < w.d "
+    "AND s.data_source = 'alphavantage' "
+    "AND s.market_session = 'EOD' "
+    "ORDER BY s.snapshot_date DESC LIMIT 1"
+    ") p WHERE NOT w.complete"
+    ") SELECT ticker, d FROM walk WHERE complete"
 )
 
 
@@ -98,6 +116,33 @@ class DuplicateContractError(CollectorRefusal):
     def __init__(self, n_keys: int):
         super().__init__(f"{n_keys} contract key(s) with differing rows")
         self.n_keys = n_keys
+
+
+def database_sqlstate(exc: BaseException) -> str | None:
+    """The server's error code of a failed statement, None without one."""
+    orig = getattr(exc, "orig", None)
+    detail = orig.args[0] if orig is not None and orig.args else None
+    code = (detail.get("C") if isinstance(detail, dict)  # pg8000
+            else getattr(orig, "sqlstate", None)
+            or getattr(orig, "pgcode", None))  # psycopg
+    if isinstance(code, str) and re.fullmatch("[0-9A-Z]{5}", code):
+        return code
+    return None
+
+
+def failure_reason(exc: BaseException) -> str:
+    """What a log line says of a failure: never the exception's own text.
+
+    The text of a request error holds the URL with the API key, and that of a
+    database or parsing error quotes the vendor value it refused.
+    """
+    if isinstance(exc, CollectorRefusal):
+        return exc.reason
+    if isinstance(exc, requests.RequestException):
+        return request_failure_reason(exc)
+    sqlstate = database_sqlstate(exc)
+    name = type(exc).__name__
+    return name if sqlstate is None else f"{name} (SQLSTATE {sqlstate})"
 
 
 def require_both_sides(df: pd.DataFrame) -> None:
@@ -154,7 +199,7 @@ def fetch_av_options(ticker: str, fetch_date: str, api_key: str) -> pd.DataFrame
 
     except Exception as e:
         log.error("  AV options fetch failed for %s %s: %s", ticker, fetch_date,
-                  request_failure_reason(e))
+                  failure_reason(e))
         return pd.DataFrame()
 
 
@@ -252,8 +297,8 @@ def _trading_days(start: date, end: date) -> list[str]:
 def _resolve_start_from_latest(tickers: list[str]) -> date:
     """Compute the start date that catches up the WORST-COVERED ticker.
 
-    Strategy: SELECT MAX(snapshot_date) GROUP BY ticker over the dates that
-    hold both chain sides, take MIN across those per-ticker watermarks,
+    Strategy: take each ticker's newest date that holds both chain sides
+    (WATERMARK_SQL), take MIN across those per-ticker watermarks,
     return MIN + 1 day. Falls back to today when no ticker has such a date yet.
 
     Why MIN-of-per-ticker-MAX instead of a global MAX:
@@ -263,8 +308,8 @@ def _resolve_start_from_latest(tickers: list[str]) -> date:
        MIN-of-per-ticker-MAX picks QQQ's older watermark instead,
        sweeping the missing days for QQQ while SPY's already-present
        dates are skipped via per-(ticker, date) skip-existing.
-    2. Newly-added ticker with no history — drops out of the GROUP BY
-       (no rows means no row in result). It still gets fetched for
+    2. Newly-added ticker with no history — is absent from the result
+       (no both-sided date means no row). It still gets fetched for
        every date in the range that the existing tickers' watermark
        establishes, and per-(ticker, date) skip-existing fall-through
        lets AV calls land for it.
@@ -286,7 +331,7 @@ def _resolve_start_from_latest(tickers: list[str]) -> date:
     df = query_to_dataframe_strict(
         WATERMARK_SQL.format(placeholders=placeholders), params)
 
-    # Tickers with no rows don't appear in the GROUP BY output. They get
+    # Tickers without a both-sided date are absent from the result. They get
     # caught up implicitly: per-(ticker, date) skip-existing in
     # process_ticker returns no hit for them, so AV is called for every
     # date in the established range.
@@ -396,7 +441,7 @@ def main():
                                skip_existing=skip_existing)
             except Exception as e:
                 log.error("  ✗ %s %s failed: %s", ticker, fetch_date,
-                          request_failure_reason(e))
+                          failure_reason(e))
                 errors.append(f"{ticker}/{fetch_date}")
 
     if errors:

@@ -4,7 +4,9 @@ A date counts as ingested only when BOTH chain sides are stored.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+
+import sqlalchemy
 
 from gcp.fetchers import fetch_av_historical_options as mod
 
@@ -53,3 +55,56 @@ def test_watermark_ignores_one_sided_dates_pg(clean_db, seed):
     ])
 
     assert mod._resolve_start_from_latest(["SPY"]) == date(2026, 10, 8)
+
+
+def _watermarks(engine, *tickers: str) -> dict[str, date]:
+    names = {f"t{i}": ticker for i, ticker in enumerate(tickers)}
+    sql = mod.WATERMARK_SQL.format(placeholders=",".join(f":{n}" for n in names))
+    with engine.connect() as conn:
+        rows = conn.execute(sqlalchemy.text(sql), names)
+        assert list(rows.keys()) == ["ticker", "d"]
+        return {row.ticker: row.d for row in rows}
+
+
+def test_watermark_is_per_ticker_and_absent_without_a_complete_date_pg(
+        clean_db, seed, db_engine):
+    """The sides may arrive on different dates, and an intraday or another
+    source's row completes no EOD date."""
+    seed("etf_options_snapshots", [
+        _row("2026-10-06", "calls"), _row("2026-10-06", "puts"),
+        _row("2026-10-07", "calls"), _row("2026-10-08", "puts"),
+        {**_row("2026-10-08", "calls"), "market_session": "REALTIME"},
+        {**_row("2026-10-09", "calls"), "market_session": "REALTIME"},
+        {**_row("2026-10-09", "puts"), "market_session": "REALTIME"},
+        {**_row("2026-10-07", "puts"), "data_source": "yahooquery"},
+        {**_row("2026-10-08", "calls"), "ticker": "IWM"},
+        {**_row("2026-10-08", "puts"), "ticker": "IWM"},
+        {**_row("2026-10-07", "calls"), "ticker": "QQQ"},
+        {**_row("2026-10-08", "puts"), "ticker": "QQQ"},
+    ])
+
+    assert _watermarks(db_engine, "SPY", "IWM", "QQQ", "SPX") == {
+        "SPY": date(2026, 10, 6), "IWM": date(2026, 10, 8)}
+
+
+def test_watermark_reads_no_date_behind_the_complete_one_pg(
+        clean_db, seed, db_engine):
+    """The walk ends at the first complete date, however long the history."""
+    seed("etf_options_snapshots", [
+        _row((date(2026, 10, 8) - timedelta(days=n)).isoformat(), side)
+        for n in range(200) for side in ("calls", "puts")])
+
+    with db_engine.connect() as conn:
+        (plan,) = conn.execute(sqlalchemy.text(
+            "EXPLAIN (ANALYZE, FORMAT JSON) "
+            + mod.WATERMARK_SQL.format(placeholders=":t0")),
+            {"t0": "SPY"}).scalar_one()
+
+    def nodes(node):
+        yield node
+        for child in node.get("Plans", ()):
+            yield from nodes(child)
+
+    (walk,) = [n for n in nodes(plan["Plan"])
+               if n["Node Type"] == "Recursive Union"]
+    assert walk["Actual Rows"] == 2  # the start and one date
