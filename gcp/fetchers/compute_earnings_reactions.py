@@ -847,9 +847,18 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
     evidence could not be read, is skipped by name and its stored row left
     as it is; the price gate checks every other window.
 
+    Every vendor request goes through one VendorRequestBudget, which paces
+    it and counts its failures (spec C r2 Design 2). Once the budget is
+    spent the run sends no further request and reads no further window:
+    every event of every ticker not yet reached is refused by name with
+    split_status_unavailable, one ERROR line `vendor_requests_stopped ...`
+    names those tickers, and the rows already computed are still upserted.
+
     `counts`, when given, is filled with `split_tickers` (SPLITS requests
-    made) and `splits_unavailable` (tickers whose split evidence is
-    unavailable), which the job's entry point turns into its exit code.
+    made), `splits_unavailable` (tickers whose split evidence is
+    unavailable, the stopped ones included) and `vendor_requests_stopped`
+    (the budget was spent), which the job's entry point turns into its exit
+    code.
 
     Returns the number of rows produced.
     """
@@ -857,7 +866,7 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
         api_key = os.environ.get('ALPHA_VANTAGE_API_KEY', '')
     if counts is None:
         counts = {}
-    counts.update(split_tickers=0, splits_unavailable=0)
+    counts.update(split_tickers=0, splits_unavailable=0, vendor_requests_stopped=False)
     eps_df = fetch_earnings_history_for_tickers(tickers)
     if eps_df.empty:
         log.warning("No earnings_history rows for %s", tickers)
@@ -898,8 +907,23 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
     log.info("processing %d tickers × ~%d earnings rows each",
              n_tickers, len(eps_df) // max(n_tickers, 1))
 
-    split_delay = AlphaVantageConfig().delay_between_calls
+    # The budget owns the pacing: it sleeps before every request but the
+    # run's first, whatever the request kind.
+    budget = VendorRequestBudget(AlphaVantageConfig().delay_between_calls)
+    stopped: list[str] = []
     for ti, (ticker, ticker_eps) in enumerate(ticker_groups, start=1):
+        if budget.spent:
+            # The stop: no further vendor request and no window query. Every
+            # event of this and every later ticker is refused by name, never
+            # read as "no split" (CLAUDE.md 3.7).
+            for stop_ticker, stop_eps in ticker_groups[ti - 1:]:
+                stopped.append(stop_ticker)
+                counts['splits_unavailable'] += 1
+                skipped += len(stop_eps)
+                _emit_event_receipts([_event_receipt(eps.to_dict(), 'price_inputs',
+                    'split_status_unavailable', 'write_skipped')
+                    for _, eps in stop_eps.iterrows()], receipt_sink)
+            break
         # Collect every reported_date this ticker has, then bulk-fetch
         # the daily bars in one query covering the full date span. The
         # windows are read before the split list, so the split list is
@@ -950,11 +974,9 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
                 daily = daily[daily['date'].map(lambda day: session_closes[day] <= clock)].copy()
                 daily = daily.reset_index(drop=True)
             if not daily.empty and splits is None and splits_failure is None:
-                if counts['split_tickers'] > 0:
-                    time.sleep(split_delay)
                 counts['split_tickers'] += 1
                 try:
-                    splits = fetch_splits(ticker, api_key)
+                    splits = budget.call('fetch_splits', fetch_splits, ticker, api_key)
                 except SplitsUnavailable as exc:
                     counts['splits_unavailable'] += 1
                     splits_failure = exc
@@ -1034,6 +1056,12 @@ def populate_for_tickers(tickers: list[str], dry_run: bool = False, *, observati
                           else 'not_requested'),
                  ti, n_tickers, ticker_kept, ticker_skipped, len(rows))
 
+    if budget.spent:
+        # Counts and ticker symbols only: no request URL, no exception text
+        # (#2085).
+        counts['vendor_requests_stopped'] = True
+        log.error("vendor_requests_stopped consecutive=%d total=%d remaining=%d tickers=%s",
+                  budget.longest_run, budget.total, len(stopped), ','.join(stopped))
     (log.warning if counts['splits_unavailable'] else log.info)(
         "splits_unavailable=%d of %d tickers", counts['splits_unavailable'],
         counts['split_tickers'])
@@ -1173,9 +1201,12 @@ def _filter_already_have_reactions(
 def main() -> int:
     """The job's entry point; returns its exit code.
 
-    1 when ALPHA_VANTAGE_API_KEY is missing (before anything is read), or
-    when every ticker's SPLITS request failed, so no reaction could be
-    checked; else 0. A partial outage exits 0 with each refused event named.
+    1 in three cases: ALPHA_VANTAGE_API_KEY is missing (before anything is
+    read); the vendor request budget was spent, so the run stopped its
+    requests and named the rest unavailable (a stopped run is a failed run,
+    FEAT-DEPLOY-001 spec C r2 Design 2); or every SPLITS request the run
+    made failed, so no reaction could be checked. Else 0: a partial outage
+    that did not spend the budget exits 0 with each refused event named.
     """
     parser = argparse.ArgumentParser(
         description="Populate earnings_reactions from earnings_history × market_data_daily"
@@ -1228,6 +1259,8 @@ def main() -> int:
     counts: dict = {}
     n = populate_for_tickers(tickers, dry_run=args.dry_run, api_key=api_key, counts=counts)
     print(f"compute_earnings_reactions: {n} rows {'computed' if args.dry_run else 'upserted'}")
+    if counts['vendor_requests_stopped']:
+        return 1
     if counts['split_tickers'] and counts['splits_unavailable'] == counts['split_tickers']:
         log.error("SPLITS unavailable for all %d tickers: no reaction could be split-checked",
                   counts['split_tickers'])
