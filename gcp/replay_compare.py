@@ -364,7 +364,8 @@ def compare_insight(replay_reports: Sequence[dict], published_reports: Sequence[
                     session: date) -> list[CompareRow]:
     """The replay report against the published one (pure): direction,
     entry_zone, stop, targets and persona_plans by persona without rationale
-    (LLM text is not compared)."""
+    (LLM text is not compared). A session with no report on either side is
+    a difference too: one row not_replayed and one not_published."""
     def report_of(r):
         return r.get('report', r) if isinstance(r.get('report', r), dict) else json.loads(r['report'])
 
@@ -373,7 +374,8 @@ def compare_insight(replay_reports: Sequence[dict], published_reports: Sequence[
     a = max(mine, key=lambda r: str(r.get('as_of'))) if mine else None
     b = max(theirs, key=lambda r: str(r.get('as_of'))) if theirs else None
     if a is None and b is None:
-        return []
+        return [_row('insight_plan', '', session, 'report', status)
+                for status in ('not_replayed', 'not_published')]
     ticker = (a or b).get('ticker', '')
     if a is None or b is None:
         status = 'not_replayed' if a is None else 'not_published'

@@ -308,6 +308,18 @@ def test_a_missing_side_is_a_row():
     assert all(r.replay is not None or r.published is not None for r in rows)
 
 
+def test_a_session_with_no_insight_on_either_side_is_a_difference():
+    from gcp.replay_compare import compare_insight, summarize
+
+    rows = compare_insight([], [], SESSION)
+    assert [(r.family, r.session, r.item, r.status) for r in rows] == [
+        ('insight_plan', SESSION, 'report', 'not_replayed'),
+        ('insight_plan', SESSION, 'report', 'not_published')]
+    summary = summarize(rows, [])
+    assert summary['accurate'] is False
+    assert summary['families']['insight_plan']['not_equal'] == 2
+
+
 def test_cause():
     from gcp.replay_compare import cause
 
@@ -318,7 +330,24 @@ def test_cause():
 
 # -- compare(run_id): the I/O and the report objects ---------------------------
 
-def _compare_db(monkeypatch, sessions):
+def _insight_rows(sessions, written=True):
+    """One report per ticker and session, as_of 08:45 ET, written 08:50 ET
+    (before the 09:30 ET publication cutoff)."""
+    rows = []
+    for session in sessions:
+        as_of = datetime(session.year, session.month, session.day, 8, 45, tzinfo=ET)
+        for ticker in ('SPY', 'QQQ', 'IWM'):
+            row = {'ticker': ticker, 'as_of': as_of.isoformat(),
+                   'report': _report(ticker=ticker, as_of=as_of.isoformat())}
+            if written:
+                row['written_at'] = (as_of.replace(minute=50)).isoformat()
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def _compare_db(monkeypatch, sessions, insight=True):
+    """`insight`: both sides hold an equal report for every ticker and
+    session; False, neither side holds one."""
     import gcp.database as database
 
     run = {'tickers': ['SPY', 'QQQ', 'IWM'], 'first_session': sessions[0],
@@ -329,6 +358,10 @@ def _compare_db(monkeypatch, sessions):
         reads.append((sql, dict(params or {})))
         if 'FROM replay.runs' in sql:
             return pd.DataFrame([run])
+        if insight and 'FROM replay.insight_reports' in sql:
+            return _insight_rows(sessions, written=False)
+        if insight and 'FROM insight_reports_history' in sql:
+            return _insight_rows(sessions)
         if 'FROM replay.intraday_bars' in sql or 'FROM market_data_intraday' in sql:
             frames = [fx.fresh_bars(params['t'], s) for s in fx.SESSIONS if s in sessions]
             return pd.concat(frames) if frames else pd.DataFrame(
@@ -392,3 +425,20 @@ def test_compare_can_run_again_and_recover(monkeypatch):
     monkeypatch.setattr(rc, '_compare_id', lambda: next(stamps2))
     assert compare('wk-test') == 0
     assert 'replay/v1/wk-test/compare/20261117T120300Z/summary.json' in storage.objects
+
+
+def test_compare_reports_a_session_with_no_insight_on_either_side(monkeypatch):
+    from gcp.replay_compare import compare
+
+    _r, _w, storage = _compare_db(monkeypatch, [date(2026, 11, 13), date(2026, 11, 16)],
+                                  insight=False)
+    assert compare('wk-test') == 0
+    name = next(k for k in storage.objects if k.endswith('summary.json'))
+    summary = json.loads(storage.objects[name])
+    assert summary['accurate'] is False
+    family = summary['families']['insight_plan']
+    assert family['not_equal'] == 2 * 3 * 2
+    assert family['not_replayed'] == family['not_published'] == 2 * 3
+    csv_rows = storage.objects[name.replace('summary.json', 'rows.csv')].decode().splitlines()
+    insight = [r for r in csv_rows if r.startswith('insight_plan,')]
+    assert len(insight) == 12 and {r.split(',')[1] for r in insight} == {'SPY', 'QQQ', 'IWM'}

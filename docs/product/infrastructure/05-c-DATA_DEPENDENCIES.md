@@ -408,7 +408,7 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 ### `replay`
 - [`gcp/backfill_ticker.py`](../../../gcp/backfill_ticker.py) — line [299](../../../gcp/backfill_ticker.py#L299)
 - [`gcp/insight_pipeline_job.py`](../../../gcp/insight_pipeline_job.py) — line [217](../../../gcp/insight_pipeline_job.py#L217), [220](../../../gcp/insight_pipeline_job.py#L220), [266](../../../gcp/insight_pipeline_job.py#L266), [268](../../../gcp/insight_pipeline_job.py#L268), [276](../../../gcp/insight_pipeline_job.py#L276), [285](../../../gcp/insight_pipeline_job.py#L285), [390](../../../gcp/insight_pipeline_job.py#L390), [465](../../../gcp/insight_pipeline_job.py#L465)
-- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [472](../../../gcp/replay_compare.py#L472)
+- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [474](../../../gcp/replay_compare.py#L474)
 - [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [59](../../../gcp/replay_full_pull.py#L59), [67](../../../gcp/replay_full_pull.py#L67), [75](../../../gcp/replay_full_pull.py#L75), [102](../../../gcp/replay_full_pull.py#L102), [106](../../../gcp/replay_full_pull.py#L106), [113](../../../gcp/replay_full_pull.py#L113), [124](../../../gcp/replay_full_pull.py#L124), [621](../../../gcp/replay_full_pull.py#L621) (+14 more)
 - [`lib/strat_levels.py`](../../../lib/strat_levels.py) — line [3678](../../../lib/strat_levels.py#L3678)
 
@@ -673,7 +673,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`scripts/validation/validate_brief_accuracy.py`](../../../scripts/validation/validate_brief_accuracy.py) — line [380](../../../scripts/validation/validate_brief_accuracy.py#L380)
 
 ### `insight_reports_history`
-- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [470](../../../gcp/replay_compare.py#L470)
+- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [472](../../../gcp/replay_compare.py#L472)
 - [`scripts/backfill_history_tables.py`](../../../scripts/backfill_history_tables.py) — line [159](../../../scripts/backfill_history_tables.py#L159)
 
 ### `insight_runs`
@@ -683,11 +683,11 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 ### `intraday_bar_flag_coverage`
 - [`gcp/fetchers/export_intraday_bars.py`](../../../gcp/fetchers/export_intraday_bars.py) — line [61](../../../gcp/fetchers/export_intraday_bars.py#L61)
 - [`gcp/fetchers/intraday_bar_flags.py`](../../../gcp/fetchers/intraday_bar_flags.py) — line [75](../../../gcp/fetchers/intraday_bar_flags.py#L75)
-- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [446](../../../gcp/replay_compare.py#L446)
+- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [448](../../../gcp/replay_compare.py#L448)
 - [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [92](../../../gcp/replay_full_pull.py#L92)
 
 ### `intraday_bar_flags`
-- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [443](../../../gcp/replay_compare.py#L443)
+- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [445](../../../gcp/replay_compare.py#L445)
 
 ### `intraday_flow_15m`
 - [`gcp/build_intraday_flow.py`](../../../gcp/build_intraday_flow.py) — line [92](../../../gcp/build_intraday_flow.py#L92)
@@ -727,7 +727,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [430](../../../gcp/premarket_brief.py#L430), [435](../../../gcp/premarket_brief.py#L435), [789](../../../gcp/premarket_brief.py#L789), [3482](../../../gcp/premarket_brief.py#L3482)
 - [`gcp/premarket_playbook_resolver.py`](../../../gcp/premarket_playbook_resolver.py) — line [232](../../../gcp/premarket_playbook_resolver.py#L232)
 - [`gcp/refresh_earnings_views.py`](../../../gcp/refresh_earnings_views.py) — line [150](../../../gcp/refresh_earnings_views.py#L150)
-- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [465](../../../gcp/replay_compare.py#L465)
+- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [467](../../../gcp/replay_compare.py#L467)
 - [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [613](../../../gcp/replay_full_pull.py#L613)
 - [`gcp/research/p2_outcomes_grid.py`](../../../gcp/research/p2_outcomes_grid.py) — line [145](../../../gcp/research/p2_outcomes_grid.py#L145), [150](../../../gcp/research/p2_outcomes_grid.py#L150)
 - [`gcp/research/p45_deep_ds_job.py`](../../../gcp/research/p45_deep_ds_job.py) — line [110](../../../gcp/research/p45_deep_ds_job.py#L110), [111](../../../gcp/research/p45_deep_ds_job.py#L111)
@@ -766,7 +766,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`gcp/historical_signals.py`](../../../gcp/historical_signals.py) — line [325](../../../gcp/historical_signals.py#L325)
 - [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [1066](../../../gcp/premarket_brief.py#L1066)
 - [`gcp/premarket_playbook_resolver.py`](../../../gcp/premarket_playbook_resolver.py) — line [779](../../../gcp/premarket_playbook_resolver.py#L779)
-- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [436](../../../gcp/replay_compare.py#L436)
+- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [438](../../../gcp/replay_compare.py#L438)
 - [`gcp/research/strat_engine/breakout_meta_walk_forward.py`](../../../gcp/research/strat_engine/breakout_meta_walk_forward.py) — line [340](../../../gcp/research/strat_engine/breakout_meta_walk_forward.py#L340)
 - [`gcp/signal_monitor.py`](../../../gcp/signal_monitor.py) — line [2218](../../../gcp/signal_monitor.py#L2218)
 - [`gcp/signal_monitor_eod_resolver.py`](../../../gcp/signal_monitor_eod_resolver.py) — line [588](../../../gcp/signal_monitor_eod_resolver.py#L588)
@@ -847,7 +847,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`scripts/validation/validate_brief_accuracy.py`](../../../scripts/validation/validate_brief_accuracy.py) — line [351](../../../scripts/validation/validate_brief_accuracy.py#L351)
 
 ### `premarket_analysis_history`
-- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [459](../../../gcp/replay_compare.py#L459), [462](../../../gcp/replay_compare.py#L462)
+- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [461](../../../gcp/replay_compare.py#L461), [464](../../../gcp/replay_compare.py#L464)
 - [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [608](../../../gcp/replay_full_pull.py#L608)
 - [`scripts/backfill_history_tables.py`](../../../scripts/backfill_history_tables.py) — line [109](../../../scripts/backfill_history_tables.py#L109)
 
@@ -865,7 +865,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`gcp/insight_discord_push.py`](../../../gcp/insight_discord_push.py) — line [99](../../../gcp/insight_discord_push.py#L99)
 - [`gcp/insight_pipeline_job.py`](../../../gcp/insight_pipeline_job.py) — line [873](../../../gcp/insight_pipeline_job.py#L873), [876](../../../gcp/insight_pipeline_job.py#L876), [904](../../../gcp/insight_pipeline_job.py#L904)
 - [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [1029](../../../gcp/premarket_brief.py#L1029)
-- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [430](../../../gcp/replay_compare.py#L430), [433](../../../gcp/replay_compare.py#L433), [439](../../../gcp/replay_compare.py#L439), [451](../../../gcp/replay_compare.py#L451), [464](../../../gcp/replay_compare.py#L464), [467](../../../gcp/replay_compare.py#L467)
+- [`gcp/replay_compare.py`](../../../gcp/replay_compare.py) — line [432](../../../gcp/replay_compare.py#L432), [435](../../../gcp/replay_compare.py#L435), [441](../../../gcp/replay_compare.py#L441), [453](../../../gcp/replay_compare.py#L453), [466](../../../gcp/replay_compare.py#L466), [469](../../../gcp/replay_compare.py#L469)
 - [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [57](../../../gcp/replay_full_pull.py#L57), [71](../../../gcp/replay_full_pull.py#L71), [89](../../../gcp/replay_full_pull.py#L89), [97](../../../gcp/replay_full_pull.py#L97)
 - [`gcp/replay_store.py`](../../../gcp/replay_store.py) — line [146](../../../gcp/replay_store.py#L146), [150](../../../gcp/replay_store.py#L150)
 - [`lib/strategies/brief_bias.py`](../../../lib/strategies/brief_bias.py) — line [85](../../../lib/strategies/brief_bias.py#L85)
