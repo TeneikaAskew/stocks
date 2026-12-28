@@ -3141,13 +3141,91 @@ def _argparse_dests(tree: ast.Module) -> tuple[set[str], set[str], dict[str, tup
     return ns, dests, bools, nones, str_defaults
 
 
+CHAIN_MODULE = "gcp/earnings_sunday_chain.py"
+_CHAIN_CACHE: dict[tuple[pathlib.Path, int, int], tuple[dict[str, str], ...]] = {}
+
+
+def chain_invocations(root: pathlib.Path = REPO) -> list[dict[str, Any]]:
+    """The invocations `earnings-sunday-chain` gives the jobs it starts, in the
+    shape of a scheduler entry (`name`, `target_job`, `args`).
+
+    Since FEAT-DEPLOY-001 spec C the Sunday runs of five jobs are steps of
+    `gcp/earnings_sunday_chain.py` (its `STEPS`), not scheduler entries, and a
+    step's args and env override its job's container exactly as a scheduler's
+    do: `earnings-sweep` runs `--options-insights` only there, and that mode is
+    what writes `earnings_options_strategy_insights` and `_winners`. A step
+    with args or env is one invocation: its args, then its env as `NAME=value`
+    pairs, as `deploy_schedulers` flattens a containerOverride.
+
+    Read by AST, so the renderer imports no gcp module. A tree without the
+    module has none. A STEPS this reader cannot read raises ValueError, so a
+    write cannot drop out of the inventory unseen (reviewer's M2 on spec C).
+    """
+    path = root / CHAIN_MODULE
+    key = _sig(path)
+    if key is None:
+        return []
+    if key not in _CHAIN_CACHE:
+        _CHAIN_CACHE[key] = tuple(_read_chain_steps(path))
+    return [dict(x) for x in _CHAIN_CACHE[key]]
+
+
+def _read_chain_steps(path: pathlib.Path) -> list[dict[str, str]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names: dict[str, str] = {}
+    steps = None
+    for node in tree.body:
+        targets = (node.targets if isinstance(node, ast.Assign)
+                   else [node.target] if isinstance(node, ast.AnnAssign) else [])
+        for t in targets:
+            if not isinstance(t, ast.Name):
+                continue
+            if t.id == "STEPS":
+                steps = node.value
+            elif isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                names[t.id] = node.value.value
+
+    def refuse(why: str) -> ValueError:
+        return ValueError(f"{path}: cannot read STEPS ({why}); every step must be "
+                          "Step(<job name>, <time>, <wait>, args=(...), env=((...),)) of literals")
+
+    if not isinstance(steps, ast.Tuple):
+        raise refuse("not a tuple literal")
+    out = []
+    for call in steps.elts:
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                and call.func.id == "Step" and call.args):
+            raise refuse("an element is not a Step(...) call")
+        first = call.args[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            job = first.value
+        elif isinstance(first, ast.Name) and first.id in names:
+            job = names[first.id]
+        else:
+            raise refuse("a job name is not a string literal or a module constant")
+        given = {k.arg: k.value for k in call.keywords}
+        try:
+            args = ast.literal_eval(given.get("args", call.args[3] if len(call.args) > 3 else ast.Tuple([])))
+            env = ast.literal_eval(given.get("env", call.args[4] if len(call.args) > 4 else ast.Tuple([])))
+        except ValueError as exc:
+            raise refuse(f"{job}: args or env is not a literal") from exc
+        tokens = [str(a) for a in args] + [f"{k}={v}" for k, v in env]
+        if tokens:
+            out.append({"name": f"earnings-sunday-chain:{job}", "target_job": job,
+                        "args": " ".join(tokens)})
+    return out
+
+
 def _job_scope(root: pathlib.Path, job: dict[str, Any],
                schedulers: list[dict[str, Any]] | None = None,
                out_args: dict[str, set[str] | None] | None = None) -> dict[str, set[int] | None]:
     """The entry module's scope plus, in full, every module the job's env or
     args configure a wrapper to run (see _configured_modules) and every
-    module a scheduler's args override selects for it."""
-    sched_roots = _scheduler_roots(root, job["name"], schedulers or [])
+    module a scheduler's args override selects for it. The invocations
+    `earnings-sunday-chain` gives its steps' jobs count as scheduler overrides
+    here (chain_invocations)."""
+    schedulers = list(schedulers or []) + chain_invocations(root)
+    sched_roots = _scheduler_roots(root, job["name"], schedulers)
     overridden = {f for f, _a, _fl in sched_roots}
     # The entry module runs under the job's own args plus the args of every
     # scheduler that does NOT redirect the job to a different module.
