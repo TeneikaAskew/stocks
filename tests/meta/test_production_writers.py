@@ -417,6 +417,8 @@ REPLAY_PATH: dict[str, tuple[str, ...]] = {
     # FEAT-REPLAY-001: the one module that reads REPLAY_RUN_ID (the run
     # context and the write fence of the replay store).
     "gcp/replay_store.py": ("*",),
+    # FEAT-REPLAY-001: the full-pull replay (pull, fix, compare, drop).
+    "gcp/replay_full_pull.py": ("*",),
 }
 
 # (file, function) -> why a DataLoader use inside it is allowed for now.
@@ -425,6 +427,18 @@ REPLAY_EXEMPT: dict[tuple[str, str], str] = {
         "the walk-forward history read of mine-and-validate goes through "
         "lib.data_loader.DataLoader until the second spec (FEAT-DATA-001, the "
         "strict bar loader) changes the loader; that spec deletes this entry"),
+}
+
+# (file, function) -> why a call of a vendor holder lexically inside it is
+# allowed. One entry: the full-pull replay's fetch into its own store
+# (FEAT-REPLAY-001, spec r2 change d). It exempts that one flag and nothing
+# else, and test_the_store_fetch_writes_only_the_replay_store holds every
+# write reached from it to schema replay.
+REPLAY_FETCH_INTO_STORE: dict[tuple[str, str], str] = {
+    ("gcp/replay_full_pull.py", "pull"): (
+        "the full-pull replay pulls SPY, QQQ and IWM through the nightly's own "
+        "fetch_month into schema replay and nowhere else (FEAT-REPLAY-001, "
+        "Decision 3: no replay writes a fetched bar anywhere but the replay store)"),
 }
 
 # The jobs the Discord module may start, each with its registered module.
@@ -684,15 +698,22 @@ def _literal_cover(parts: list, target: str) -> int:
 
 
 def replay_reach_offenders(rel: str, src: str, entries: tuple[str, ...],
-                           holders: set[str], exempt: dict) -> list[str]:
+                           holders: set[str], exempt: dict,
+                           fetch_into_store: dict | None = None) -> list[str]:
     """What the replay path of one file must not hold, as
-    '{rel}:{line} in {function}: {reason}', each line and reason once."""
+    '{rel}:{line} in {function}: {reason}', each line and reason once.
+
+    `fetch_into_store` (REPLAY_FETCH_INTO_STORE) lists the functions inside
+    which a call of a vendor holder is not flagged; every other flag holds
+    there as anywhere."""
     tree = _replay_tree(src)
     funcs = _functions_by_name(tree)
     owner = _outermost_function(tree)
     docstrings = _docstring_nodes(tree)
     in_local_dev = _lexically_inside(tree, LOCAL_DEV_FUNCS)
     in_exempt = _lexically_inside(tree, {fn for (f, fn) in exempt if f == rel})
+    in_store_fetch = _lexically_inside(
+        tree, {fn for (f, fn) in (fetch_into_store or {}) if f == rel})
     under_api = rel.startswith("platform/api/")
     bucket_modules, bucket_functions, loaders = _import_bindings(tree)
     # A name that is the object of an attribute access is reported with the
@@ -719,7 +740,7 @@ def replay_reach_offenders(rel: str, src: str, entries: tuple[str, ...],
         for node in _vendor_requests(scope):
             flag(node, "holds an AlphaVantage TIME_SERIES request")
         for n in ast.walk(scope):
-            if isinstance(n, ast.Call) and _call_name(n) in holders:
+            if isinstance(n, ast.Call) and _call_name(n) in holders and id(n) not in in_store_fetch:
                 flag(n, f"calls {_call_name(n)}, a function that holds an AlphaVantage TIME_SERIES request")
             if id(n) not in in_local_dev:
                 if (isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
@@ -1271,7 +1292,8 @@ def test_replay_paths_reach_no_vendor_or_bucket_bar_fetch():
     holders = vendor_holders(sources)
     offenders = [
         o for rel, entries in REPLAY_PATH.items()
-        for o in replay_reach_offenders(rel, sources[rel], entries, holders, REPLAY_EXEMPT)
+        for o in replay_reach_offenders(rel, sources[rel], entries, holders, REPLAY_EXEMPT,
+                                        REPLAY_FETCH_INTO_STORE)
     ]
     assert offenders == [], (
         "a replay path fetches bars, or can start the job that does:\n  "
@@ -1296,6 +1318,92 @@ def test_local_dev_bucket_reads_sit_behind_the_unconfigured_check():
     assert set(LOCAL_DEV_FUNCS) <= called, sorted(set(LOCAL_DEV_FUNCS) - called)
     defined = _defined_functions(sources["platform/api/main.py"])
     assert set(LOCAL_DEV_FUNCS) <= defined, sorted(set(LOCAL_DEV_FUNCS) - defined)
+
+
+# FEAT-REPLAY-001 (D10): the one store fetch, and what it may write.
+
+def store_write_offenders(rel: str, src: str, function: str) -> list[str]:
+    """Every write reached in-file from `function` whose table is not a
+    replay.<name>: a statement on any table, in a string expression or a name
+    the file gives a string, read as _folded reads it, and every
+    INTRADAY_WRITE_HELPERS call whose table argument is not a replay.<name>
+    literal (or a name the file gives one). Each as
+    '{rel}:{line} in {function}: {what}', `function` being the reached
+    function that holds it."""
+    store_verb = re.compile(
+        r"(?<!DO )\b(INSERT INTO|MERGE INTO|DELETE FROM|UPDATE|TRUNCATE(?: TABLE)?|COPY)"
+        r" (?:ONLY )?(\"?[\w.\"" + _UNKNOWN + r"]+)", re.I)
+    tree = _replay_tree(src)
+    funcs = _functions_by_name(tree)
+    bindings = _string_bindings(tree)
+    docstrings = _docstring_nodes(tree)
+    found: set[tuple[int, str, str]] = set()
+
+    def replay_name(text: str) -> bool:
+        return bool(re.fullmatch(r"replay\.[a-z_][a-z0-9_]*", text.strip('"').lower()))
+
+    def statements(node: ast.AST) -> list[str]:
+        out = []
+        for reading in _folded(node, bindings):
+            text = " ".join(_as_text(reading).split())
+            for m in store_verb.finditer(text):
+                if m.group(1).upper() == "COPY" and re.match(
+                        r"\s*(?:\([^)]*\)\s*)?TO\b", text[m.end():], re.I):
+                    continue
+                if not replay_name(m.group(2)):
+                    out.append(f"{m.group(1).upper()} {m.group(2)}")
+        return out
+
+    for name in sorted(_reached(tree, (function,))):
+        for scope in funcs.get(name, ()):
+            for n in ast.walk(scope):
+                if id(n) in docstrings:
+                    continue
+                if isinstance(n, (*_STRING_EXPRESSION, ast.Name)):
+                    for what in statements(n):
+                        found.add((n.lineno, name, what))
+                if isinstance(n, ast.Call):
+                    helper = _write_helper(n.func, {}, bindings)
+                    if helper is None:
+                        continue
+                    args = list(n.args[1:2]) + [k.value for k in n.keywords
+                                                if k.arg in ("table", "name")]
+                    readings = [r for a in args for r in _folded(a, bindings)]
+                    if not readings or not all(replay_name(_as_text(r)) for r in readings):
+                        found.add((n.lineno, name, f"{helper} on a table that is not replay.<name>"))
+    return [f"{rel}:{line} in {name}: {what}" for line, name, what in sorted(found)]
+
+
+def test_the_store_fetch_writes_only_the_replay_store():
+    rel, fn = "gcp/replay_full_pull.py", "pull"
+    assert list(REPLAY_FETCH_INTO_STORE) == [(rel, fn)]
+    assert len(REPLAY_EXEMPT) == 1
+    sources = _replay_sources()
+    src = sources[rel]
+    assert store_write_offenders(rel, src, fn) == []
+
+    # pull still calls fetch_month, so the entry is live: emptied, the reach
+    # test names that call
+    exposed = replay_reach_offenders(rel, src, REPLAY_PATH[rel], vendor_holders(sources),
+                                     REPLAY_EXEMPT, {})
+    assert exposed and all(" in pull: calls fetch_month" in o or "calls minute_bars_request" in o
+                           for o in exposed), exposed
+    assert any(" in pull: calls fetch_month" in o for o in exposed)
+
+    # and a write of the live bar table from it is named
+    for body in ('upsert_dataframe(df, "market_data_intraday", ["ticker", "interval", "ts"])',
+                 'execute_sql("INSERT INTO market_data_intraday (ticker) VALUES (:t)")',
+                 'replace_rows_in_window(df, T, {"ticker": t}, "ts", a, b)',
+                 'execute_sql("DELETE FROM " + LIVE + " WHERE ticker = :t")'):
+        snippet = ('T = "market_data_intraday"\nLIVE = "market_data_intraday"\n'
+                   f'def pull(df, t, a, b):\n    _write(df, t, a, b)\n'
+                   f'def _write(df, t, a, b):\n    {body}\n')
+        assert store_write_offenders(rel, snippet, fn), body
+    clean = ('T = "replay.intraday_bars"\n'
+             'def pull(df, t, a, b):\n'
+             '    replace_rows_in_window(df, T, {"ticker": t}, "ts", a, b)\n'
+             '    execute_sql("INSERT INTO replay.pulls (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET a = 1")\n')
+    assert store_write_offenders(rel, clean, fn) == []
 
 
 def test_the_only_replay_exemption_is_the_style_history_loader():

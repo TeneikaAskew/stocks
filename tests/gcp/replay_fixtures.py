@@ -119,3 +119,318 @@ def published_cutoff(ticker: str, session: date) -> datetime:
 
 def sources() -> dict:
     return json.loads((FIXTURES / 'sources.json').read_text())
+
+
+# -- a recording database behind the write fence --------------------------------
+#
+# Statements reach a fake DBAPI connection through a real SQLAlchemy engine of
+# the pg8000 dialect, so every gcp.database helper and every raw cursor runs
+# its production path; the connection the engine makes is the replay store's
+# fence around the fake, exactly as gcp.database builds it under a run.
+
+_SESSION_ANSWERS = (
+    ('pg_catalog.version()', ['version'], [('PostgreSQL 16.0 on x86_64-pc-linux-gnu',)]),
+    ('current_schema()', ['current_schema'], [('public',)]),
+    ('show standard_conforming_strings', ['standard_conforming_strings'], [('on',)]),
+    ('show transaction isolation level', ['transaction_isolation'], [('read committed',)]),
+    ("current_setting('transaction_isolation')", ['current_setting'], [('read committed',)]),
+)
+
+
+class FakeCursor:
+    def __init__(self, db):
+        self.db = db
+        self.description = None
+        self.rowcount = 0
+        self._rows: list = []
+
+    def execute(self, sql, params=None, **kwargs):
+        self.db.driver_log.append(sql)
+        columns, rows = self.db.answer(sql, params)
+        self.description = ([(c, 25, None, None, None, None, None) for c in columns]
+                            if columns is not None else None)
+        self._rows = list(rows)
+        self.rowcount = self.db.rowcount(sql, params) if columns is None else len(self._rows)
+        return self
+
+    def executemany(self, sql, rows):
+        self.db.driver_log.append(sql)
+        self.db.executemany_log.append((sql, list(rows)))
+        self.description, self._rows = None, []
+        self.rowcount = len(rows)
+
+    def fetchone(self):
+        return self._rows.pop(0) if self._rows else None
+
+    def fetchall(self):
+        rows, self._rows = self._rows, []
+        return rows
+
+    def fetchmany(self, size=None):
+        if size is None:
+            return self.fetchall()
+        rows, self._rows = self._rows[:size], self._rows[size:]
+        return rows
+
+    def close(self):
+        pass
+
+
+class FakeDriverConnection:
+    def __init__(self, db):
+        self.db = db
+        self.py_types = {str: 'text'}
+        self.autocommit = False
+
+    def cursor(self):
+        return FakeCursor(self)
+
+    def commit(self):
+        self.db.commits += 1
+
+    def rollback(self):
+        self.db.rollbacks += 1
+
+    def close(self):
+        pass
+
+    # FakeCursor reaches the database through its connection
+    @property
+    def driver_log(self):
+        return self.db.driver_log
+
+    @property
+    def executemany_log(self):
+        return self.db.executemany_log
+
+    def answer(self, sql, params):
+        return self.db.answer(sql, params)
+
+    def rowcount(self, sql, params):
+        return self.db.rowcount(sql, params)
+
+
+class RecordingDb:
+    """`routes` is a list of (substring, fn(sql, params) -> (columns, rows));
+    the first route whose substring is in a SELECT answers it. A SELECT no
+    route answers raises, so a read nobody expected fails the test.
+
+    `driver_log` holds every statement text that reached the driver,
+    `statements` every statement as SQLAlchemy executed it, with its
+    parameters by name: (text with :names, params dict)."""
+
+    def __init__(self, routes=(), tables=None):
+        self.routes = list(routes)
+        self.tables = dict(tables or {})
+        self.driver_log: list[str] = []
+        self.executemany_log: list = []
+        self.statements: list[tuple[str, dict]] = []
+        self.commits = 0
+        self.rollbacks = 0
+        self.connections: list = []
+        self.deleted = 0
+
+    def answer(self, sql, params):
+        low = ' '.join(sql.lower().split())
+        for needle, columns, rows in _SESSION_ANSWERS:
+            if needle in low:
+                return columns, rows
+        if low.startswith(('select', 'with', '(select')):
+            for needle, fn in self.routes:
+                if needle.lower() in low:
+                    return fn(sql, params)
+            raise AssertionError(f'unexpected read: {sql[:300]}')
+        if 'returning' in low:
+            return ['id'], [(1,)]
+        return None, []
+
+    def rowcount(self, sql, params):
+        return self.deleted if sql.lstrip().upper().startswith('DELETE') else 0
+
+    def writes(self) -> list[str]:
+        from gcp.replay_store import write_targets
+
+        return [s for s in self.driver_log if write_targets(s)]
+
+    def install(self, monkeypatch):
+        import sqlalchemy
+
+        import gcp.database as database
+        from gcp import replay_store
+
+        db = self
+
+        def creator():
+            raw = FakeDriverConnection(db)
+            run = replay_store.current_run()
+            conn = raw if run is None else replay_store.fence(raw, run)
+            db.connections.append(conn)
+            return conn
+
+        engine = sqlalchemy.create_engine('postgresql+pg8000://', creator=creator)
+        monkeypatch.setattr(engine.dialect, 'initialize', lambda conn: None)
+        database._refuse_unfenced_checkouts(engine)
+
+        @sqlalchemy.event.listens_for(engine, 'before_execute')
+        def _record(conn, clause, multiparams, params, execution_options):
+            if isinstance(clause, str):
+                db.statements.append((clause, dict(params or {})))
+                return
+            compiled = clause.compile(dialect=engine.dialect)
+            bound = dict(compiled.params)
+            if multiparams:
+                first = multiparams[0]
+                if isinstance(first, dict):
+                    bound.update(first)
+                elif isinstance(first, (list, tuple)) and first and isinstance(first[0], dict):
+                    bound = {'_rows': list(first)}
+            if params:
+                bound.update(params)
+            db.statements.append((str(compiled), bound))
+
+        monkeypatch.setattr(database, '_engine', engine)
+        monkeypatch.setattr(database, '_REFLECTED_TABLES', {})
+        tables = self.tables
+
+        def reflect(meta, bind=None, schema=None, only=None, **kw):
+            for name in only or ():
+                key = f'{schema}.{name}' if schema else name
+                if key not in tables:
+                    raise AssertionError(f'reflection of an unexpected table {key}')
+                sqlalchemy.Table(name, meta, *[sqlalchemy.Column(c, t) for c, t in tables[key]],
+                                 schema=schema)
+
+        monkeypatch.setattr(sqlalchemy.MetaData, 'reflect', reflect)
+        return engine
+
+    def inserted_rows(self, table: str) -> list[dict]:
+        """Rows of every multi-row INSERT into `table`, read from the
+        compiled parameters (`<column>_m<i>`)."""
+        import re as _re
+
+        out = []
+        for text, params in self.statements:
+            if not _re.match(rf'\s*INSERT INTO {_re.escape(table)}\b', text):
+                continue
+            rows: dict[int, dict] = {}
+            for key, value in params.items():
+                m = _re.match(r'(.+)_m(\d+)$', key)
+                if m:
+                    rows.setdefault(int(m.group(2)), {})[m.group(1)] = value
+            if rows:
+                out.extend(rows[i] for i in sorted(rows))
+            else:
+                out.append(dict(params))
+        return out
+
+
+def bar_table_columns():
+    import sqlalchemy as sa
+
+    return [('replay_run_id', sa.Text), ('ticker', sa.String(10)), ('interval', sa.String(5)),
+            ('ts', sa.DateTime(timezone=True)), ('open', sa.Float), ('high', sa.Float),
+            ('low', sa.Float), ('close', sa.Float), ('volume', sa.BigInteger),
+            ('data_source', sa.String(50)), ('inserted_at', sa.DateTime(timezone=True))]
+
+
+# -- a create-only bucket ------------------------------------------------------
+
+class _Blob:
+    def __init__(self, storage, name):
+        self.storage, self.name = storage, name
+
+    def upload_from_string(self, data, if_generation_match=None, retry=None, **kwargs):
+        from google.api_core.exceptions import PreconditionFailed
+
+        self.storage.uploads.append((self.name, if_generation_match, retry))
+        if self.storage.fail_writes:
+            raise RuntimeError('bucket write failed (test)')
+        if if_generation_match == 0 and self.name in self.storage.objects:
+            raise PreconditionFailed(f'{self.name} exists')
+        self.storage.objects[self.name] = bytes(data)
+
+    def download_as_bytes(self):
+        from google.api_core.exceptions import NotFound
+
+        if self.name not in self.storage.objects:
+            raise NotFound(self.name)
+        return self.storage.objects[self.name]
+
+
+class FakeStorage:
+    """A google.cloud.storage client double: one bucket, create-only writes
+    honoured, listings by prefix."""
+
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+        self.uploads: list = []
+        self.listings: list[str] = []
+        self.fail_writes = False
+
+    def bucket(self, name):
+        storage = self
+
+        class _Bucket:
+            def blob(self, blob_name):
+                return _Blob(storage, blob_name)
+        return _Bucket()
+
+    def list_blobs(self, bucket, prefix=None):
+        self.listings.append(prefix)
+        return [type('B', (), {'name': n})() for n in sorted(self.objects) if n.startswith(prefix)]
+
+
+def install_bucket(monkeypatch, storage: FakeStorage):
+    from gcp import replay_store
+
+    monkeypatch.setattr(replay_store, 'replay_bucket',
+                        lambda: replay_store.ReplayBucket('gs://replay-test', client=storage))
+    return storage
+
+
+# -- the vendor ----------------------------------------------------------------
+
+class VendorResponse:
+    def __init__(self, body: bytes, status: int = 200, url: str = ''):
+        self.content = body
+        self.status_code = status
+        self.url = url
+
+    def raise_for_status(self):
+        import requests
+
+        if self.status_code >= 400:
+            raise requests.HTTPError(f'{self.status_code} Server Error for url: {self.url}')
+
+    def json(self):
+        import json as _json
+
+        return _json.loads(self.content)
+
+
+class Vendor:
+    """requests.get double for TIME_SERIES_INTRADAY: `answers` maps
+    (symbol, month) to a body (bytes), a VendorResponse, or an exception
+    instance to raise. Every call's params are kept."""
+
+    def __init__(self, answers):
+        self.answers = dict(answers)
+        self.calls: list[dict] = []
+
+    def __call__(self, url, params=None, timeout=None, **kwargs):
+        self.calls.append(dict(params or {}))
+        key = (params['symbol'], params['month'])
+        if key not in self.answers:
+            raise AssertionError(f'unexpected vendor call {key}')
+        answer = self.answers[key]
+        if isinstance(answer, BaseException):
+            raise answer
+        if isinstance(answer, VendorResponse):
+            return answer
+        return VendorResponse(answer)
+
+
+def one_bar_body(ticker: str, eastern_stamp: str, price: float = 100.0) -> bytes:
+    frame = pd.DataFrame([{'ts': pd.Timestamp(eastern_stamp), 'open': price, 'high': price,
+                           'low': price, 'close': price, 'volume': 1}])
+    return vendor_body(ticker, frame)

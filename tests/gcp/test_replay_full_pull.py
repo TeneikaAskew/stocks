@@ -86,3 +86,393 @@ class TestFixtures:
         rf = fx.recorded_filter('SPY', date(2026, 11, 16))
         assert set(rf) == {'atr', 'stale_print_atr', 'spike_atr', 'params'}
         assert rf['atr'] > 0
+
+
+# -- the pull (Task 5: D3, D4) --------------------------------------------------
+
+KEY = 'TESTKEY-not-real-7Q3Z'
+RUN = 'wk-test'
+
+
+def _spy_four_bars():
+    return fx.eastern_bars('SPY', date(2026, 11, 16)).head(4)
+
+
+def _runs_route(existing=None):
+    def answer(sql, params):
+        if 'params' in sql.lower() and existing is not None:
+            return ['params'], [(existing,)]
+        return ['params'], []
+    return answer
+
+
+def _pulls_route(db):
+    """Answer the read of the run's success months from the pulls rows the
+    test database holds (the upserts recorded so far)."""
+    def answer(sql, params):
+        rows = []
+        for text, bound in db.statements:
+            if text.lstrip().startswith('INSERT INTO replay.pulls') and bound.get('reason') == 'success':
+                rows.append((bound['ticker'], bound['month']))
+        return ['ticker', 'month'], sorted(set(rows))
+    return answer
+
+
+@pytest.fixture
+def pull_env(monkeypatch):
+    """A configured environment with the vendor, the database and the
+    bucket faked: returns (db, storage, install_vendor)."""
+    import requests
+
+    monkeypatch.setenv('ALPHA_VANTAGE_API_KEY', KEY)
+    for i in range(2, 6):
+        monkeypatch.delenv(f'ALPHA_VANTAGE_API_KEY_{i}', raising=False)
+    monkeypatch.setenv('GCS_BUCKET', 'gs://replay-test')
+    monkeypatch.setenv('DB_USER', 'u')
+    monkeypatch.setenv('DB_PASS', 'p')
+    monkeypatch.setenv('DB_NAME', 'd')
+    monkeypatch.setenv('DB_HOST', 'localhost')
+    monkeypatch.delenv('REPLAY_RUN_ID', raising=False)
+    db = fx.RecordingDb(tables={'replay.intraday_bars': fx.bar_table_columns()})
+    db.routes = [('FROM replay.runs', _runs_route()), ('FROM replay.pulls', _pulls_route(db))]
+    db.install(monkeypatch)
+    storage = fx.install_bucket(monkeypatch, fx.FakeStorage())
+
+    def install_vendor(answers):
+        vendor = fx.Vendor(answers)
+        monkeypatch.setattr(requests, 'get', vendor)
+        return vendor
+    return db, storage, install_vendor
+
+
+def _bound(db, prefix):
+    return [b for t, b in db.statements if t.lstrip().startswith(prefix)]
+
+
+def test_pull_uses_fetch_month_and_writes_replay_bars_only(pull_env, caplog):
+    import json
+
+    from gcp.fetchers.fetch_market_data import minute_bars_request
+    from gcp.replay_full_pull import pull
+
+    db, storage, install_vendor = pull_env
+    body = fx.vendor_body('SPY', _spy_four_bars())
+    vendor = install_vendor({('SPY', '2026-11'): body,
+                             ('SPY', '2026-10'): fx.one_bar_body('SPY', '2026-10-30 19:59:00')})
+    code = pull(RUN, ['SPY'], date(2026, 11, 16), date(2026, 11, 16),
+                today=date(2026, 11, 17), sleep=lambda s: None)
+    assert code == 0
+    sent = [c for c in vendor.calls if c['month'] == '2026-11']
+    assert sent == [{**minute_bars_request('SPY', '2026-11'), 'apikey': KEY}]
+
+    bars = [r for r in db.inserted_rows('replay.intraday_bars')
+            if r['ts'] >= pd.Timestamp('2026-11-01', tz='UTC')]
+    assert len(bars) == 4
+    assert [str(pd.Timestamp(r['ts'])) for r in bars] == [
+        '2026-11-16 09:00:00+00:00', '2026-11-16 09:01:00+00:00',
+        '2026-11-16 09:02:00+00:00', '2026-11-16 09:03:00+00:00']
+    assert {r['replay_run_id'] for r in bars} == {RUN}
+
+    rows = [b for b in _bound(db, 'INSERT INTO replay.pulls') if b['month'] == date(2026, 11, 1)]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row['reason'] == 'success' and row['rows'] == 4
+    assert json.loads(row['request']) == minute_bars_request('SPY', '2026-11')
+    assert row['body_sha256'] == hashlib.sha256(body).hexdigest()
+    assert row['object_name'] == f'replay/v1/{RUN}/pulls/SPY/2026-11/{row["body_sha256"]}.json.gz'
+    import gzip
+
+    assert gzip.decompress(storage.objects[row['object_name']]) == body
+
+    from gcp.replay_store import write_targets
+    classified = [write_targets(s) for s in db.driver_log]
+    assert None not in classified
+    targets = {t for found in classified for t in found}
+    assert targets == {'replay.runs', 'replay.pulls', 'replay.intraday_bars'}, targets
+
+
+def test_pull_months_cover_each_read_window():
+    from gcp.replay_full_pull import pull_months, target_months
+
+    assert target_months(date(2026, 11, 9), date(2026, 11, 16)) == [(2026, 11)]
+    assert pull_months(date(2026, 11, 9), date(2026, 11, 16), date(2026, 11, 17)) == [
+        (2026, 10), (2026, 11)]
+    assert pull_months(date(2026, 10, 26), date(2026, 10, 30), date(2026, 11, 17)) == [
+        (2026, 9), (2026, 10), (2026, 11)]
+    from gcp.fetchers.intraday_bar_flags import read_window
+    assert str(read_window((2026, 11))[0]) == '2026-10-25 02:00:00+00:00'
+
+
+def test_eastern_month_window():
+    from gcp.replay_full_pull import eastern_month_window
+
+    start, end = eastern_month_window(2026, 11)
+    assert str(start) == '2026-11-01 04:00:00+00:00'
+    assert str(end) == '2026-12-01 05:00:00+00:00'
+
+
+def _no_key_anywhere(db, storage, caplog):
+    assert KEY not in caplog.text
+    for record in caplog.records:
+        assert KEY not in record.getMessage()
+        assert KEY not in repr(record.args)
+    for text, bound in db.statements:
+        assert KEY not in text and KEY not in repr(bound)
+    assert all(KEY not in s for s in db.driver_log)
+    for data in storage.objects.values():
+        import gzip
+        assert KEY.encode() not in gzip.decompress(data)
+
+
+@pytest.mark.parametrize('case', ['ticker', 'future', 'other_params', 'no_database'])
+def test_pull_refuses_before_any_vendor_call(pull_env, monkeypatch, case):
+    from gcp.replay_full_pull import pull
+
+    db, storage, install_vendor = pull_env
+    vendor = install_vendor({})
+    tickers, last, today = ['SPY'], date(2026, 11, 16), date(2026, 11, 17)
+    if case == 'ticker':
+        tickers = ['AAPL']
+    elif case == 'future':
+        last = date(2026, 11, 18)
+    elif case == 'other_params':
+        db.routes[0] = ('FROM replay.runs', _runs_route(
+            {'tickers': ['QQQ'], 'first': '2026-11-16', 'last': '2026-11-16'}))
+    elif case == 'no_database':
+        for var in ('DB_HOST', 'CLOUD_SQL_CONNECTION_NAME'):
+            monkeypatch.delenv(var, raising=False)
+    assert pull(RUN, tickers, date(2026, 11, 16), last, today=today, sleep=lambda s: None) == 1
+    assert vendor.calls == []
+    assert db.writes() == []
+
+
+def test_pull_refuses_without_a_key_or_a_bucket(pull_env, monkeypatch):
+    from gcp.replay_full_pull import pull
+
+    db, storage, install_vendor = pull_env
+    vendor = install_vendor({})
+    monkeypatch.delenv('ALPHA_VANTAGE_API_KEY')
+    assert pull(RUN, ['SPY'], date(2026, 11, 16), date(2026, 11, 16),
+                today=date(2026, 11, 17), sleep=lambda s: None) == 1
+    monkeypatch.setenv('ALPHA_VANTAGE_API_KEY', KEY)
+    monkeypatch.delenv('GCS_BUCKET')
+    from gcp import replay_store
+
+    def no_bucket():
+        raise replay_store.ReplayConfigError('GCS_BUCKET is not set')
+    monkeypatch.setattr(replay_store, 'replay_bucket', no_bucket)
+    assert pull(RUN, ['SPY'], date(2026, 11, 16), date(2026, 11, 16),
+                today=date(2026, 11, 17), sleep=lambda s: None) == 1
+    assert vendor.calls == [] and db.writes() == []
+
+
+def _failing_answers():
+    import requests
+
+    url = ('https://www.alphavantage.co/query?function=TIME_SERIES_INTRADAY&symbol=SPY'
+           f'&month=2026-10&apikey={KEY}')
+    return {('SPY', '2026-11'): b'{"Note": "Thank you for using Alpha Vantage! Our standard API rate limit"}',
+            ('SPY', '2026-10'): fx.VendorResponse(b'oops', status=503, url=url)}
+
+
+def test_pull_refuses_and_records(pull_env, caplog):
+    from gcp.replay_full_pull import pull
+
+    db, storage, install_vendor = pull_env
+    caplog.set_level('DEBUG')
+    install_vendor(_failing_answers())
+    code = pull(RUN, ['SPY'], date(2026, 11, 16), date(2026, 11, 16),
+                today=date(2026, 11, 17), sleep=lambda s: None)
+    assert code == 1
+    reasons = {b['month']: b['reason'] for b in _bound(db, 'INSERT INTO replay.pulls')}
+    assert reasons == {date(2026, 10, 1): 'request_error', date(2026, 11, 1): 'rate_limit'}
+    assert db.inserted_rows('replay.intraday_bars') == []
+    assert storage.objects == {}
+    status = [b for b in _bound(db, 'UPDATE replay.runs')]
+    assert status and status[-1]['status'] == 'failed'
+    # the fetch_month log line of #2085 is redacted, not changed
+    assert any('Request error for SPY 2026' in r.getMessage() for r in caplog.records)
+    _no_key_anywhere(db, storage, caplog)
+
+
+def test_a_rerun_pulls_only_the_failed_months(pull_env, caplog):
+    from gcp.replay_full_pull import pull
+
+    db, storage, install_vendor = pull_env
+    answers = {('SPY', '2026-11'): b'{"Note": "rate limit"}',
+               ('SPY', '2026-10'): fx.one_bar_body('SPY', '2026-10-30 19:59:00')}
+    install_vendor(answers)
+    assert pull(RUN, ['SPY'], date(2026, 11, 16), date(2026, 11, 16),
+                today=date(2026, 11, 17), sleep=lambda s: None) == 1
+    db.routes[0] = ('FROM replay.runs', _runs_route(
+        {'tickers': ['SPY'], 'first': '2026-11-16', 'last': '2026-11-16'}))
+    vendor = install_vendor({('SPY', '2026-11'): fx.vendor_body('SPY', _spy_four_bars())})
+    before = len(storage.objects)
+    assert pull(RUN, ['SPY'], date(2026, 11, 16), date(2026, 11, 16),
+                today=date(2026, 11, 17), sleep=lambda s: None) == 0
+    assert [c['month'] for c in vendor.calls] == ['2026-11']
+    assert len(storage.objects) == before + 1
+    assert _bound(db, 'UPDATE replay.runs')[-1]['status'] == 'pulled'
+
+
+def test_success_is_recorded_only_after_bars_and_object(pull_env, monkeypatch, caplog):
+    import gcp.database as database
+    from gcp.replay_full_pull import pull
+
+    db, storage, install_vendor = pull_env
+    body = fx.vendor_body('SPY', _spy_four_bars())
+    answers = {('SPY', '2026-11'): body,
+               ('SPY', '2026-10'): fx.one_bar_body('SPY', '2026-10-30 19:59:00')}
+    install_vendor(answers)
+    args = (RUN, ['SPY'], date(2026, 11, 16), date(2026, 11, 16))
+    kw = dict(today=date(2026, 11, 17), sleep=lambda s: None)
+
+    def successes():
+        return {b['month'] for b in _bound(db, 'INSERT INTO replay.pulls') if b['reason'] == 'success'}
+
+    # (a) the object write raises: no success row for the month
+    storage.fail_writes = True
+    assert pull(*args, **kw) == 1
+    assert successes() == set()
+    storage.fail_writes = False
+    db.routes[0] = ('FROM replay.runs', _runs_route(
+        {'tickers': ['SPY'], 'first': '2026-11-16', 'last': '2026-11-16'}))
+
+    # (b) the bar transaction raises after the object was written
+    real = database.replace_rows_in_window
+    calls = {'n': 0}
+
+    def failing(df, table, *a, **k):
+        calls['n'] += 1
+        if calls['n'] == 1:
+            raise RuntimeError('bar transaction failed (test)')
+        return real(df, table, *a, **k)
+    monkeypatch.setattr(database, 'replace_rows_in_window', failing)
+    assert pull(*args, **kw) == 1
+    assert successes() == set()
+    written = set(storage.objects)
+    assert written
+
+    # the same call again re-pulls, accepts its own object, records success
+    assert pull(*args, **kw) == 0
+    assert successes() == {date(2026, 10, 1), date(2026, 11, 1)}
+    assert written <= set(storage.objects)
+
+    # an object at the name with other bytes stops the run
+    name = next(n for n in storage.objects if '/2026-11/' in n)
+    storage.objects[name] = b'other bytes'
+    before = successes()
+    db.statements.clear()
+    db.routes[1] = ('FROM replay.pulls', lambda sql, params: (['ticker', 'month'], []))
+    assert pull(*args, **kw) == 1
+    assert 'ReplayObjectMismatch' in caplog.text
+    assert not any(b['reason'] == 'success' and b['month'] == date(2026, 11, 1)
+                   for b in _bound(db, 'INSERT INTO replay.pulls'))
+    assert before
+
+
+def test_pull_io_shape(pull_env):
+    from gcp.replay_full_pull import pull
+
+    db, storage, install_vendor = pull_env
+    answers = {}
+    for t in fx.TICKERS:
+        answers[(t, '2026-11')] = fx.vendor_body(t, fx.eastern_bars(t, date(2026, 11, 16)))
+        answers[(t, '2026-10')] = fx.one_bar_body(t, '2026-10-30 19:59:00')
+    vendor = install_vendor(answers)
+    slept = []
+    assert pull(RUN, list(fx.TICKERS), date(2026, 11, 9), date(2026, 11, 16),
+                today=date(2026, 11, 17), sleep=slept.append) == 0
+    assert len(vendor.calls) == 6
+    deletes = [s for s in db.driver_log if s.startswith('DELETE FROM replay.intraday_bars')]
+    inserts = [s for s in db.driver_log if s.startswith('INSERT INTO replay.intraday_bars')]
+    assert len(deletes) == 6
+    assert len(inserts) == 6   # each month here is under 5000 rows: one INSERT each
+    assert len(_bound(db, 'INSERT INTO replay.pulls')) == 6
+    assert len(storage.objects) == 6
+    runs_writes = [s for s in db.driver_log if 'replay.runs' in s and not s.lstrip().upper().startswith('SELECT')]
+    assert len(runs_writes) == 2
+    from gcp.fetchers.fetch_alphavantage_intraday import _av_cfg
+    assert slept == [_av_cfg.delay_between_calls] * 5
+
+
+def test_a_month_over_5000_rows_inserts_in_chunks(pull_env):
+    from gcp.replay_full_pull import pull
+
+    db, storage, install_vendor = pull_env
+    minutes = pd.date_range('2026-11-02 04:00', periods=12000, freq='min')
+    minutes = minutes[minutes < pd.Timestamp('2026-11-30 20:00')]
+    frame = pd.DataFrame({'ts': minutes, 'open': 1.0, 'high': 1.0, 'low': 1.0,
+                          'close': 1.0, 'volume': 1})
+    install_vendor({('SPY', '2026-11'): fx.vendor_body('SPY', frame),
+                    ('SPY', '2026-10'): fx.one_bar_body('SPY', '2026-10-30 19:59:00')})
+    assert pull(RUN, ['SPY'], date(2026, 11, 16), date(2026, 11, 16),
+                today=date(2026, 11, 17), sleep=lambda s: None) == 0
+    inserts = [s for s in db.driver_log if s.startswith('INSERT INTO replay.intraday_bars')]
+    import math
+    assert len(inserts) == 1 + math.ceil(len(frame) / 5000)
+
+
+def test_fetch_month_without_an_observer_is_unchanged(monkeypatch):
+    import inspect
+
+    import requests
+
+    from gcp.fetchers import fetch_alphavantage_intraday as av
+
+    body = fx.vendor_body('SPY', _spy_four_bars())
+    vendor = fx.Vendor({('SPY', '2026-11'): body})
+    monkeypatch.setattr(requests, 'get', vendor)
+    plain, reason = av.fetch_month('SPY', 2026, 11, 'k')
+    seen = []
+    observed, reason2 = av.fetch_month('SPY', 2026, 11, 'k',
+                                       on_response=lambda p, b: seen.append((p, b)))
+    assert reason == reason2 == av.FETCH_OK
+    assert vendor.calls[0] == vendor.calls[1]
+    pd.testing.assert_frame_equal(plain, observed)
+    assert len(seen) == 1 and seen[0][1] == body and 'apikey' not in seen[0][0]
+    assert seen[0][0] == {k: v for k, v in vendor.calls[0].items() if k != 'apikey'}
+    src = inspect.getsource(av.process_symbol) + inspect.getsource(av.replace_month)
+    assert 'on_response' not in src
+
+
+@pytest.mark.parametrize('argv_tail', [['pull', '--tickers', 'SPY', '--from', '2026-11-16',
+                                        '--to', '2026-11-16']])
+def test_the_cli_fences_its_connections(monkeypatch, pull_env, argv_tail):
+    import pg8000.dbapi
+
+    import gcp.database as database
+    from gcp import replay_full_pull, replay_store
+
+    db, storage, install_vendor = pull_env
+    install_vendor({('SPY', '2026-11'): fx.vendor_body('SPY', _spy_four_bars()),
+                    ('SPY', '2026-10'): fx.one_bar_body('SPY', '2026-10-30 19:59:00')})
+    made = []
+
+    def driver(**kw):
+        conn = fx.FakeDriverConnection(db)
+        made.append(conn)
+        return conn
+    monkeypatch.setattr(pg8000.dbapi, 'connect', driver)
+    monkeypatch.setattr(database, '_engine', None)
+    monkeypatch.setattr(replay_full_pull, '_today', lambda: date(2026, 11, 17))
+    monkeypatch.setattr(replay_full_pull.time, 'sleep', lambda s: None)
+    sub, rest = argv_tail[0], argv_tail[1:]
+    assert replay_full_pull.main([sub, '--run-id', RUN, *rest]) == 0
+    engine = database._engine
+    try:
+        assert made, 'the run opened no connection'
+        assert engine._replay_run_id == RUN
+        fenced = engine.raw_connection()
+        assert replay_store.is_fenced(fenced.dbapi_connection)
+        with pytest.raises(replay_store.ReplayWriteRefused):
+            fenced.cursor().execute('DELETE FROM market_data_intraday')
+        fenced.close()
+    finally:
+        engine.dispose()
+        monkeypatch.setattr(database, '_engine', None)
+
+    made.clear()
+    monkeypatch.setenv('REPLAY_RUN_ID', 'other-run')
+    assert replay_full_pull.main([sub, '--run-id', RUN, *rest]) == 2
+    assert made == []

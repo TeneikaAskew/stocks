@@ -18,7 +18,7 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -121,7 +121,8 @@ _DEAD_TICKER_REASONS = {FETCH_INVALID_API, FETCH_INFO_MSG, FETCH_NO_TIMESERIES}
 
 
 def fetch_month(
-    symbol: str, year: int, month: int, api_key: str,
+    symbol: str, year: int, month: int, api_key: str, *,
+    on_response: Optional[Callable[[dict, bytes], None]] = None,
 ) -> Tuple[Optional[pd.DataFrame], str]:
     """Fetch one month of 1-minute data from AlphaVantage.
 
@@ -130,6 +131,12 @@ def fetch_month(
     The reason is what lets process_symbol categorise the outcome:
     "every month said INVALID_API" → dead ticker (data quality),
     "every month said REQUEST_ERROR" → systemic (network outage).
+
+    ``on_response`` (FEAT-REPLAY-001) is called once, after the HTTP status
+    is checked and before the body is parsed, with the parameters as sent
+    without the key and the body's bytes. With None the request, the logs
+    and the return are unchanged; process_symbol and replace_month pass
+    nothing.
     """
     month_str = f"{year}-{month:02d}"
     params = {
@@ -146,6 +153,8 @@ def fetch_month(
     try:
         resp = requests.get(AV_BASE_URL, params=params, timeout=60)
         resp.raise_for_status()
+        if on_response is not None:
+            on_response({k: v for k, v in params.items() if k != 'apikey'}, resp.content)
         data = resp.json()
 
         if 'Error Message' in data:
