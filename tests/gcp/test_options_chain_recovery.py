@@ -6,7 +6,7 @@ import json
 import logging
 import traceback
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -383,6 +383,47 @@ def test_validate_captures_refuses_records_of_another_chain(change):
     assert refused.value.reason == "capture_identity_mismatch"
 
 
+@pytest.mark.parametrize("change", [
+    {"strike": "bad"}, {"type": "weird"}, {"expiration": None},
+    {"open_interest": "junk"}, {"last": "junk"},
+], ids=["strike", "type", "expiration", "open_interest", "renamed_column"])
+def test_validate_captures_refuses_values_normalisation_would_lose(change):
+    records = _fixture_records()
+    records[3].update(change)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        recovery.validate_captures([_records_capture(records)])
+
+    assert refused.value.reason == "lossy_normalisation"
+
+
+def test_validate_captures_refuses_a_column_of_junk():
+    records = [{**r, "open_interest": "junk"} for r in _fixture_records()]
+
+    with pytest.raises(recovery.Refusal) as refused:
+        recovery.validate_captures([_records_capture(records)])
+
+    assert refused.value.reason == "lossy_normalisation"
+
+
+@pytest.mark.parametrize("missing", ["", " ", None])
+def test_validate_captures_keeps_a_value_the_vendor_left_empty_missing(missing):
+    records = _fixture_records()
+    records[3]["implied_volatility"] = missing
+
+    (frame,) = recovery.validate_captures([_records_capture(records)])
+
+    assert frame["implied_volatility"].isna().sum() == 1
+
+
+def test_validate_captures_still_collapses_identical_records():
+    records = _fixture_records()
+
+    (frame,) = recovery.validate_captures([_records_capture(records + records[:1])])
+
+    assert len(frame) == len(records)
+
+
 def test_validate_captures_accepts_records_without_a_symbol():
     records = [{k: v for k, v in r.items() if k != "symbol"}
                for r in _fixture_records()]
@@ -492,6 +533,31 @@ def test_plan_write_set_refuses_frames_that_are_not_the_scope(stub_levels):
         with pytest.raises(recovery.Refusal) as refused:
             recovery.plan_write_set(FakeConnection(), SCOPE, frames, (0.04, 0.01))
         assert refused.value.reason == "scope_mismatch"
+
+
+@pytest.mark.parametrize("days, accepted", [
+    (-1, False), (0, False), (1, True), (6, True), (7, False)])
+def test_plan_write_set_bounds_the_dependent_date(stub_levels, days, accepted):
+    scope = replace(SCOPE, dependent_date=DAY + timedelta(days=days))
+
+    def plan():
+        return recovery.plan_write_set(
+            FakeConnection(), scope, _both_frames(), (0.04, 0.01))
+
+    if accepted:
+        assert len(plan()) == len(recovery.WRITE_SET)
+    else:
+        with pytest.raises(recovery.Refusal) as refused:
+            plan()
+        assert refused.value.reason == "scope_mismatch"
+
+
+def test_plan_write_set_refuses_rates_that_fail_the_gate(stub_levels):
+    with pytest.raises(recovery.Refusal) as refused:
+        recovery.plan_write_set(
+            FakeConnection(), SCOPE, _both_frames(), (float("nan"), 0.01))
+
+    assert refused.value.reason == "rate_out_of_range"
 
 
 def test_plan_write_set_refuses_a_chain_without_levels(stub_levels, monkeypatch):

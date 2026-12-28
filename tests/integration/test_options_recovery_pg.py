@@ -186,14 +186,11 @@ def test_plan_write_set_computes_every_table_in_one_open_transaction(recovery_db
         greeks = conn.execute(sqlalchemy.text(
             "SELECT vanna, charm, n_contracts FROM etf_options_daily_greeks")).one()
         assert greeks.n_contracts > 0
-        # At the seeded rates of the date, not the builder's constants.
-        measured, constant = (
-            compute_daily_greeks_frame(
-                recovery.OpenConnectionEngine(conn), "SPY",
-                SOURCE_DATE.isoformat(), SOURCE_DATE.isoformat(), **rates).iloc[0]
-            for rates in ({"r": 0.0371, "q": 0.012}, {}))
-        assert (greeks.vanna, greeks.charm) == (measured["vanna"], measured["charm"])
-        assert greeks.vanna != constant["vanna"]
+        # As the nightly builder computes them, whatever the date's own rate.
+        nightly = compute_daily_greeks_frame(
+            recovery.OpenConnectionEngine(conn), "SPY",
+            SOURCE_DATE.isoformat(), SOURCE_DATE.isoformat()).iloc[0]
+        assert (greeks.vanna, greeks.charm) == (nightly["vanna"], nightly["charm"])
 
         for tw in plan:
             assert len(recovery.scope_keys(conn, tw)) == written[tw.table]
@@ -227,6 +224,9 @@ def test_rewrite_replaces_partial_rows_and_stamps_their_computation(recovery_db,
     seed("gamma_levels_eod", [
         {"ticker": "SPY", "snapshot_date": day, "level_kind": "king",
          "level_strike": 1.0} for day in (date(2026, 10, 7), SOURCE_DATE)])
+    seed("gamma_levels_eod", [
+        {"ticker": "SPY", "snapshot_date": SOURCE_DATE,
+         "level_kind": "unavailable", "level_strike": 665.0}])
     seed("strat_features_4h", [
         {"ticker": "SPY", "ts": "2026-10-09T12:00:00+00:00",
          "bar_date": DEPENDENT_DATE, "computed_at": long_ago}])
@@ -240,6 +240,10 @@ def test_rewrite_replaces_partial_rows_and_stamps_their_computation(recovery_db,
             "SELECT snapshot_date FROM gamma_levels_eod WHERE level_strike = 1.0"
         )).scalars().all()
         assert stale == [date(2026, 10, 7)]  # outside the scope: kept
+        # A marker is not one of the builder's levels: also kept.
+        assert conn.execute(sqlalchemy.text(
+            "SELECT count(*) FROM gamma_levels_eod "
+            "WHERE level_kind = 'unavailable'")).scalar_one() == 1
         for table in ("daily_vex", "strat_features_4h"):
             assert conn.execute(sqlalchemy.text(
                 f"SELECT min(computed_at) > '2020-01-02' FROM {table}")).scalar_one(), table
@@ -289,13 +293,18 @@ def test_gamma_levels_equal_the_nightly_builder_on_the_stored_rows(recovery_db):
         stored[list(nightly.columns)], nightly, check_dtype=False)
 
 
-@pytest.mark.parametrize("missing, reason", [
-    ("market_data_intraday", "no_session_bars"),
-    ("daily_vex", "insufficient_history"),
+@pytest.mark.parametrize("remove, reason", [
+    ("TRUNCATE TABLE market_data_intraday", "no_session_bars"),
+    ("TRUNCATE TABLE daily_vex", "insufficient_history"),
+    ("TRUNCATE TABLE market_data_daily", "no_vix"),
+    (f"DELETE FROM market_data_daily WHERE date = '{SOURCE_DATE}'", "no_vix"),
+    (f"DELETE FROM market_data_daily WHERE date = '{DEPENDENT_DATE}'", "no_vix"),
+    (f"UPDATE market_data_daily SET close = NULL WHERE date = '{SOURCE_DATE}'",
+     "no_vix"),
 ])
-def test_features_refuse_without_their_inputs(recovery_db, missing, reason):
+def test_features_refuse_without_their_inputs(recovery_db, remove, reason):
     with recovery_db.begin() as conn:
-        conn.execute(sqlalchemy.text(f"TRUNCATE TABLE {missing}"))
+        conn.execute(sqlalchemy.text(remove))
 
     with recovery_db.connect() as conn:
         transaction = conn.begin()

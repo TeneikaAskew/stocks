@@ -49,6 +49,7 @@ from gcp.research.p2_build_gamma_levels import (
     _process_one_day,
 )
 from gcp.research.strat_engine.strat_data_builder import (
+    PRIOR_SNAPSHOT_MAX_AGE,
     TF_LIST,
     _add_context,
     _compute_terciles,
@@ -268,6 +269,22 @@ def build_run_header(*, spec_path: str, spec_blob_oid: str, module_path: str,
 # ── validation ────────────────────────────────────────────────────────
 
 
+def _require_lossless(raw: pd.DataFrame, frame: pd.DataFrame) -> None:
+    """Refuse a frame that lost a record or a value the vendor did send.
+
+    Normalisation drops a record it cannot key and turns a number it cannot
+    read into NaN. Only a value the vendor left empty may be missing.
+    """
+    if len(frame) != len(raw):
+        raise Refusal("lossy_normalisation")
+    sent = raw.rename(columns={"contractID": "contract_symbol",
+                               "last": "last_price"})
+    for col in sent.columns.intersection(frame.columns):
+        given = sent[col].notna() & (sent[col].astype(str).str.strip() != "")
+        if (given & frame[col].isna()).any():
+            raise Refusal("lossy_normalisation")
+
+
 def _chain_frame(capture: SourceCapture) -> pd.DataFrame:
     """One capture as the rows of ``etf_options_snapshots``."""
     if sha256_hex(capture.body) != capture.body_sha256:
@@ -285,6 +302,7 @@ def _chain_frame(capture: SourceCapture) -> pd.DataFrame:
     if not {"type", "expiration", "strike"}.issubset(raw.columns):
         raise Refusal("incomplete_chain", sides=SIDES_EMPTY)
     frame = _normalize_av_response(raw, capture.ticker, day)
+    _require_lossless(raw, frame)
     try:
         frame = refuse_differing_duplicates(
             frame, _KEY_COLS["etf_options_snapshots"])
@@ -299,15 +317,19 @@ def validate_captures(captures: Sequence[SourceCapture]) -> list[pd.DataFrame]:
     return [_chain_frame(capture) for capture in captures]
 
 
+def _require_plausible_rates(rates: tuple[float, float]) -> None:
+    low, high = _RATE_BOUNDS
+    if not all(math.isfinite(rate) and low <= rate <= high for rate in rates):
+        raise Refusal("rate_out_of_range")
+
+
 def validate_rates(snapshot_date: date) -> tuple[float, float]:
     """The measured ``(risk_free_rate, dividend_yield)`` of the date.
 
     A date without a measured rate raises ``RateLookupError``.
     """
     rates = get_rate_and_yield(snapshot_date)
-    low, high = _RATE_BOUNDS
-    if not all(math.isfinite(rate) and low <= rate <= high for rate in rates):
-        raise Refusal("rate_out_of_range")
+    _require_plausible_rates(rates)
     return rates
 
 
@@ -389,7 +411,11 @@ def _partition(table: str, scope: RunScope) -> tuple[str, date]:
 
 def _frames_by_ticker(scope: RunScope,
                       frames: Sequence[pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    """The frames in scope order; refuse any that are not exactly the scope."""
+    """The frames in scope order; refuse any that are not exactly the scope,
+    and a dependent date whose features would not read the source date."""
+    gap = scope.dependent_date - scope.source_date
+    if not timedelta(0) < gap <= PRIOR_SNAPSHOT_MAX_AGE:
+        raise Refusal("scope_mismatch")
     chains = {(frame["ticker"].iloc[0], frame["snapshot_date"].iloc[0]): frame
               for frame in frames}
     wanted = [(ticker, scope.source_date) for ticker in scope.tickers]
@@ -445,16 +471,14 @@ def _write_daily_features(conn: Connection, scope: RunScope) -> int:
                for ticker in scope.tickers)
 
 
-def _write_daily_greeks(conn: Connection, scope: RunScope,
-                        rates: tuple[float, float]) -> int:
-    """The Greeks builder at the date's measured rates, not its constants."""
+def _write_daily_greeks(conn: Connection, scope: RunScope) -> int:
+    """The Greeks as the nightly builder computes them, its own rate and yield
+    included, so the date stays on one basis with its neighbours."""
     engine = OpenConnectionEngine(conn)
     day = scope.source_date.isoformat()
-    risk_free, dividend_yield = rates
     written = 0
     for ticker in scope.tickers:
-        frame = compute_daily_greeks_frame(
-            engine, ticker, day, day, r=risk_free, q=dividend_yield)
+        frame = compute_daily_greeks_frame(engine, ticker, day, day)
         _require_known_columns(
             conn, frame.reset_index(), "etf_options_daily_greeks")
         written += upsert_daily_greeks(engine, ticker, frame)
@@ -473,13 +497,19 @@ class _FeatureInputs(NamedTuple):
 
 
 def _load_feature_inputs(conn: Connection, ticker: str,
-                         dependent_date: date) -> _FeatureInputs:
+                         scope: RunScope) -> _FeatureInputs:
     """Read after the gamma and VEX writes, so the new rows are the context."""
     engine = OpenConnectionEngine(conn)
     bars_1m = _load_1m_bars(
-        engine, ticker, (dependent_date - _BAR_LOOKBACK).isoformat())
+        engine, ticker, (scope.dependent_date - _BAR_LOOKBACK).isoformat())
     if bars_1m.empty:
         raise Refusal("no_session_bars")
+    vix = _load_vix_per_date(engine)
+    # The builder's lookup needs the bar date's own row to reach the close
+    # before it, and takes an older close when the source date's is absent.
+    if vix["vix_close"].reindex(
+            [scope.source_date, scope.dependent_date]).isna().any():
+        raise Refusal("no_vix")
     gamma = _load_gamma_levels(engine, ticker)
     vex = pd.read_sql(
         sqlalchemy.text("SELECT snapshot_date, total_vex FROM daily_vex "
@@ -491,17 +521,17 @@ def _load_feature_inputs(conn: Connection, ticker: str,
         # Too few dates to rank against; _add_context cannot bin without them.
         raise Refusal("insufficient_history")
     return _FeatureInputs(
-        bars_1m=bars_1m, vix=_load_vix_per_date(engine), gamma=gamma, vex=vex,
+        bars_1m=bars_1m, vix=vix, gamma=gamma, vex=vex,
         gex_terciles=gex_terciles, vex_terciles=vex_terciles)
 
 
 def _write_features(conn: Connection, scope: RunScope, tf_label: str,
                     tf_arg: str | None,
-                    load_inputs: Callable[[Connection, str, date], _FeatureInputs]
+                    load_inputs: Callable[[Connection, str, RunScope], _FeatureInputs]
                     ) -> int:
     written = 0
     for ticker in scope.tickers:
-        inputs = load_inputs(conn, ticker, scope.dependent_date)
+        inputs = load_inputs(conn, ticker, scope)
         rows = _add_context(
             _featurize_tf(inputs.bars_1m, tf_label, tf_arg), ticker, inputs.vix,
             inputs.gamma, inputs.vex, inputs.gex_terciles, inputs.vex_terciles)
@@ -520,10 +550,12 @@ def plan_write_set(conn: Connection, scope: RunScope,
     """One ``TableWrite`` per table of ``WRITE_SET``, in that order.
 
     *frames* are ``validate_captures``' chains, one per ticker of the scope,
-    and *rates* the source date's ``validate_rates``. Planning writes nothing.
+    and *rates* the source date's ``validate_rates``: a gate on the run, not an
+    input of the Greeks, which keep the nightly basis. Planning writes nothing.
     The writers run in the order given, in one transaction: the later ones read
     what the earlier ones wrote.
     """
+    _require_plausible_rates(rates)
     chains = _frames_by_ticker(scope, frames)
     levels = {ticker: _gamma_levels(ticker, scope.source_date, chain)
               for ticker, chain in chains.items()}
@@ -540,7 +572,7 @@ def plan_write_set(conn: Connection, scope: RunScope,
         "gamma_levels_eod": lambda c: _write_gamma_levels(c, scope, levels),
         "daily_vex": lambda c: _write_daily_vex(c, scope, chains, levels),
         "options_daily_features": lambda c: _write_daily_features(c, scope),
-        "etf_options_daily_greeks": lambda c: _write_daily_greeks(c, scope, rates),
+        "etf_options_daily_greeks": lambda c: _write_daily_greeks(c, scope),
         **{f"strat_features_{label}": functools.partial(
             _write_features, scope=scope, tf_label=label, tf_arg=arg,
             load_inputs=load_inputs) for label, arg in TF_LIST},
