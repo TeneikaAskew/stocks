@@ -1,4 +1,4 @@
-# Handoff: SPY, QQQ and IWM data and brief work, state at 2026-12-27 19:50Z
+# Handoff: SPY, QQQ and IWM data and brief work, state at 2026-12-28 11:20Z
 
 Keep this note current: whoever finishes a task updates its row in section 2 and its part of
 section 3 in the same PR or a docs PR right after (owner, 2026-11-16).
@@ -8,13 +8,83 @@ true when written. Before acting on any line, re-read the PR or branch it names:
 in flight.
 
 
-## 0. Update, 2026-12-27 19:50Z: #1916 deployed, replay and spec C plans landed
+## 0. Update, 2026-12-28 11:20Z: spec C deployed, replay merged
+
+This section supersedes section 0p below (2026-12-27 19:50Z) where they differ.
+
+### 0.1 Landed and run since 2026-12-27 19:50Z
+
+- #2085 closed: the owner wrote that the AlphaVantage key does not need rotating.
+- Spec C, #2278 (FEAT-DEPLOY-001, plan #2271), merged as `15c4a3ee4`. Codex's code and security
+  reviews of `4b4f99c77` were clean. The renderer change it needed was reverted and filed as #2277.
+  - Close-out step 1, `./gcp/deploy.sh fetchers` from a clean checkout of `15c4a3ee4`, exit 0:
+    `compute-earnings-reactions` generation 39 (19800 s, 0 retries, 2Gi), `earnings-sunday-chain`
+    generation 1 (18000 s, 0 retries, 512Mi). It also shipped #2047, #2084 and #2150.
+  - Close-out step 2, `./gcp/deploy.sh schedulers`, exit 0: `earnings-sunday-chain` at
+    `30 19 * * 0` America/New_York, ENABLED; the five Sunday entries it replaces are gone; the
+    live list went from 67 entries to 63. Results on #2060 (comment 8140540203).
+- FEAT-REPLAY-001, #2282 (plan #2265), merged as `40f58d29c` at 10:48Z on the owner's
+  "Do replay and spec c" (comment 8147747100).
+  - Codex code review round one (`b9cde8281`): 5 P2, all fixed (`b99b76a8e`, `36dfdd5cf`,
+    `28492259f`, `689ba31c9`, `27f3bfaa2`). Round two (`dd1c1edd4`): 2 P2, both classified missed
+    and filed as #2283 and #2284. The security review of `b9cde8281` was clean.
+  - Before the merge: `make test` 12258 passed, 80 skipped on `dd1c1edd4`; CI green.
+  - Close-out step 1 (comment 8148137312): schema `replay` holds its 12 tables; the three live
+    sequences did not move (`premarket_analysis_id_seq` 1067, `premarket_analysis_history_id_seq`
+    1228, `insight_reports_history_id_seq` 1778); `apply-schema-on-change` and
+    `deploy-solyra-api-staging` both succeeded.
+  - Identity record: verified on main `40f58d29c` from a full fresh clone, `identity-matched`,
+    route `declared-note`, source identity `3449f3d54efbb640ca092d4e807c88ebb5a8e8b6723cbf0a969640bbac7c4508`.
+    The sidecar still says rollout pending until the separate DOC close-out.
+- This docs PR sets both plans (#2271's and #2265's) to `status: done`.
+
+### 0.2 Owner direction, 2026-12-27
+
+"Key doesn't need rotating. Mark that complete. Do replay and spec c". That covered closing
+#2085, building and merging spec C with its deploy and scheduler swap, and building and merging
+the replay with its production schema. It did not cover the replay's Close-out steps 2 to 5.
+
+### 0.3 Open, in this order
+
+1. Replay Close-out steps 2 to 5, each on its own yes or spec: step 2, create `replay_writer` and
+   apply `gcp/queries/replay_role_grants.sql`; step 3, a FEAT-DEPLOY-001 spec for the replay job
+   and the brief and insight wiring; step 4, the week 2026-11-09 to 11-16, after #2283 and #2284
+   are fixed; step 5, the report on #2282.
+2. Spec C Close-out step 3 (the first chained Sunday, 2027-01-03), step 4
+   (`./gcp/deploy.sh retire-weekday-earnings`, in the session of r2's close-out after its
+   fetchers deploy), step 5 (the fleet counts, closing #2060).
+3. Spec B implementation (plan #2089): not started.
+4. #1916's SITE close-out on a `docs/` branch (unchanged from 0p.3 item 4).
+5. #2277: the renderer reads invocation arguments only from scheduler entries, so 05-c shows
+   the Sunday sweep without its insights writes. A FEAT-CICD-001 change; it needs its own spec.
+6. #2273: the API service logs the AlphaVantage key through httpx. Open.
+
+### 0.4 Do not run
+
+No 09:20 scheduler entries, backfill or history job without a merged spec the owner names; no
+data change in place; no replay run (pull, fix, brief or insight under `REPLAY_RUN_ID`) until
+Close-out steps 2 and 3 land and #2283 and #2284 are fixed. The 0p.5 hold on
+`./gcp/deploy.sh fetchers` is lifted: spec C is deployed.
+
+### 0.5 Issues opened
+
+#2273, #2277, #2283, #2284.
+
+### 0.6 Scheduled
+
+- 2026-12-29 00:50Z: read the first weekday bounded reaction run's `splits_unavailable=` and
+  `vendor_requests_stopped` lines and check `refresh-earnings-views-daily` of 12-28; post on #2060.
+- 2027-01-04 05:00Z: spec C Close-out step 3, the first chained Sunday's five `step=` lines; post
+  on #2060.
+
+
+## 0p. Update, 2026-12-27 19:50Z: #1916 deployed, replay and spec C plans landed
 
 This section supersedes section 0a below (2026-11-17 22:30Z) where they differ. The session
 resumed on 2026-12-27 in a new container after a gap since 2026-11-18. Every branch had been
 pushed, so nothing was lost.
 
-### 0.1 Landed since 2026-11-17 22:30Z
+### 0p.1 Landed since 2026-11-17 22:30Z
 
 - #2087 (#2084's plan close) and #2089 (spec B's plan, FEAT-DATA-001 drop `adjusted_close`, binds
   `feature/feat-data-001-drop-adjusted-close`) merged on 2026-11-17. Spec B's implementation is not
@@ -56,12 +126,12 @@ pushed, so nothing was lost.
   gate refused the second commit to a new plan on its own branch (the known limitation); PR mode
   passed.
 
-### 0.2 Owner direction, 2026-12-27
+### 0p.2 Owner direction, 2026-12-27
 
 "Yes, re-sync 1916 and do the rest". That covered: #1916's merge with its production migration,
 landing #2090, opening the replay plan PR, and restarting the spec C plan.
 
-### 0.3 Open, in this order
+### 0p.3 Open, in this order
 
 1. Spec C implementation (plan #2271) on `feature/feat-deploy-001-earnings-timeout`. The deploy and
    the scheduler swap are the owner's Close-out steps.
@@ -75,7 +145,7 @@ landing #2090, opening the replay plan PR, and restarting the spec C plan.
 4. #1916's SITE close-out on a `docs/` branch: replace "rollout pending" with the deployed evidence
    above, then retire the sidecar under the trunk close-out route.
 
-### 0.4 Waiting on the owner
+### 0p.4 Waiting on the owner
 
 1. **#2085, security:** rotate the AlphaVantage key (owner only). No new leak entries since
    2026-11-29 (read 2026-12-27: none). #2150's fix is deployed for six fetchers. Two paths still
@@ -86,17 +156,17 @@ landing #2090, opening the replay plan PR, and restarting the spec C plan.
 3. Spec C's Close-out steps: deploy, the Sunday scheduler swap, the first Sunday read and the
    weekday retirement.
 
-### 0.5 Do not run
+### 0p.5 Do not run
 
 Unchanged from 0b.3: no `./gcp/deploy.sh fetchers` from a main containing #2047 until spec C is
 deployed (spec C's Close-out step 1); no 09:20 scheduler entries, backfill or history job without
 a merged spec the owner names; no data change in place.
 
-### 0.6 Issues opened
+### 0p.6 Issues opened
 
 #2266 (above).
 
-### 0.7 Scheduled
+### 0p.7 Scheduled
 
 The 2026-11-18 03:10Z bar-flags check (section 0a.7) was delivered on 2026-12-27, 39 days late.
 Its logs are past the 30-day retention, so it cannot be done as written, and it was not re-armed.

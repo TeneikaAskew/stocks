@@ -3,7 +3,7 @@ feat_id: FEAT-REPLAY-001
 spec: docs/superpowers/specs/2026-11-17-feat-replay-001-full-pull-replay-r2.md
 branch: feature/feat-replay-001-full-pull-replay
 pr: 2282
-status: ready
+status: done
 ---
 
 # Full-pull replay into a separate store (SPY, QQQ, IWM): implementation plan
