@@ -226,6 +226,86 @@ def test_write_targets(sql, expected):
     assert write_targets(sql) == expected
 
 
+@pytest.mark.parametrize('sql, expected', [
+    # a quoted name keeps its case, an unquoted one folds to lower case
+    ('CREATE TEMP TABLE "MARKET_DATA_INTRADAY" (id int)', ('MARKET_DATA_INTRADAY',)),
+    ('CREATE TEMP TABLE MARKET_DATA_INTRADAY (id int)', ('market_data_intraday',)),
+    ('INSERT INTO "REPLAY".premarket (a) VALUES (1)', ('REPLAY.premarket',)),
+    ('INSERT INTO "replay"."Premarket" (a) VALUES (1)', ('replay.Premarket',)),
+    ('INSERT INTO "replay".premarket (a) VALUES (1)', ('replay.premarket',)),
+    ('INSERT INTO REPLAY.PREMARKET (a) VALUES (1)', ('replay.premarket',)),
+    ('DELETE FROM "Public"."Strat_Levels"', ('Public.Strat_Levels',)),
+    ('INSERT INTO "a""b" (x) VALUES (1)', ('a"b',)),
+    ("SELECT setval('\"REPLAY\".x_seq', 1)", ('REPLAY.x_seq',)),
+    ("SELECT nextval('REPLAY.X_SEQ')", ('replay.x_seq',)),
+    # a quoted keyword is a name, not the keyword
+    ('SELECT "into" FROM premarket_analysis', ()),
+    # a dot inside a quoted name, and Unicode-escaped names, cannot be read
+    ('INSERT INTO "replay.premarket" (a) VALUES (1)', None),
+    ('CREATE TABLE "replay.x" (a int)', None),
+    ("SELECT setval('\"replay.x_seq\"', 1)", None),
+    ('INSERT INTO U&"d\\0061ta" (a) VALUES (1)', None),
+])
+def test_write_targets_keep_quoted_case(sql, expected):
+    from gcp.replay_store import write_targets
+
+    assert write_targets(sql) == expected
+
+
+def test_a_quoted_temp_name_allows_only_itself():
+    """Postgres resolves `market_data_intraday` to the public table while a
+    temporary "MARKET_DATA_INTRADAY" exists: the fence must too."""
+    from gcp.replay_store import ReplayWriteRefused, check_statement, fence
+
+    created = check_statement('CREATE TEMP TABLE "MARKET_DATA_INTRADAY" (id int)')
+    assert created == frozenset({'MARKET_DATA_INTRADAY'})
+    with pytest.raises(ReplayWriteRefused) as caught:
+        check_statement('DELETE FROM market_data_intraday', temp_tables=created)
+    assert caught.value.targets == ('market_data_intraday',)
+    check_statement('DELETE FROM "MARKET_DATA_INTRADAY"', temp_tables=created)
+    created = check_statement('CREATE TEMP TABLE tmp_x (id int)')
+    with pytest.raises(ReplayWriteRefused):
+        check_statement('DELETE FROM "TMP_X"', temp_tables=created)
+    check_statement('DELETE FROM "tmp_x"', temp_tables=created)
+    check_statement('DELETE FROM TMP_X', temp_tables=created)
+    with pytest.raises(ReplayWriteRefused):
+        check_statement('INSERT INTO "REPLAY".premarket (a) VALUES (1)')
+    check_statement('INSERT INTO "replay"."premarket" (a) VALUES (1)')
+
+    raw = _RecordingConnection()
+    conn = fence(raw, 'wk-test')
+    conn.cursor().execute('CREATE TEMP TABLE "STRAT_LEVELS" (a int)')
+    with pytest.raises(ReplayWriteRefused):
+        conn.cursor().execute(LIVE_TEMP_ROW)
+    conn.cursor().execute('INSERT INTO "STRAT_LEVELS" (a) VALUES (1)')
+
+
+def test_copy_from_names_one_quoted_table():
+    """psycopg2 (>= 2.9, requirements pin 2.9.9) quotes copy_from's table:
+    'replay.strat_levels' is the one identifier "replay.strat_levels", never
+    the replay table, and 'TMP_X' is "TMP_X"."""
+    from gcp.replay_store import ReplayWriteRefused, fence
+
+    class _Cursor(_RecordingCursor):
+        def copy_from(self, file, table, **kw):
+            self.log.append(('copy_from', table))
+
+    class _Conn(_RecordingConnection):
+        def cursor(self):
+            return _Cursor(self.log)
+
+    raw = _Conn()
+    conn = fence(raw, 'wk-test')
+    for table in ('replay.strat_levels', 'TMP_X', 'strat_levels'):
+        with pytest.raises(ReplayWriteRefused):
+            conn.cursor().copy_from(None, table)
+    conn.cursor().execute('CREATE TEMP TABLE tmp_x (a int)')
+    conn.cursor().copy_from(None, 'tmp_x')
+    conn.cursor().execute('CREATE TEMP TABLE "TMP_Y" (a int)')
+    conn.cursor().copy_from(None, 'TMP_Y')
+    assert [e for e in raw.log if e[0] == 'copy_from'] == [('copy_from', 'tmp_x'), ('copy_from', 'TMP_Y')]
+
+
 def test_check_statement():
     from gcp.replay_store import ReplayWriteRefused, check_statement
 

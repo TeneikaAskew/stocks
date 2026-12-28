@@ -194,7 +194,8 @@ def read_level_basis(query_fn, run_id: str, ticker: str, session) -> dict:
 
 # -- the statement classifier --------------------------------------------------
 
-_IDENT = 'ident'
+_IDENT = 'ident'      # an unquoted identifier or keyword, folded to lower case
+_QIDENT = 'qident'    # a quoted identifier, its case kept: never a keyword
 _STRING = 'string'
 _PUNCT = 'punct'
 
@@ -226,10 +227,12 @@ _TRANSACTION_EVENTS = {'begin': 'begin', 'start': 'begin', 'commit': 'commit', '
 
 
 def _tokens(sql: str) -> list[tuple[str, str]]:
-    """The statement text as (kind, text) tokens: identifiers and keywords
-    lower case (a quoted identifier without its quotes), string literals with
-    their content, single punctuation characters. Comments are dropped and a
-    dollar-quoted body is one string token."""
+    """The statement text as (kind, text) tokens: unquoted identifiers and
+    keywords folded to lower case as Postgres folds them, a quoted
+    identifier without its quotes and with its case kept, string literals
+    with their content, single punctuation characters. Comments are dropped
+    and a dollar-quoted body is one string token. A Unicode-escaped string
+    or identifier (U&'...', U&"...") cannot be read."""
     out: list[tuple[str, str]] = []
     i, n = 0, len(sql)
     while i < n:
@@ -279,7 +282,7 @@ def _tokens(sql: str) -> list[tuple[str, str]]:
                     break
                 buf.append(sql[j])
                 j += 1
-            out.append((_IDENT, ''.join(buf).lower()))
+            out.append((_QIDENT, ''.join(buf)))
             i = j + 1
         elif c == '$':
             m = re.match(r'\$([A-Za-z_][A-Za-z0-9_]*)?\$', sql[i:])
@@ -295,6 +298,8 @@ def _tokens(sql: str) -> list[tuple[str, str]]:
                     j += 1
                 out.append((_PUNCT, sql[i:j]))
                 i = j
+        elif c in 'uU' and sql.startswith('&', i + 1) and sql[i + 2:i + 3] in ('"', "'"):
+            raise _Unclassifiable
         elif c.isalpha() or c == '_':
             j = i + 1
             while j < n and (sql[j].isalnum() or sql[j] in '_$'):
@@ -327,14 +332,27 @@ class _Classified:
 def _name_at(toks, i) -> tuple[str, int]:
     """The (possibly qualified) relation name starting at token i, and the
     index after it."""
-    if i >= len(toks) or toks[i][0] != _IDENT:
+    if i >= len(toks) or toks[i][0] not in (_IDENT, _QIDENT):
         raise _Unclassifiable
     parts = [toks[i][1]]
     i += 1
-    while i + 1 < len(toks) and toks[i] == (_PUNCT, '.') and toks[i + 1][0] == _IDENT:
+    while (i + 1 < len(toks) and toks[i] == (_PUNCT, '.')
+           and toks[i + 1][0] in (_IDENT, _QIDENT)):
         parts.append(toks[i + 1][1])
         i += 2
+    if any('.' in part or not part for part in parts):
+        raise _Unclassifiable   # "replay.x" is one name in public, not replay.x
     return '.'.join(parts), i
+
+
+def _regclass_name(text: str) -> str:
+    """The relation a regclass string names (nextval('...')), read as
+    Postgres reads it: unquoted parts folded, quoted parts kept."""
+    toks = _tokens(text)
+    name, j = _name_at(toks, 0)
+    if j != len(toks):
+        raise _Unclassifiable
+    return name
 
 
 def _skip(toks, i, *words) -> int:
@@ -420,7 +438,7 @@ def _scan(t, result: _Classified) -> None:
             arg = t[i + 2] if i + 2 < len(t) else None
             if not arg or arg[0] != _STRING:
                 raise _Unclassifiable
-            result.targets.append(arg[1].lower())
+            result.targets.append(_regclass_name(arg[1]))
             continue
         if kind != _IDENT:
             continue
@@ -600,7 +618,9 @@ class _FencedCursor:
         return out
 
     def copy_from(self, file, table, *args, **kwargs):
-        self._replay_owner._replay_check_target(str(table).lower(), 'copy_from')
+        # psycopg2 (>= 2.9) quotes the table: the string is one identifier,
+        # case kept, and a dot in it is part of the name.
+        self._replay_owner._replay_check_target(str(table), 'copy_from')
         return self._replay_cursor.copy_from(file, table, *args, **kwargs)
 
     def copy_expert(self, sql, file, *args, **kwargs):
@@ -705,7 +725,9 @@ class _FencedConnection:
             self._replay_end(committed=False)
 
     def _replay_check_target(self, target: str, statement: str) -> None:
-        if not _allowed(target, frozenset(self._replay_temp)):
+        """`target` is one quoted identifier: only a temporary table of
+        exactly that name is allowed."""
+        if '.' in target or target not in self._replay_temp:
             raise ReplayWriteRefused(f'{statement}({target!r})', (target,), 'driver')
 
     def cursor(self, *args, **kwargs):
