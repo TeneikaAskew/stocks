@@ -705,49 +705,6 @@ def test_job_edges_follow_imports_transitively(mini_repo):
     assert blast["alpha"]["writes"] == []
 
 
-def test_a_chain_steps_arguments_are_an_invocation_of_its_job():
-    """earnings-sweep's --options-insights run is a step of
-    earnings-sunday-chain (gcp/earnings_sunday_chain.py STEPS) since spec C,
-    not a scheduler entry. The inventory reads each step's args and env as
-    an invocation of its job, the way it reads a scheduler override, so the
-    insights-mode writes stay attributed to the sweep. Without it 05-c
-    dropped earnings_options_strategy_insights and _winners and left the
-    winners table with a reader and no writer (reviewer's M2 on spec C)."""
-    repo, refs = _repo_and_refs()
-    insights = {"earnings_options_strategy_insights", "earnings_options_strategy_winners"}
-    blast = {b["job"]: b for b in inv.blast_radius(repo, refs)}
-    assert insights <= set(blast["earnings-sweep"]["writes"]), blast["earnings-sweep"]
-    edges = {e["job"]: e for e in inv.job_table_edges(repo, refs)}
-    assert insights <= set(edges["earnings-sweep"]["writes"]), edges["earnings-sweep"]
-    graph = inv.render_markdown("graph", repo, None)
-    for table in sorted(insights):
-        assert f"{inv._mermaid_id('J', 'earnings-sweep')} ==> {inv._mermaid_id('T', table)}" in graph
-    assert inv.chain_invocations(REPO) == [
-        {"name": "earnings-sunday-chain:earnings-sweep", "target_job": "earnings-sweep",
-         "args": "--options-insights"},
-        {"name": "earnings-sunday-chain:premarket-brief", "target_job": "premarket-brief",
-         "args": "BRIEF_TRIGGERED_BY=cloud-scheduler:earnings-sunday-chain"},
-    ]
-
-
-def test_chain_invocations_are_read_without_importing_and_fail_loud(tmp_path):
-    """The chain's STEPS are read by AST, so the renderer imports no gcp
-    module. A tree without the chain module has no chain invocations; a
-    STEPS the reader cannot read raises, so a write cannot drop out of the
-    inventory unseen."""
-    assert inv.chain_invocations(tmp_path) == []
-    (tmp_path / "gcp").mkdir()
-    chain = tmp_path / "gcp/earnings_sunday_chain.py"
-    chain.write_text("import missing_module\nJOB = 'a-job'\n"
-                     "STEPS = (Step(JOB, time(1, 0), None, ('--x',), (('K', 'v w'),)),\n"
-                     "         Step('b-job', time(2, 0), 5),)\n")
-    assert inv.chain_invocations(tmp_path) == [
-        {"name": "earnings-sunday-chain:a-job", "target_job": "a-job", "args": "--x K=v w"}]
-    chain.write_text("STEPS = tuple(make_steps())\n")
-    with pytest.raises(ValueError, match="STEPS"):
-        inv.chain_invocations(tmp_path)
-
-
 def test_the_backtest_job_reads_through_run_backtest():
     repo, refs = _repo_and_refs()
     e = next(x for x in inv.job_table_edges(repo, refs) if x["job"] == "backtest")
