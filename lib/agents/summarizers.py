@@ -580,13 +580,17 @@ def _calibrate_on_demand(ticker: str, session_date: date_type, level_params):
     from lib.level_calibration import calibrate_ticker
     from lib.strat_levels import load_level_params
 
-    from gcp.replay_store import ReplayWriteRefused
+    from gcp.replay_store import ReplayWriteRefused, current_run
 
+    if current_run() is not None:
+        # A replay run never writes ticker_level_params: the insight fails
+        # rather than read the unavailable state (FEAT-REPLAY-001).
+        raise ReplayWriteRefused(
+            f'on-demand calibration of {ticker} for {session_date}',
+            ('ticker_level_params',), 'on-demand calibration')
     try:
         res = calibrate_ticker(ticker, session_date, query=_query_strict)
     except ReplayWriteRefused:
-        # Under a replay run the calibration's write is refused; the run
-        # fails rather than read the unavailable state (FEAT-REPLAY-001).
         raise
     except Exception as exc:  # noqa: BLE001 — the explicit unavailable state stands
         logger.warning("session_levels: on-demand calibration of %s for %s failed: %s",
