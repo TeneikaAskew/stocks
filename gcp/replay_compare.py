@@ -375,15 +375,22 @@ def compare_insight(replay_reports: Sequence[dict], published_reports: Sequence[
                     session: date) -> list[CompareRow]:
     """The replay report against the published one (pure): direction,
     entry_zone, stop, targets and persona_plans by persona without rationale
-    (LLM text is not compared). A session with no report on either side is
-    a difference too: one row not_replayed and one not_published."""
+    (LLM text is not compared). Each side's report is its latest written
+    history row (Decision 8: the latest written before 09:30 ET, which the
+    caller has already kept to; the run's latest written row), never the
+    latest payload as_of. A session with no report on either side is a
+    difference too: one row not_replayed and one not_published."""
     def report_of(r):
         return r.get('report', r) if isinstance(r.get('report', r), dict) else json.loads(r['report'])
 
-    mine = [report_of(r) for r in replay_reports]
-    theirs = [report_of(r) for r in published_reports]
-    a = max(mine, key=lambda r: str(r.get('as_of'))) if mine else None
-    b = max(theirs, key=lambda r: str(r.get('as_of'))) if theirs else None
+    def latest_written(rows):
+        if len(rows) < 2:
+            return rows[0] if rows else None
+        return max(rows, key=lambda r: pd.Timestamp(r['written_at']))
+
+    mine, theirs = latest_written(list(replay_reports)), latest_written(list(published_reports))
+    a = report_of(mine) if mine is not None else None
+    b = report_of(theirs) if theirs is not None else None
     if a is None and b is None:
         return [_row('insight_plan', '', session, 'report', status)
                 for status in ('not_replayed', 'not_published')]
@@ -477,7 +484,7 @@ REPLAY_BRIEF_SQL = PUBLISHED_SQL.replace(
     "FROM replay.premarket_analysis_history WHERE replay_run_id = :r")
 DAILY_SQL = ("SELECT ticker, date, pre_high, pre_low FROM market_data_daily "
              "WHERE ticker = ANY(:tickers) AND date >= :first AND date <= :last")
-REPLAY_INSIGHT_SQL = ("SELECT ticker, as_of, report FROM replay.insight_reports "
+REPLAY_INSIGHT_SQL = ("SELECT ticker, as_of, written_at, report FROM replay.insight_reports_history "
                       "WHERE replay_run_id = :r")
 PUBLISHED_INSIGHT_SQL = (
     "SELECT ticker, as_of, written_at, report FROM insight_reports_history "

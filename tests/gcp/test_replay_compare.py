@@ -308,6 +308,28 @@ def test_a_missing_side_is_a_row():
     assert all(r.replay is not None or r.published is not None for r in rows)
 
 
+def test_the_insight_compared_is_the_latest_written_on_each_side():
+    """Decision 8: the published report is the latest history row written
+    before 09:30 ET, not the one with the latest payload as_of. One stamped
+    08:45 and written 08:48 wins over one stamped 08:46 and written 08:47;
+    the run's side is its latest written history row too."""
+    from gcp.replay_compare import compare_insight
+
+    def row(as_of, written, **over):
+        return {'ticker': 'SPY', 'as_of': as_of, 'written_at': written,
+                'report': _report(as_of=as_of, **over)}
+    early_written_late = row('2026-11-16T13:45:00+00:00', '2026-11-16T13:48:00+00:00')
+    late_written_early = row('2026-11-16T13:46:00+00:00', '2026-11-16T13:47:00+00:00', stop=740.0)
+    theirs = [late_written_early, early_written_late]
+    rows = compare_insight([row('2026-11-16T13:45:00+00:00', '2026-11-17T12:00:00+00:00')], theirs,
+                           SESSION)
+    assert all(r.status == 'equal' for r in rows), [r for r in rows if r.status != 'equal']
+    mine = [row('2026-11-16T13:46:00+00:00', '2026-11-17T12:00:00+00:00', stop=740.0),
+            row('2026-11-16T13:45:00+00:00', '2026-11-17T12:05:00+00:00')]
+    rows = compare_insight(mine, [early_written_late], SESSION)
+    assert all(r.status == 'equal' for r in rows), [r for r in rows if r.status != 'equal']
+
+
 def test_a_session_with_no_insight_on_either_side_is_a_difference():
     from gcp.replay_compare import compare_insight, summarize
 
@@ -361,18 +383,16 @@ def test_cause():
 
 # -- compare(run_id): the I/O and the report objects ---------------------------
 
-def _insight_rows(sessions, written=True):
+def _insight_rows(sessions):
     """One report per ticker and session, as_of 08:45 ET, written 08:50 ET
     (before the 09:30 ET publication cutoff)."""
     rows = []
     for session in sessions:
         as_of = datetime(session.year, session.month, session.day, 8, 45, tzinfo=ET)
         for ticker in ('SPY', 'QQQ', 'IWM'):
-            row = {'ticker': ticker, 'as_of': as_of.isoformat(),
-                   'report': _report(ticker=ticker, as_of=as_of.isoformat())}
-            if written:
-                row['written_at'] = (as_of.replace(minute=50)).isoformat()
-            rows.append(row)
+            rows.append({'ticker': ticker, 'as_of': as_of.isoformat(),
+                         'written_at': as_of.replace(minute=50).isoformat(),
+                         'report': _report(ticker=ticker, as_of=as_of.isoformat())})
     return pd.DataFrame(rows)
 
 
@@ -422,8 +442,8 @@ def _compare_db(monkeypatch, sessions, insight=True, brief=True, premarket=True)
         reads.append((sql, dict(params or {})))
         if 'FROM replay.runs' in sql:
             return pd.DataFrame([run])
-        if insight and 'FROM replay.insight_reports' in sql:
-            return _insight_rows(sessions, written=False)
+        if insight and 'FROM replay.insight_reports_history' in sql:
+            return _insight_rows(sessions)
         if insight and 'FROM insight_reports_history' in sql:
             return _insight_rows(sessions)
         if brief and sql == rc.PUBLISHED_SQL:
