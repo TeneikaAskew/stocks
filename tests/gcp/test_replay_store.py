@@ -945,3 +945,22 @@ def test_the_route_recorder_answers_a_read_from_its_route(monkeypatch, sql):
     frame = database.query_to_dataframe_strict(sql, {'t': 'SPY'})
     assert list(frame['answer']) == ['the test']
     assert any('FROM market_data_daily' in s for s in db.driver_log)
+
+
+@pytest.mark.parametrize('table, column, kind', [
+    ('strat_levels', 'price', 'Numeric'),               # NUMERIC(12,4)
+    ('replay.strat_levels', 'price', 'Numeric'),
+    ('insight_reports', 'cost_usd', 'Numeric'),
+    ('insight_reports_history', 'cost_usd', 'Numeric'),
+    ('replay.insight_reports_history', 'cost_usd', 'Numeric'),
+    ('replay.runs', 'tickers', 'ARRAY'),                # TEXT[]
+    ('news_sentiment', 'topics', 'ARRAY'),              # ALTER ... ADD COLUMN ... TEXT[]
+    ('intraday_bar_flags', 'side', 'Text'),             # a CHECK with commas on the line
+])
+def test_the_driver_recorder_reads_every_declared_type(table, column, kind):
+    """tests/integration/test_replay_store_pg.py compares every table with
+    the database; these are the declarations the first parser dropped."""
+    from tests.gcp.replay_fixtures import schema_columns
+
+    found = dict(schema_columns(table))
+    assert column in found and type(found[column]).__name__ == kind, (table, found.get(column))

@@ -365,8 +365,8 @@ def _sa_type(declared: str):
     from sqlalchemy.dialects import postgresql
 
     word = declared.split('(')[0].split()[0].upper()
-    if declared.rstrip().endswith('[]'):
-        return postgresql.ARRAY(_sa_type(declared.rstrip()[:-2]))
+    if declared.replace(' ', '').endswith('[]'):
+        return postgresql.ARRAY(_sa_type(declared.rstrip()[:-2].rstrip()))
     if word in ('INTEGER', 'INT', 'SMALLINT', 'SERIAL'):
         return sa.Integer()
     if word in ('BIGINT', 'BIGSERIAL'):
@@ -392,18 +392,27 @@ def _sa_type(declared: str):
     return sa.Text()
 
 
+# A column's declared type: one word or a known two-word name, its
+# arguments (commas included, as in NUMERIC(12,4)), WITH(OUT) TIME ZONE, and
+# any array brackets.
+_DECLARED_TYPE = re.compile(
+    r'(?:DOUBLE\s+PRECISION|CHARACTER\s+VARYING|[A-Za-z_][A-Za-z0-9_]*)'
+    r'(?:\s*\([^)]*\))?(?:\s+WITH(?:OUT)?\s+TIME\s+ZONE)?(?:\s*\[\s*\])*', re.I)
+_COLUMN = re.compile(r'^\s+"?([a-z_][a-z0-9_]*)"?\s+(\S.*)$')
+_ADDED = re.compile(r'ADD COLUMN (?:IF NOT EXISTS )?"?([a-z_][a-z0-9_]*)"?\s+', re.I)
+
+
+def _declared_type(text: str):
+    m = _DECLARED_TYPE.match(text)
+    if m is None or re.match(r'[A-Za-z_]+', m.group(0)).group(0).upper() not in _TYPE_WORDS:
+        return None
+    return ' '.join(m.group(0).split())
+
+
 @lru_cache(maxsize=None)
 def _schema_tables() -> dict:
-    import re
-
-    column = re.compile(r'^\s+"?([a-z_][a-z0-9_]*)"?\s+([A-Za-z][^,]*?)\s*,?\s*(?:--.*)?$')
-    added = re.compile(r'ADD COLUMN (?:IF NOT EXISTS )?"?([a-z_][a-z0-9_]*)"?\s+([^,;]+)', re.I)
     tables: dict = {}
     creating = altering = None
-
-    def typed(kind):
-        return kind.split('(')[0].split()[0].upper() in _TYPE_WORDS
-
     for line in _SCHEMA.read_text().splitlines():
         code = line.split('--', 1)[0]
         create = re.match(r'\s*CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9_.]*)\s*\(', code, re.I)
@@ -415,17 +424,19 @@ def _schema_tables() -> dict:
             if line.startswith(')'):
                 creating = None
                 continue
-            m = column.match(line)
-            if m and typed(m.group(2)):
-                tables[creating].setdefault(m.group(1), m.group(2).strip())
+            m = _COLUMN.match(code)
+            kind = _declared_type(m.group(2)) if m else None
+            if kind is not None:
+                tables[creating].setdefault(m.group(1), kind)
             continue
         alter = re.match(r'\s*ALTER TABLE (?:IF EXISTS )?(?:ONLY )?([a-z_][a-z0-9_.]*)\b(.*)', code, re.I)
         if alter:
             altering, code = alter.group(1).lower(), alter.group(2)
         if altering is not None:
-            for name, kind in added.findall(code):
-                if typed(kind):
-                    tables.setdefault(altering, {}).setdefault(name, kind.strip())
+            for m in _ADDED.finditer(code):
+                kind = _declared_type(code[m.end():])
+                if kind is not None:
+                    tables.setdefault(altering, {}).setdefault(m.group(1), kind)
             if ';' in code:
                 altering = None
     return tables

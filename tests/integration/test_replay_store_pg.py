@@ -436,3 +436,46 @@ def test_a_psycopg2_transaction_or_session_end_forgets_its_temp_names(db_engine,
         conn.close()
     with db_engine.connect() as c:
         assert c.execute(live).scalar() == before
+
+
+def _kind_of(sa_type) -> str:
+    """A coarse name for a SQLAlchemy type, to set beside the database's."""
+    name = type(sa_type).__name__
+    if name == 'DateTime':
+        return 'timestamptz' if sa_type.timezone else 'timestamp'
+    return {'Integer': 'integer', 'BigInteger': 'bigint', 'Float': 'float', 'Numeric': 'numeric',
+            'Boolean': 'boolean', 'Date': 'date', 'Time': 'time', 'JSONB': 'jsonb', 'JSON': 'json',
+            'ARRAY': 'array'}.get(name, 'text')
+
+
+_DATA_TYPES = {
+    'integer': 'integer', 'smallint': 'integer', 'bigint': 'bigint', 'double precision': 'float',
+    'real': 'float', 'numeric': 'numeric', 'boolean': 'boolean', 'date': 'date',
+    'timestamp with time zone': 'timestamptz', 'timestamp without time zone': 'timestamp',
+    'time without time zone': 'time', 'jsonb': 'jsonb', 'json': 'json', 'ARRAY': 'array',
+}
+
+
+def test_the_driver_recorder_reflects_the_real_columns(db_engine):
+    """tests/gcp/replay_fixtures.schema_columns, from which the driver
+    recorder reflects every table, gives each table gcp/schema.sql creates
+    the database's columns, in order, each with the database's type."""
+    from tests.gcp.replay_fixtures import _schema_tables, schema_columns
+
+    with db_engine.connect() as conn:
+        rows = conn.execute(sqlalchemy.text(
+            "SELECT table_schema, table_name, column_name, data_type FROM information_schema.columns "
+            "WHERE table_schema IN ('public', 'replay') "
+            "ORDER BY table_schema, table_name, ordinal_position")).all()
+    real: dict = {}
+    for schema, table, column, data_type in rows:
+        real.setdefault(table if schema == 'public' else f'{schema}.{table}', []).append(
+            (column, _DATA_TYPES.get(data_type, 'text')))
+    tables = sorted(_schema_tables())
+    assert len(tables) == 79 and {'strat_levels', 'replay.runs', 'replay.insight_reports'} <= set(tables)
+    differ = {}
+    for table in tables:
+        parsed = [(column, _kind_of(kind)) for column, kind in schema_columns(table)]
+        if parsed != real.get(table):
+            differ[table] = (sorted(set(parsed) ^ set(real.get(table, []))))
+    assert differ == {}, differ
