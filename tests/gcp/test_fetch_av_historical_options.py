@@ -300,6 +300,13 @@ def _argv_for_main(monkeypatch):
     monkeypatch.setenv("AV_API_KEY", "fake-key")
 
 
+def _assert_no_traceback(record):
+    """A traceback or stack would carry the exception text past the message."""
+    assert record.exc_info is None
+    assert record.exc_text is None
+    assert record.stack_info is None
+
+
 def test_main_exits_nonzero_on_incomplete_chain(monkeypatch):
     from gcp.fetchers import fetch_av_historical_options as mod
 
@@ -331,16 +338,18 @@ def test_main_failure_log_carries_no_key_or_url(monkeypatch, caplog):
 
     _argv_for_main(monkeypatch)
     monkeypatch.setattr(mod, "process_ticker", fail)
-    caplog.set_level(logging.ERROR)
+    caplog.set_level(logging.DEBUG)
 
     with pytest.raises(SystemExit):
         mod.main()
 
-    messages = [r.getMessage() for r in caplog.records]
-    assert any("request_failed: HTTP 503" in m for m in messages)
-    for message in messages:
-        assert SENTINEL not in message
-        assert "apikey=" not in message
+    assert any("request_failed: HTTP 503" in r.getMessage()
+               for r in caplog.records)
+    for record in caplog.records:
+        _assert_no_traceback(record)
+        for text in (record.getMessage(), repr(record.args)):
+            assert SENTINEL not in text
+            assert "apikey=" not in text
 
 
 class _PoisonInformation:
@@ -355,7 +364,7 @@ def test_unexpected_response_logs_fixed_text_only(monkeypatch, caplog):
         mod.requests, "get",
         lambda *a, **k: _FakeResponse({"Information": _PoisonInformation()}),
     )
-    caplog.set_level(logging.WARNING, logger=mod.log.name)
+    caplog.set_level(logging.DEBUG, logger=mod.log.name)
 
     assert mod.fetch_av_options("SPY", "2026-10-08", "fake-key").empty
 
@@ -364,6 +373,7 @@ def test_unexpected_response_logs_fixed_text_only(monkeypatch, caplog):
     assert records[0].levelno == logging.WARNING
     assert records[0].msg == "  AV options: unexpected response for %s %s"
     assert records[0].args == ("SPY", "2026-10-08")
+    _assert_no_traceback(records[0])
 
 
 def test_process_ticker_skip_existing_short_circuits(monkeypatch):
