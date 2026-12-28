@@ -21,7 +21,7 @@ This command runs the full GCP deployment pipeline:
 Invoke the `pre-deploy-check` agent via the Agent tool:
 
 ```
-Agent(subagent_type="pre-deploy-check", prompt="Run pre-deploy-check against the current repo state. Deploy targets: the Cloud Run Jobs image (./gcp/deploy.sh build) and the API service solyra-api-staging on Cloud Run us-east1.")
+Agent(subagent_type="pre-deploy-check", prompt="Run pre-deploy-check against the current repo state. Deploy targets: the Cloud Run Jobs image that ./gcp/deploy.sh build builds, and the API service solyra-api-staging on Cloud Run us-east1, which is deployed separately (Step 6).")
 ```
 
 Parse the agent output for the final `PRE_DEPLOY_EXIT=<N>` line:
@@ -113,9 +113,9 @@ If the build fails, report the Cloud Build log URL and the error output. Do NOT 
 
 ### Step 7 — Post-Deploy Verification of the API service
 
-Run this step only when the API service was deployed (one of the three ways in Step 6). It proves that the revision now serving `solyra-api-staging` was built from the deployed commit. A healthy service that this deploy never touched does not count as verified. When the API service was not deployed, skip this step and say in the summary that this run neither deployed nor verified the API service.
+Run this step only when the API service was deployed (one of the three ways in Step 6), and only once that deploy has finished: while a rollout is in flight the previous revision is still serving. The step proves that the revision now serving `solyra-api-staging` was built from the deployed commit. A healthy service that this deploy never touched does not count as verified. When the API service was not deployed, skip this step and say in the summary that this run neither deployed nor verified the API service.
 
-1. **Confirm the serving revision is the deployed commit**. Set `DEPLOYED` to the main commit the API deploy ran on (the commit whose push fired the trigger, or the one the workflow was dispatched on):
+1. **Confirm the serving revision is the deployed commit**. Set `DEPLOYED` to the SHA of the main commit the API deploy ran on (the commit whose push fired the trigger, or the one the workflow was dispatched on). Give the SHA, not a branch name: a local branch can be behind what was pushed, and the check refuses a name.
    ```bash
    P=adept-mountain-474619-d4
    REV=$(gcloud run services describe solyra-api-staging \
@@ -126,17 +126,18 @@ Run this step only when the API service was deployed (one of the three ways in S
      --format='value(spec.containers[0].image)')
    TAGS=$(gcloud container images list-tags "${IMG%@*}" \
      --filter="digest=${IMG##*@}" --format='value(tags)')
-   FULL=$(git rev-parse "$DEPLOYED")
+   FULL=$(git rev-parse --verify --quiet "${DEPLOYED:-}^{commit}")
+   case "$FULL" in "${DEPLOYED:-x}"*) ;; *) FULL= ;; esac   # a SHA or its prefix, never a ref name
    MATCH=no
    for t in $(echo "$TAGS" | tr ',;' '  '); do
-     [ ${#t} -ge 7 ] && case "$FULL" in "$t"*) MATCH=yes ;; esac
+     [ -n "$FULL" ] && [ ${#t} -ge 7 ] && case "$FULL" in "$t"*) MATCH=yes ;; esac
    done
    echo "serving $REV, image tags: $TAGS"
-   echo "serving revision built from $DEPLOYED: $MATCH"
+   echo "serving revision built from ${FULL:-(DEPLOYED is not a commit SHA)}: $MATCH"
    ```
-   Both deploy paths tag the image with the commit's short SHA and deploy by digest, so `yes` means the serving revision is that commit's build. On `no`, report the tags the serving image carries and do NOT call the API deployed or verified. `serving_revision.py` exits non-zero when no revision, or more than one, is receiving traffic; treat that as a failure too.
+   Both deploy paths tag the image with the commit's short SHA and deploy by digest, so `yes` means the serving revision runs the image built and tagged for that commit. The trigger and the workflow build a clean checkout of it; `platform/deploy.sh` run by hand builds the working directory, so there the tag vouches for the commit only if the tree was clean. On `no`, report the tags the serving image carries and do NOT call the API deployed or verified. `serving_revision.py` exits non-zero when no revision, or more than one, is receiving traffic; treat that as a failure too.
 
-2. **Health check** — hit `/api/health`, the one route open without a Firebase token:
+2. **Health check** — hit `/api/health`, which needs no Firebase token:
    ```bash
    SERVICE_URL=$(gcloud run services describe solyra-api-staging \
      --region=us-east1 --project=adept-mountain-474619-d4 \
@@ -170,6 +171,7 @@ After completing all steps, provide a brief summary:
 - Test results (N passed, N failed)
 - Files committed and commit SHA
 - Build status (success/failure + URL)
+- API service: the commit Step 7 confirmed is serving `solyra-api-staging`, or that this run neither deployed nor verified it
 - Any items updated in the status tracker
 
 If there were test failures, include a **Fix Plan** section:
