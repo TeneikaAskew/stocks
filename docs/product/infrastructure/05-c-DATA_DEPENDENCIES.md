@@ -282,14 +282,14 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 
 ### `etf_options_daily_greeks`
 - [`gcp/build_options_daily_greeks.py`](../../../gcp/build_options_daily_greeks.py) — line [64](../../../gcp/build_options_daily_greeks.py#L64)
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [536](../../../gcp/options_chain_recovery.py#L536)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [612](../../../gcp/options_chain_recovery.py#L612)
 
 ### `etf_options_snapshots`
 - [`gcp/fetchers/_av_realtime_collector.py`](../../../gcp/fetchers/_av_realtime_collector.py) — line [539](../../../gcp/fetchers/_av_realtime_collector.py#L539)
 - [`gcp/fetchers/fetch_av_historical_options.py`](../../../gcp/fetchers/fetch_av_historical_options.py) — line [237](../../../gcp/fetchers/fetch_av_historical_options.py#L237)
 - [`gcp/fetchers/fetch_av_realtime_options.py`](../../../gcp/fetchers/fetch_av_realtime_options.py) — line [256](../../../gcp/fetchers/fetch_av_realtime_options.py#L256)
 - [`gcp/migrate_to_gcp.py`](../../../gcp/migrate_to_gcp.py) — line [301](../../../gcp/migrate_to_gcp.py#L301), [360](../../../gcp/migrate_to_gcp.py#L360), [372](../../../gcp/migrate_to_gcp.py#L372), [413](../../../gcp/migrate_to_gcp.py#L413)
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [709](../../../gcp/options_chain_recovery.py#L709), [536](../../../gcp/options_chain_recovery.py#L536), [604](../../../gcp/options_chain_recovery.py#L604), [608](../../../gcp/options_chain_recovery.py#L608)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [785](../../../gcp/options_chain_recovery.py#L785), [612](../../../gcp/options_chain_recovery.py#L612), [680](../../../gcp/options_chain_recovery.py#L680), [684](../../../gcp/options_chain_recovery.py#L684)
 - [`gcp/options_retention_job.py`](../../../gcp/options_retention_job.py) — line [79](../../../gcp/options_retention_job.py#L79)
 - [`platform/api/routers/grid.py`](../../../platform/api/routers/grid.py) — line [621](../../../platform/api/routers/grid.py#L621)
 - [`scripts/maintenance/compute_spx_greeks.py`](../../../scripts/maintenance/compute_spx_greeks.py) — line [149](../../../scripts/maintenance/compute_spx_greeks.py#L149)
@@ -382,11 +382,11 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 - [`scripts/backfill_news_sentiment.py`](../../../scripts/backfill_news_sentiment.py) — line [101](../../../scripts/backfill_news_sentiment.py#L101)
 
 ### `options_daily_features`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [536](../../../gcp/options_chain_recovery.py#L536)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [612](../../../gcp/options_chain_recovery.py#L612)
 - [`lib/features/experimental/options_derived.py`](../../../lib/features/experimental/options_derived.py) — line [396](../../../lib/features/experimental/options_derived.py#L396)
 
 ### `options_partition_revisions`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [1247](../../../gcp/options_chain_recovery.py#L1247)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [1323](../../../gcp/options_chain_recovery.py#L1323)
 
 ### `options_recovery_manifest`
 - _no writer found in gcp/, lib/, scripts/, platform/api_
@@ -612,7 +612,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`scripts/check_event_window_concentration.py`](../../../scripts/check_event_window_concentration.py) — line [61](../../../scripts/check_event_window_concentration.py#L61)
 
 ### `etf_options_daily_greeks`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [857](../../../gcp/options_chain_recovery.py#L857), [557](../../../gcp/options_chain_recovery.py#L557), [561](../../../gcp/options_chain_recovery.py#L561), [903](../../../gcp/options_chain_recovery.py#L903), [1475](../../../gcp/options_chain_recovery.py#L1475)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [933](../../../gcp/options_chain_recovery.py#L933), [633](../../../gcp/options_chain_recovery.py#L633), [637](../../../gcp/options_chain_recovery.py#L637), [979](../../../gcp/options_chain_recovery.py#L979), [1551](../../../gcp/options_chain_recovery.py#L1551)
 - [`lib/features/flow_direction.py`](../../../lib/features/flow_direction.py) — line [516](../../../lib/features/flow_direction.py#L516)
 
 ### `etf_options_snapshots`
@@ -620,7 +620,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`gcp/build_realtime_gex.py`](../../../gcp/build_realtime_gex.py) — line [66](../../../gcp/build_realtime_gex.py#L66)
 - [`gcp/fetchers/fetch_av_historical_options.py`](../../../gcp/fetchers/fetch_av_historical_options.py) — line [55](../../../gcp/fetchers/fetch_av_historical_options.py#L55), [66](../../../gcp/fetchers/fetch_av_historical_options.py#L66)
 - [`gcp/migrate_to_gcp.py`](../../../gcp/migrate_to_gcp.py) — line [225](../../../gcp/migrate_to_gcp.py#L225)
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [857](../../../gcp/options_chain_recovery.py#L857), [557](../../../gcp/options_chain_recovery.py#L557), [561](../../../gcp/options_chain_recovery.py#L561), [903](../../../gcp/options_chain_recovery.py#L903), [599](../../../gcp/options_chain_recovery.py#L599), [1475](../../../gcp/options_chain_recovery.py#L1475)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [933](../../../gcp/options_chain_recovery.py#L933), [633](../../../gcp/options_chain_recovery.py#L633), [637](../../../gcp/options_chain_recovery.py#L637), [979](../../../gcp/options_chain_recovery.py#L979), [675](../../../gcp/options_chain_recovery.py#L675), [1551](../../../gcp/options_chain_recovery.py#L1551)
 - [`gcp/options_retention_job.py`](../../../gcp/options_retention_job.py) — line [65](../../../gcp/options_retention_job.py#L65), [68](../../../gcp/options_retention_job.py#L68), [73](../../../gcp/options_retention_job.py#L73), [75](../../../gcp/options_retention_job.py#L75)
 - [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [235](../../../gcp/premarket_brief.py#L235), [248](../../../gcp/premarket_brief.py#L248)
 - [`gcp/research/p2_build_gamma_levels.py`](../../../gcp/research/p2_build_gamma_levels.py) — line [127](../../../gcp/research/p2_build_gamma_levels.py#L127)
@@ -823,16 +823,16 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`scripts/backfill_watchlist_data.py`](../../../scripts/backfill_watchlist_data.py) — line [133](../../../scripts/backfill_watchlist_data.py#L133)
 
 ### `options_daily_features`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [857](../../../gcp/options_chain_recovery.py#L857), [557](../../../gcp/options_chain_recovery.py#L557), [561](../../../gcp/options_chain_recovery.py#L561), [903](../../../gcp/options_chain_recovery.py#L903), [1475](../../../gcp/options_chain_recovery.py#L1475)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [933](../../../gcp/options_chain_recovery.py#L933), [633](../../../gcp/options_chain_recovery.py#L633), [637](../../../gcp/options_chain_recovery.py#L637), [979](../../../gcp/options_chain_recovery.py#L979), [1551](../../../gcp/options_chain_recovery.py#L1551)
 - [`lib/features/experimental/options_derived.py`](../../../lib/features/experimental/options_derived.py) — line [355](../../../lib/features/experimental/options_derived.py#L355)
 
 ### `options_partition_revisions`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [955](../../../gcp/options_chain_recovery.py#L955), [1254](../../../gcp/options_chain_recovery.py#L1254), [1428](../../../gcp/options_chain_recovery.py#L1428), [1684](../../../gcp/options_chain_recovery.py#L1684)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [1031](../../../gcp/options_chain_recovery.py#L1031), [1330](../../../gcp/options_chain_recovery.py#L1330), [1504](../../../gcp/options_chain_recovery.py#L1504), [1814](../../../gcp/options_chain_recovery.py#L1814)
 - [`lib/options_exec_backtest/iv_lookup.py`](../../../lib/options_exec_backtest/iv_lookup.py) — line [78](../../../lib/options_exec_backtest/iv_lookup.py#L78)
 - [`lib/options_revisions.py`](../../../lib/options_revisions.py) — line [219](../../../lib/options_revisions.py#L219), [339](../../../lib/options_revisions.py#L339)
 
 ### `options_recovery_manifest`
-- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [1049](../../../gcp/options_chain_recovery.py#L1049)
+- [`gcp/options_chain_recovery.py`](../../../gcp/options_chain_recovery.py) — line [1125](../../../gcp/options_chain_recovery.py#L1125)
 - [`lib/options_revisions.py`](../../../lib/options_revisions.py) — line [308](../../../lib/options_revisions.py#L308)
 
 ### `playbook_cards`
@@ -1112,7 +1112,6 @@ If the job stops, the listed readers lose fresh data from the tables it writes. 
 | `magnitude-engine` | `gcp/research/magnitude_engine/mag_walk_forward.py` | — (Discord / GCS / no Cloud SQL write found) | — |
 | `magnitude-inference` | `gcp/research/magnitude_engine/mag_inference.py` | — (Discord / GCS / no Cloud SQL write found) | — |
 | `magnitude-recal` | `gcp/research/magnitude_engine/mag_walk_forward.py` | — (Discord / GCS / no Cloud SQL write found) | — |
-| `options-chain-recovery` | `gcp/options_chain_recovery.py` | `etf_options_daily_greeks`, `etf_options_snapshots`, `options_daily_features`, `options_partition_revisions` | `gcp/build_intraday_gex.py`, `gcp/build_realtime_gex.py`, `gcp/migrate_to_gcp.py`, `gcp/options_retention_job.py`, `gcp/premarket_brief.py`, `gcp/research/p7_build_multi_tf_features.py`, `gcp/research/strat_engine/breakout_meta_walk_forward.py`, `lib/agents/ranker/signals.py`, `lib/agents/summarizers.py`, `lib/options_exec_backtest/iv_lookup.py`, `lib/options_intraday.py`, `platform/api/routers/grid.py` (+7) |
 | `options-exec-backtest` | `lib/options_exec_backtest/cli.py` | — (Discord / GCS / no Cloud SQL write found) | — |
 | `p2-build-gamma-levels` | `gcp/research/p2_build_gamma_levels.py` | — (Discord / GCS / no Cloud SQL write found) | — |
 | `param-sweep` | `scripts/run_param_sweep.py` | `exit_config_overrides`, `walk_forward_results` | — |
@@ -1188,7 +1187,6 @@ flowchart LR
         J_intraday_bulk_backfill[intraday-bulk-backfill]
         J_magnitude_engine[magnitude-engine]
         J_magnitude_recal[magnitude-recal]
-        J_options_chain_recovery[options-chain-recovery]
         J_options_exec_backtest[options-exec-backtest]
         J_p2_build_gamma_levels[p2-build-gamma-levels]
         J_param_sweep[param-sweep]
@@ -1320,10 +1318,6 @@ flowchart LR
     J_insight_pipeline ==> T_insight_runs
     J_insight_pipeline ==> T_ticker_level_params
     J_intraday_bulk_backfill ==> T_market_data_intraday
-    J_options_chain_recovery ==> T_etf_options_daily_greeks
-    J_options_chain_recovery ==> T_etf_options_snapshots
-    J_options_chain_recovery ==> T_options_daily_features
-    J_options_chain_recovery ==> T_options_partition_revisions
     J_param_sweep ==> T_exit_config_overrides
     J_param_sweep ==> T_walk_forward_results
     J_phase6_playbook ==> T_playbook_cards
@@ -1483,16 +1477,6 @@ flowchart LR
     T_options_daily_features --> J_magnitude_engine
     T_etf_options_snapshots --> J_magnitude_recal
     T_options_daily_features --> J_magnitude_recal
-    T_daily_rates --> J_options_chain_recovery
-    T_etf_options_daily_greeks --> J_options_chain_recovery
-    T_etf_options_snapshots --> J_options_chain_recovery
-    T_market_data_daily --> J_options_chain_recovery
-    T_market_data_intraday_iwm --> J_options_chain_recovery
-    T_market_data_intraday_qqq --> J_options_chain_recovery
-    T_market_data_intraday_spy --> J_options_chain_recovery
-    T_options_daily_features --> J_options_chain_recovery
-    T_options_partition_revisions --> J_options_chain_recovery
-    T_options_recovery_manifest --> J_options_chain_recovery
     T_daily_rates --> J_options_exec_backtest
     T_etf_options_snapshots --> J_options_exec_backtest
     T_market_data_intraday_iwm --> J_options_exec_backtest
@@ -1564,7 +1548,7 @@ flowchart LR
 
     classDef job fill:#3B82F6,stroke:#1E40AF,color:#fff
     classDef tbl fill:#10B981,stroke:#065F46,color:#fff
-    class J_apply_schema_migrations,J_audit_brief_bias,J_audit_walkforward,J_auto_refresh_top_n,J_backfill_daily_indicators,J_backfill_ticker,J_backtest,J_backtest_pipeline,J_build_options_daily_features,J_build_options_greeks,J_build_realtime_gex,J_calibrate_thresholds,J_compute_earnings_reactions,J_compute_spx_greeks_backfill,J_direction_baseline,J_direction_phase2,J_earnings_long_watchlist,J_earnings_options_backfill,J_earnings_reactions_brief,J_earnings_sweep,J_etf_options_retention,J_fetch_alphavantage_intraday,J_fetch_av_options_backfill,J_fetch_av_options_realtime,J_fetch_earnings_calendar,J_fetch_earnings_history,J_fetch_economic_events,J_fetch_fred_rates,J_fetch_insider_transactions,J_fetch_market_data,J_fetch_news_sentiment,J_fetch_news_sentiment_earnings,J_fetch_news_sentiment_topics,J_fetch_premarket_refresh,J_fetch_sec_filings,J_fetch_top_movers,J_freshness_watchdog,J_historical_signals_watchlist,J_indicator_correlation,J_insight_discord_push,J_insight_pipeline,J_intraday_bulk_backfill,J_magnitude_engine,J_magnitude_recal,J_options_chain_recovery,J_options_exec_backtest,J_p2_build_gamma_levels,J_param_sweep,J_phase6_playbook,J_premarket_brief,J_premarket_playbook_resolver,J_refresh_earnings_views,J_regime_combo,J_signal_monitor,J_signal_monitor_eod_resolver,J_signal_quality_alarm,J_signal_quality_report,J_signal_replay,J_strat_engine,J_validate_brief,J_weekend_review job
+    class J_apply_schema_migrations,J_audit_brief_bias,J_audit_walkforward,J_auto_refresh_top_n,J_backfill_daily_indicators,J_backfill_ticker,J_backtest,J_backtest_pipeline,J_build_options_daily_features,J_build_options_greeks,J_build_realtime_gex,J_calibrate_thresholds,J_compute_earnings_reactions,J_compute_spx_greeks_backfill,J_direction_baseline,J_direction_phase2,J_earnings_long_watchlist,J_earnings_options_backfill,J_earnings_reactions_brief,J_earnings_sweep,J_etf_options_retention,J_fetch_alphavantage_intraday,J_fetch_av_options_backfill,J_fetch_av_options_realtime,J_fetch_earnings_calendar,J_fetch_earnings_history,J_fetch_economic_events,J_fetch_fred_rates,J_fetch_insider_transactions,J_fetch_market_data,J_fetch_news_sentiment,J_fetch_news_sentiment_earnings,J_fetch_news_sentiment_topics,J_fetch_premarket_refresh,J_fetch_sec_filings,J_fetch_top_movers,J_freshness_watchdog,J_historical_signals_watchlist,J_indicator_correlation,J_insight_discord_push,J_insight_pipeline,J_intraday_bulk_backfill,J_magnitude_engine,J_magnitude_recal,J_options_exec_backtest,J_p2_build_gamma_levels,J_param_sweep,J_phase6_playbook,J_premarket_brief,J_premarket_playbook_resolver,J_refresh_earnings_views,J_regime_combo,J_signal_monitor,J_signal_monitor_eod_resolver,J_signal_quality_alarm,J_signal_quality_report,J_signal_replay,J_strat_engine,J_validate_brief,J_weekend_review job
     class T_backtest_reports,T_backtest_sweeps,T_backtest_trades,T_backtest_walk_forward_folds,T_bar_recompute_ledger,T_daily_rates,T_earnings_calendar,T_earnings_calibration,T_earnings_event_outcomes,T_earnings_history,T_earnings_options_snapshots,T_earnings_options_strategy_insights,T_earnings_options_strategy_winners,T_earnings_reactions,T_earnings_ticker_lean,T_earnings_upcoming_with_history,T_economic_events,T_etf_options_daily_greeks,T_etf_options_snapshots,T_exit_config_overrides,T_historical_signals,T_indicator_correlation,T_insider_transactions,T_insight_reports,T_insight_reports_history,T_insight_runs,T_intraday_bar_flag_coverage,T_intraday_bar_flags,T_job_runs,T_journal_entries,T_level_param_policy,T_market_data_daily,T_market_data_intraday,T_market_data_intraday_iwm,T_market_data_intraday_qqq,T_market_data_intraday_spy,T_model_routing,T_news_sentiment,T_options_daily_features,T_options_partition_revisions,T_options_recovery_manifest,T_playbook_cards,T_premarket_analysis,T_premarket_analysis_history,T_ranker_runs,T_realtime_gex_15m,T_regime_combo_results,T_schema_apply_history,T_sec_filings,T_signal_alerts,T_signal_metrics,T_strat_levels,T_ticker_calibration,T_ticker_level_params,T_top_movers_daily,T_top_movers_intraday,T_trades,T_walk_forward_results,T_watchlist_history,T_watchlist_history_origin,T_watchlists tbl
 ```
 <!-- inventory:graph:end -->

@@ -1313,47 +1313,6 @@ deploy_backfill_ticker() {
 }
 
 
-# ── Bounded options chain recovery (Cloud Run Job, one-off) ──────────────────
-# FEAT-OPTION-001. Run by hand, with no scheduler and no default arguments:
-# every execution names its scope and mode, in the `^|^` form because the
-# values hold `=` and commas, e.g.
-#   gcloud run jobs execute options-chain-recovery --region <region> \
-#     --args="^|^--tickers=SPY,IWM|--source-date=<date>|--dependent-date=<date>"
-# Same secrets and env as fetch-av-options-backfill.
-# Sizing (CLAUDE.md Rule 0): a run issues about 300 statements, as measured in
-# verification; at 0.5-2 s per pg8000 round trip that is at most about 600 s
-# plus two vendor calls, so 3600 s keeps more than 4x headroom. max-retries 0:
-# a committed run is finished with --publish-only, not retried.
-deploy_options_chain_recovery() {
-    echo "Deploying options-chain-recovery job..."
-
-    local non_secret_env
-    non_secret_env="CLOUD_SQL_CONNECTION_NAME=$(_secret cloud-sql-connection-name)"
-    non_secret_env="${non_secret_env},DB_USER=$(_secret db-trading-user)"
-    non_secret_env="${non_secret_env},DB_NAME=trading"
-    non_secret_env="${non_secret_env},GCS_BUCKET=${PROJECT_ID}-trading-data"
-
-    local secrets_flag
-    secrets_flag="--set-secrets=DB_PASS=db-trading-pass:latest"
-    secrets_flag="${secrets_flag},AV_API_KEY=av-api-key:latest"
-    secrets_flag="${secrets_flag},ALPHA_VANTAGE_API_KEY=av-api-key:latest"
-
-    local common_flags=(
-        --image "${IMAGE_REF:?build_image has not run in this invocation}" --region "${REGION}"
-        --memory 2Gi --cpu 1 --max-retries 0
-        --task-timeout 3600
-        --service-account "${SA_EMAIL}"
-        --command "python,-m,gcp.options_chain_recovery"
-        ${secrets_flag}
-        --set-env-vars "${non_secret_env}"
-        --quiet
-    )
-
-    gcloud run jobs create options-chain-recovery "${common_flags[@]}" 2>/dev/null || \
-    gcloud run jobs update options-chain-recovery "${common_flags[@]}"
-}
-
-
 # ── Brief/insight accuracy validator (Cloud Run Job) ─────────────────────────
 # Wraps scripts/validation/validate_brief_accuracy.py. Triggered by the
 # Discord /validate command. Posts results back to the channel via
@@ -5515,7 +5474,6 @@ case "${1:-help}" in
     earnings-options-backfill) _run build_image deploy_earnings_options_backfill ;;
     intraday-bulk-backfill) _run build_image deploy_intraday_bulk_backfill ;;
     options-retention) _run build_image deploy_options_retention ;;
-    options-chain-recovery) _run build_image deploy_options_chain_recovery ;;
     signal-quality) _run build_image deploy_signal_quality_report deploy_signal_quality_alarm ;;
     signal-replay) _run build_image deploy_signal_replay ;;
     indicator-correlation) _run build_image deploy_indicator_correlation ;;
@@ -5570,7 +5528,6 @@ case "${1:-help}" in
         # them, and a re-run of `all` after creating them is idempotent.
         deploy_discord_interactions
         deploy_backfill_ticker
-        deploy_options_chain_recovery
         deploy_validate_brief
         deploy_backtest
         # Main-image jobs that deploy_schedulers targets but nothing above
@@ -5631,9 +5588,6 @@ case "${1:-help}" in
         echo "             cloudsql.editor, Cloud SQL service identity gets storage"
         echo "             objectAdmin on the dump bucket, lifecycle rule sets 30d"
         echo "             retention on the sql-dumps/ prefix."
-        echo "  options-chain-recovery"
-        echo "             Deploy the one-off options-chain-recovery job (no scheduler;"
-        echo "             every execution passes --args, dry run unless --commit)."
         echo "  fred-rates Deploy fetch-fred-rates job (DGS3MO daily into daily_rates)"
         echo "  earnings-calendar"
         echo "             Deploy fetch-earnings-calendar job alone (AV + UW + Yahoo; EW retired 2026-10-31)."

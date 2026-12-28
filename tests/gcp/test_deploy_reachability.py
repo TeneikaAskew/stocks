@@ -168,29 +168,6 @@ def test_historical_signals_target_deploys_only_the_nightly_writer():
     assert created == {"historical-signals-watchlist"}, created
 
 
-@pytest.mark.parametrize("flag", [
-    r"--memory\s+2Gi", r"--cpu\s+1", r"--max-retries\s+0",
-    r"--task-timeout\s+3600",
-    r'--command\s+"python,-m,gcp\.options_chain_recovery"',
-    r"GCS_BUCKET=\$\{PROJECT_ID\}-trading-data",
-    r"AV_API_KEY=av-api-key:latest",
-])
-def test_options_chain_recovery_job_flags(flag):
-    """FEAT-OPTION-001: a one-off job, never retried."""
-    assert re.search(flag, FNS["deploy_options_chain_recovery"]), flag
-
-
-def test_options_chain_recovery_job_takes_no_default_args():
-    """Every run names its scope and mode with --args at execute time."""
-    assert "--args" not in FNS["deploy_options_chain_recovery"]
-
-
-@pytest.mark.parametrize("arm", ["options-chain-recovery", "all"])
-def test_options_chain_recovery_job_is_deployed_by(arm):
-    block = ALL_BLOCK if arm == "all" else _dispatch_arms()[arm]
-    assert "options-chain-recovery" in _created_by(_closure(_called_from(block)))
-
-
 def _gamma_levels_body() -> str:
     assert "deploy_p2_build_gamma_levels" in FNS, \
         "deploy_p2_build_gamma_levels() must exist (#834: the job's config lives nowhere in the repo)"

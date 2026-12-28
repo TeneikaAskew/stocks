@@ -32,6 +32,58 @@ once ``check_adapter_preconditions`` accepts the operator's reading of what is
 deployed. After the recovery transaction commits comes the publication step
 (manifest export, then ``publish_revision``) and then the verification.
 
+Runbook
+-------
+The deployment itself is a FEAT-DEPLOY-001 change; this module adds none. The
+job it is to create:
+
+- name ``options-chain-recovery``, command
+  ``python -m gcp.options_chain_recovery``
+- ``--memory 2Gi --cpu 1 --max-retries 0 --task-timeout 3600``: about 300
+  statements per run were measured, which at 2 s per round trip is about 600 s
+  plus compute, so the timeout keeps 4x headroom. A committed run is finished
+  with ``--publish-only``, never by a retry.
+- the secrets and environment of ``fetch-av-options-backfill``: DB_PASS,
+  AV_API_KEY, ALPHA_VANTAGE_API_KEY, CLOUD_SQL_CONNECTION_NAME, DB_USER,
+  DB_NAME, GCS_BUCKET
+- no default arguments: every execution passes ``--args``, in the ``^|^`` form
+  because the values hold ``=`` and commas
+
+A dry run, which fetches the two chains, rehearses the precondition and rolls
+back::
+
+    IN=gs://<bucket>/options-recovery/inputs
+    A="^|^--tickers=SPY,IWM|--source-date=2026-10-08"
+    A="$A|--dependent-date=2026-10-09"
+    A="$A|--adapters=$IN/adapters.json|--deployed=$IN/deployed.json"
+    gcloud run jobs execute options-chain-recovery --region us-east1 --wait --args="$A"
+
+It logs its run id and archives each capture and its sidecar under
+``options-recovery/<run_id>/source/``. The commit reads those as fixtures, so
+it writes the bytes the dry run validated::
+
+    SRC=gs://<bucket>/options-recovery/<dry run id>/source
+    A="$A|--fixture=SPY=$SRC/SPY_2026-10-08.json"
+    A="$A|--fixture=IWM=$SRC/IWM_2026-10-08.json"
+    A="$A|--commit|--image-digest=sha256:<64 hex>|--spec-blob-oid=<40 hex>"
+    gcloud run jobs execute options-chain-recovery --region us-east1 --wait --args="$A"
+
+``--adapters``, ``--deployed`` and each ``--fixture`` take a local path or a
+``gs://`` object. ``--adapters`` holds one record per lane of ``LANES``::
+
+    [{"lane": "briefing", "reader": "...", "pr": 1, "merge_sha": "<40 hex>",
+      "jobs": ["premarket-brief"]},
+     {"lane": "strat", "no_reader": true, "evidence": "<grep or document>"}]
+
+``--deployed`` is the operator's reading of GCP. Images are pinned by digest,
+``running`` holds null, an image or a list of images per job, and
+``digest_commits`` the commit a build was made from, or the list of commits the
+operator showed it to contain::
+
+    {"digests": {"<job>": "<image>@sha256:<64 hex>"},
+     "running": {"<job>": null},
+     "digest_commits": {"sha256:<64 hex>": ["<40 hex>"]}}
+
 Spec: docs/superpowers/specs/2026-11-05-feat-option-001-chain-collector-recovery.md
 (Design 5, Design 10 and "Bounded operational recovery and capacity").
 
@@ -50,10 +102,11 @@ import os
 import re
 import sys
 import traceback
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, Sequence
 
 import pandas as pd
@@ -120,6 +173,12 @@ EXIT_OK, EXIT_USAGE, EXIT_REFUSED, EXIT_PRECONDITION, EXIT_AFTER_COMMIT = (
 #: The ``code_identity`` of a dry run that was given no image digest. It is
 #: rolled back with the rest; ``--commit`` requires the digest.
 DRY_RUN_IDENTITY = "dry run: image not stated"
+
+#: The reader lanes the adapter list has one record each for.
+LANES = ("options", "briefing", "insights", "signals", "strat")
+
+#: An image as a job pins it. A tag names no build.
+_PINNED_IMAGE = re.compile(r"[^@]+@sha256:[0-9a-f]{64}")
 
 #: Names of each list of a ``VerifyReport`` shown; the counts are complete.
 _REPORTED_NAMES = 20
@@ -291,16 +350,33 @@ def capture_historical_options(ticker: str, snapshot_date: date, api_key: str, *
     return _capture(ticker, snapshot_date, body, clock())
 
 
-def load_capture(path: Path, ticker: str, snapshot_date: date) -> SourceCapture:
-    """A capture read back from *path* and its ``.sha256`` sidecar.
+def _gcs_object(location: str) -> tuple[str, str]:
+    bucket, _, blob_path = location.removeprefix("gs://").partition("/")
+    return bucket, blob_path
+
+
+def _read_input(location: str) -> bytes:
+    """An operator's input: a ``gs://`` object or a local file."""
+    if location.startswith("gs://"):
+        return _download_bytes(*_gcs_object(location))
+    return Path(location).read_bytes()
+
+
+def load_capture(location: str | Path, ticker: str,
+                 snapshot_date: date) -> SourceCapture:
+    """A capture read back from *location* and its ``.sha256`` sidecar, each a
+    local file or a ``gs://`` object.
 
     The sidecar holds the body's sha256, then ``captured_at`` as RFC 3339 with
     its offset: a time that does not say its zone is refused, not guessed.
     """
+    body_location = str(location)
+    name = body_location.rpartition("/")[2]
+    sidecar = body_location.removesuffix(PurePosixPath(name).suffix) + ".sha256"
     try:
-        body = path.read_bytes()
+        body = _read_input(body_location)
         recorded_sha256, captured_text = (
-            path.with_suffix(".sha256").read_text().splitlines())
+            _read_input(sidecar).decode("utf-8").splitlines())
         captured_at = as_utc_instant(datetime.fromisoformat(captured_text))
     except (FileNotFoundError, ValueError):
         raise Refusal("sidecar_invalid") from None
@@ -1500,30 +1576,52 @@ def verify_ledger_row(conn: Connection, *, ticker: str, snapshot_date: date,
 
 @dataclass(frozen=True)
 class AdapterRecord:
-    """One as-of reader adapter and the jobs and services that run it."""
+    """One lane's as-of reader adapter and the jobs and services that run it,
+    or, with ``no_reader``, the evidence that the lane has no reader code."""
 
-    reader: str
-    pr: int
-    merge_sha: str
-    jobs: tuple[str, ...]
+    lane: str
+    reader: str = ""
+    pr: int = 0
+    merge_sha: str = ""
+    jobs: tuple[str, ...] = ()
+    no_reader: bool = False
+    evidence: str = ""
+
+
+def _lane_failures(adapters: Sequence[AdapterRecord]) -> list[str]:
+    records = Counter(adapter.lane for adapter in adapters)
+    return [
+        *(f"lane {lane} has no record" for lane in LANES if not records[lane]),
+        *(f"lane {lane} has {records[lane]} records" for lane in LANES
+          if records[lane] > 1),
+        *(f"unknown lane {lane}" for lane in records if lane not in LANES),
+    ]
 
 
 def check_adapter_preconditions(
         adapters: Sequence[AdapterRecord],
         deployed_digests: Mapping[str, str],
-        running_executions: Mapping[str, str | None],
+        running_executions: Mapping[str, str | Sequence[str] | None],
         digest_contains_commit: Callable[[str, str], bool]) -> list[str]:
     """One line per reason the recovery may not commit; empty when it may.
 
-    *running_executions* maps each job to the image a running or pending
-    execution of it uses, or to None when there is none. A job without an
-    entry in either mapping was not read, which is a failure.
+    *adapters* holds one record per lane of ``LANES``. *running_executions*
+    maps each job to the image, or images, that running or pending executions
+    of it use, or to None when there is none. A job without an entry in either
+    mapping was not read, which is a failure, and so is an image that is not
+    pinned by digest.
     """
-    if not adapters:
-        return ["no adapter is listed"]
-    failures = []
+    failures = _lane_failures(adapters)
     for adapter in adapters:
-        name = f"adapter {adapter.reader} (#{adapter.pr})"
+        if adapter.no_reader:
+            if not adapter.evidence:
+                failures.append(f"lane {adapter.lane}: no evidence that it has "
+                                "no reader")
+            if adapter.jobs or adapter.merge_sha:
+                failures.append(f"lane {adapter.lane}: recorded without a "
+                                "reader, yet names a reader's commit or jobs")
+            continue
+        name = f"adapter {adapter.lane} {adapter.reader} (#{adapter.pr})"
         if not adapter.merge_sha or not adapter.jobs:
             failures.append(f"{name} is absent: no merge commit or no job")
             continue
@@ -1531,6 +1629,9 @@ def check_adapter_preconditions(
             deployed = deployed_digests.get(job)
             if not deployed:
                 failures.append(f"{name}: job {job} has no deployed digest")
+            elif not _PINNED_IMAGE.fullmatch(str(deployed)):
+                failures.append(f"{name}: job {job} deployed image is not "
+                                "pinned by digest")
             elif not digest_contains_commit(deployed, adapter.merge_sha):
                 failures.append(f"{name}: job {job} deployed digest does not "
                                 f"contain {adapter.merge_sha}")
@@ -1539,28 +1640,47 @@ def check_adapter_preconditions(
                     f"{name}: job {job} has no running-execution reading")
                 continue
             running = running_executions[job]
-            if running is not None and not digest_contains_commit(
-                    running, adapter.merge_sha):
-                failures.append(f"{name}: job {job} has an execution still "
-                                "running a pre-adapter digest")
+            if running is None:
+                continue
+            for image in [running] if isinstance(running, str) else running:
+                if not _PINNED_IMAGE.fullmatch(str(image)):
+                    failures.append(f"{name}: job {job} has a running image "
+                                    "that is not pinned by digest")
+                elif not digest_contains_commit(image, adapter.merge_sha):
+                    failures.append(f"{name}: job {job} has an execution still "
+                                    "running a pre-adapter digest")
     return failures
 
 
-def _precondition_failures(adapters_file: Path | None,
-                           deployed_file: Path | None) -> list[str]:
-    """``check_adapter_preconditions`` of the operator's two files.
+def _adapter_record(entry: Mapping[str, Any]) -> AdapterRecord:
+    no_reader = entry.get("no_reader", False)
+    if not isinstance(no_reader, bool):
+        raise ValueError("no_reader must be true or false")
+    if not no_reader:
+        # A lane with a reader states all four.
+        for field in ("reader", "pr", "merge_sha", "jobs"):
+            entry[field]
+    return AdapterRecord(
+        lane=str(entry["lane"]), reader=str(entry.get("reader") or ""),
+        pr=int(entry.get("pr") or 0),
+        merge_sha=str(entry.get("merge_sha") or ""),
+        jobs=tuple(entry.get("jobs") or ()), no_reader=no_reader,
+        evidence=str(entry.get("evidence") or ""))
+
+
+def _precondition_failures(adapters_location: str | None,
+                           deployed_location: str | None) -> list[str]:
+    """``check_adapter_preconditions`` of the operator's two inputs.
 
     ``digest_commits`` maps an image digest to the git commit it was built
     from, or to the list of commits the operator showed that build to contain.
     """
-    if adapters_file is None or deployed_file is None:
-        return ["--commit needs --adapters and --deployed"]
+    if adapters_location is None or deployed_location is None:
+        return ["the check needs --adapters and --deployed"]
     try:
-        adapters = [
-            AdapterRecord(str(entry["reader"]), int(entry["pr"]),
-                          str(entry["merge_sha"] or ""), tuple(entry["jobs"]))
-            for entry in json.loads(adapters_file.read_text())]
-        deployed = json.loads(deployed_file.read_text())
+        adapters = [_adapter_record(entry) for entry in
+                    json.loads(_read_input(adapters_location))]
+        deployed = json.loads(_read_input(deployed_location))
         commits = {
             image.rpartition("@")[2]: (
                 [built] if isinstance(built, str) else list(built))
@@ -1568,8 +1688,8 @@ def _precondition_failures(adapters_file: Path | None,
         return check_adapter_preconditions(
             adapters, dict(deployed["digests"]), dict(deployed["running"]),
             lambda image, sha: sha in commits.get(image.rpartition("@")[2], ()))
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        return ["the precondition files cannot be read"]
+    except Exception as exc:  # any unreadable input fails the precondition
+        return [f"the precondition files cannot be read ({type(exc).__name__})"]
 
 
 # ── command line ──────────────────────────────────────────────────────
@@ -1586,7 +1706,7 @@ def _fixture_argument(text: str) -> tuple[str, Path]:
     ticker, separator, path = text.partition("=")
     if not (ticker and separator and path):
         raise argparse.ArgumentTypeError("expected TICKER=PATH")
-    return ticker.upper(), Path(path)
+    return ticker.upper(), path
 
 
 def _pattern_argument(pattern: str) -> Callable[[str], str]:
@@ -1603,14 +1723,15 @@ def _parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
         prog="gcp.options_chain_recovery", allow_abbrev=False,
         description="Bounded recovery of one-sided EOD option chains. A dry "
                     "run unless --commit is given.")
-    parser.add_argument("--tickers", required=True, type=_tickers_argument,
+    parser.add_argument("--tickers", type=_tickers_argument,
                         help="Comma separated, e.g. SPY,IWM.")
-    parser.add_argument("--source-date", required=True, type=date.fromisoformat)
+    parser.add_argument("--source-date", type=date.fromisoformat)
     parser.add_argument("--dependent-date", type=date.fromisoformat)
     parser.add_argument("--fixture", action="append", default=[],
                         type=_fixture_argument, metavar="TICKER=PATH",
-                        help="A stored capture, one per ticker; without any "
-                             "the chains are fetched from the vendor.")
+                        help="A stored capture, a local path or gs:// object, "
+                             "one per ticker; without any the chains are "
+                             "fetched from the vendor.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--commit", action="store_true",
                       help="Commit the recovery transaction, then publish.")
@@ -1622,8 +1743,10 @@ def _parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
                         help="The recorded run, for the two -only modes.")
     parser.add_argument("--mark-unavailable", action="store_true",
                         help="Mark a one-sided source date as unavailable.")
-    parser.add_argument("--adapters", type=Path, metavar="FILE")
-    parser.add_argument("--deployed", type=Path, metavar="FILE")
+    parser.add_argument("--adapters", metavar="FILE",
+                        help="The reader adapters: a local path or gs://.")
+    parser.add_argument("--deployed", metavar="FILE",
+                        help="What is deployed: a local path or gs://.")
     parser.add_argument("--image-digest",
                         type=_pattern_argument(r"(?:.+@)?(sha256:[0-9a-f]{64})"),
                         help="This job's image digest; required with --commit.")
@@ -1634,6 +1757,13 @@ def _parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--bucket", default=os.environ.get("GCS_BUCKET"))
     args = parser.parse_args(argv)
 
+    if args.commit and not (args.adapters and args.deployed):
+        return args  # ``main`` exits 4 for this, whatever else is missing
+    missing = [flag for flag, value in (("--tickers", args.tickers),
+                                        ("--source-date", args.source_date))
+               if value is None]
+    if missing:
+        parser.error(f"required: {', '.join(missing)}")
     recorded = args.publish_only or args.verify_only
     if not args.bucket:
         parser.error("--bucket or GCS_BUCKET is required")
@@ -1723,11 +1853,12 @@ def _publication_step(args: argparse.Namespace, engine, *, run_id: str,
                       bodies: Callable[[], Mapping[str, bytes]]) -> int:
     """Export, publish and verify a committed run."""
     try:
-        url, document_sha256 = export_manifest(
+        _, document_sha256 = export_manifest(
             args.bucket, run_id, header, entries,
             ledger_manifest_sha256=ledger_manifest_sha256,
             pre_write_backup=pre_write_backup())
-        log.info("recovery: manifest %s sha256 %s", url, document_sha256)
+        log.info("recovery: manifest options-recovery/%s/manifest.json sha256 "
+                 "%s", run_id, document_sha256)
         for ticker in args.tickers:
             published_at = publish_revision(
                 engine, ticker=ticker, snapshot_date=args.source_date,
@@ -1803,15 +1934,25 @@ def _captures(args: argparse.Namespace) -> list[SourceCapture]:
 
 
 def _recover(args: argparse.Namespace) -> int:
-    if args.commit:
+    if args.commit or args.adapters or args.deployed:
         failures = _precondition_failures(args.adapters, args.deployed)
+        label = "precondition" if args.commit else "precondition rehearsal"
         for failure in failures:
-            log.error("recovery: precondition: %s", failure)
-        if failures:
+            log.log(logging.ERROR if args.commit else logging.WARNING,
+                    "recovery: %s: %s", label, failure)
+        if failures and args.commit:
             return EXIT_PRECONDITION
-    git_commit = code_version()["git_commit"]
-    if args.commit and not git_commit:
-        raise Refusal("no_build_stamp")
+        if not failures:
+            log.info("recovery: %s: the precondition holds", label)
+    version = code_version()
+    git_commit = version["git_commit"]
+    if args.commit:
+        if not git_commit:
+            raise Refusal("no_build_stamp")
+        if version["git_dirty"] is not False:
+            log.error("recovery: precondition: this image was built from a "
+                      "dirty tree, so its commit does not name its code")
+            return EXIT_PRECONDITION
 
     captures = _captures(args)
     scope = RunScope(args.tickers, args.source_date, args.dependent_date)
@@ -1839,6 +1980,10 @@ def _recover(args: argparse.Namespace) -> int:
         captures=captures, fixtures=fixtures)
     run_id = run_id_for(header)
     log.info("recovery: run %s", run_id)
+    # The log expires; this is what re-derives the header's hash of it.
+    upload_text_to_gcs(args.bucket,
+                       f"options-recovery/{run_id}/configuration.json",
+                       document.decode("utf-8"), "application/json")
     for capture in captures:
         archive_capture(args.bucket, _source_prefix(run_id), capture,
                         upload=upload_text_to_gcs)
@@ -1885,6 +2030,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = _parse_arguments(argv)
     except SystemExit as exc:  # argparse has printed why
         return exc.code
+    if args.commit and not (args.adapters and args.deployed):
+        log.error("recovery: precondition: --commit needs --adapters and "
+                  "--deployed")
+        return EXIT_PRECONDITION
     try:
         if args.publish_only:
             return _publish_recorded(args)

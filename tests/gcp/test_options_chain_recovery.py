@@ -820,41 +820,78 @@ OLD_IMAGE = "us-docker.pkg.dev/p/r/i@sha256:" + "b" * 64
 RUN_ID = "9" * 64
 
 
-def _adapter(**changes):
-    values = {"reader": "briefing", "pr": 7, "merge_sha": MERGE,
+def _adapter(lane="briefing", **changes):
+    values = {"lane": lane, "reader": lane, "pr": 7, "merge_sha": MERGE,
               "jobs": ("premarket-brief",)}
     return recovery.AdapterRecord(**{**values, **changes})
+
+
+def _no_reader(lane, **changes):
+    values = {"lane": lane, "no_reader": True, "evidence": "grep: no reader"}
+    return recovery.AdapterRecord(**{**values, **changes})
+
+
+def _lanes(*records):
+    """*records*, and every other lane recorded as having no reader."""
+    named = {record.lane for record in records}
+    return [*records, *(_no_reader(lane) for lane in recovery.LANES
+                        if lane not in named)]
 
 
 def _contains(digest, sha):
     return (digest, sha) == (NEW_IMAGE, MERGE)
 
 
+def test_adapter_lanes_are_the_five_reader_lanes():
+    assert set(recovery.LANES) == {
+        "options", "briefing", "insights", "signals", "strat"}
+
+
 @pytest.mark.parametrize("adapters, deployed, running, named", [
-    ([], {}, {}, "no adapter is listed"),
-    ([_adapter(merge_sha="")], {}, {}, "briefing"),
-    ([_adapter(jobs=())], {}, {}, "briefing"),
-    ([_adapter()], {}, {"premarket-brief": None}, "no deployed digest"),
-    ([_adapter()], {"premarket-brief": OLD_IMAGE}, {"premarket-brief": None},
-     "does not contain"),
-    ([_adapter()], {"premarket-brief": NEW_IMAGE}, {},
+    (_lanes()[1:], {}, {}, "lane options has no record"),
+    ([*_lanes(), _no_reader("strat")], {}, {}, "lane strat has 2 records"),
+    ([*_lanes(), _no_reader("charts")], {}, {}, "unknown lane charts"),
+    (_lanes(_no_reader("signals", evidence="")), {}, {}, "no evidence"),
+    (_lanes(_no_reader("signals", jobs=("x",))), {}, {}, "names a reader"),
+    (_lanes(_adapter(merge_sha="")), {}, {}, "briefing"),
+    (_lanes(_adapter(jobs=())), {}, {}, "briefing"),
+    (_lanes(_adapter()), {}, {"premarket-brief": None}, "no deployed digest"),
+    (_lanes(_adapter()), {"premarket-brief": OLD_IMAGE},
+     {"premarket-brief": None}, "does not contain"),
+    (_lanes(_adapter()), {"premarket-brief": "repo/i:latest"},
+     {"premarket-brief": None}, "not pinned by digest"),
+    (_lanes(_adapter()), {"premarket-brief": "repo/i@sha256:abc"},
+     {"premarket-brief": None}, "not pinned by digest"),
+    (_lanes(_adapter()), {"premarket-brief": NEW_IMAGE}, {},
      "no running-execution reading"),
-    ([_adapter()], {"premarket-brief": NEW_IMAGE},
+    (_lanes(_adapter()), {"premarket-brief": NEW_IMAGE},
      {"premarket-brief": OLD_IMAGE}, "still running"),
+    (_lanes(_adapter()), {"premarket-brief": NEW_IMAGE},
+     {"premarket-brief": [NEW_IMAGE, OLD_IMAGE]}, "still running"),
+    (_lanes(_adapter()), {"premarket-brief": NEW_IMAGE},
+     {"premarket-brief": [NEW_IMAGE, "repo/i:latest"]}, "not pinned"),
 ])
 def test_check_adapter_preconditions_reports_each_failure_kind(
         adapters, deployed, running, named):
     failures = recovery.check_adapter_preconditions(
-        adapters, deployed, running, _contains)
+        adapters, deployed, running, lambda image, sha: _contains(image, sha))
 
     assert len(failures) == 1
     assert named in failures[0]
 
 
-@pytest.mark.parametrize("running", [None, NEW_IMAGE])
+def test_a_tag_is_refused_even_when_it_is_said_to_contain_the_commit():
+    failures = recovery.check_adapter_preconditions(
+        _lanes(_adapter()), {"premarket-brief": "repo/i:latest"},
+        {"premarket-brief": None}, lambda image, sha: True)
+
+    assert len(failures) == 1
+
+
+@pytest.mark.parametrize("running", [None, NEW_IMAGE, [], [NEW_IMAGE] * 2])
 def test_check_adapter_preconditions_empty_when_all_deployed(running):
     assert recovery.check_adapter_preconditions(
-        [_adapter()], {"premarket-brief": NEW_IMAGE},
+        _lanes(_adapter()), {"premarket-brief": NEW_IMAGE},
         {"premarket-brief": running}, _contains) == []
 
 
@@ -904,7 +941,9 @@ def cli(monkeypatch):
     record("archive_capture", lambda *a, **k: "gs://b/x")
     record("get_engine", lambda: _CliEngine())
     record("validate_rates", lambda day: (0.04, 0.012))
-    record("code_version", lambda: {"git_commit": "b" * 40})
+    record("code_version",
+           lambda: {"git_commit": "b" * 40, "git_dirty": False})
+    record("upload_text_to_gcs", lambda bucket, path, *a: f"gs://{bucket}/{path}")
     record("run_recovery", lambda engine, **k: state.result
            or _result(committed=k["commit"]))
     record("export_manifest", lambda *a, **k: ("gs://b/m", "5" * 64))
@@ -929,11 +968,17 @@ EFFECTS = {"capture_historical_options", "load_capture", "get_engine",
            "run_recovery", "export_manifest", "publish_revision"}
 
 
+def _adapters_document():
+    return [
+        {"lane": "briefing", "reader": "brief", "pr": 7, "merge_sha": MERGE,
+         "jobs": ["premarket-brief"]},
+        *({"lane": lane, "no_reader": True, "evidence": "grep: no reader"}
+          for lane in recovery.LANES if lane != "briefing")]
+
+
 def _precondition_args(tmp_path, *, built_from=MERGE, running=None):
     adapters = tmp_path / "adapters.json"
-    adapters.write_text(json.dumps([{
-        "reader": "briefing", "pr": 7, "merge_sha": MERGE,
-        "jobs": ["premarket-brief"]}]))
+    adapters.write_text(json.dumps(_adapters_document()))
     deployed = tmp_path / "deployed.json"
     deployed.write_text(json.dumps({
         "digests": {"premarket-brief": NEW_IMAGE},
@@ -1019,7 +1064,8 @@ def test_main_commit_refuses_failed_precondition(cli, tmp_path, caplog, changes)
     assert "premarket-brief" in caplog.text
 
 
-@pytest.mark.parametrize("content", [None, "not json", "{}", "[1]"])
+@pytest.mark.parametrize("content", [
+    None, "not json", "{}", "[1]", '[{"lane": "strat", "no_reader": "yes"}]'])
 def test_main_commit_refuses_unreadable_precondition_files(
         cli, tmp_path, content):
     args = [*COMMIT_ARGS, *_precondition_args(tmp_path)]
@@ -1062,7 +1108,7 @@ def test_main_noop_retry_exports_and_publishes_nothing(cli, tmp_path, caplog):
 
 def test_main_commit_refuses_an_unstamped_build(cli, tmp_path, monkeypatch):
     monkeypatch.setattr(recovery, "code_version",
-                        lambda: {"git_commit": None})
+                        lambda: {"git_commit": None, "git_dirty": None})
 
     assert recovery.main([*COMMIT_ARGS, *_precondition_args(tmp_path)]) == 3
     assert not EFFECTS & set(cli.names())
@@ -1139,7 +1185,7 @@ def test_main_verify_only_writes_nothing(cli):
 @pytest.mark.parametrize("argv", [
     [],
     RUN_ARGS[:-2],
-    [*RUN_ARGS, "--commit"],
+    [*RUN_ARGS, "--commit", "--adapters", "a", "--deployed", "d"],
     [*RUN_ARGS, "--fixture", "SPY=/f/spy.json"],
     [*RUN_ARGS, "--fixture", "QQQ"],
     ["--tickers", "SPY", "--source-date", "2026-10-08", "--publish-only"],
@@ -1163,3 +1209,144 @@ def test_main_logs_no_key(cli, tmp_path, monkeypatch, caplog, capsys):
 
     shown = caplog.text + "".join(capsys.readouterr())
     assert KEY not in shown and "https://" not in shown
+
+
+REAL_LOAD_CAPTURE = recovery.load_capture
+
+
+def _bucket(monkeypatch, objects):
+    """A fake ``_download_bytes`` over ``{(bucket, path): bytes}``."""
+    read = []
+
+    def download(bucket, path):
+        read.append((bucket, path))
+        return objects[bucket, path]
+
+    monkeypatch.setattr(recovery, "_download_bytes", download)
+    return read
+
+
+def _fixture_objects(tickers=("SPY", "IWM")):
+    objects = {}
+    for ticker in tickers:
+        stem = f"{ticker.lower()}_2026-10-08_both"
+        for suffix in (".json", ".sha256"):
+            objects["b", f"run/source/{stem}{suffix}"] = (
+                FIXTURES / f"{stem}{suffix}").read_bytes()
+    return objects
+
+
+def test_load_capture_reads_a_gs_location_and_its_sidecar(monkeypatch):
+    read = _bucket(monkeypatch, _fixture_objects(("SPY",)))
+
+    capture = recovery.load_capture(
+        "gs://b/run/source/spy_2026-10-08_both.json", "SPY", DAY)
+
+    local = recovery.load_capture(
+        FIXTURES / "spy_2026-10-08_both.json", "SPY", DAY)
+    assert capture == local
+    assert read == [("b", "run/source/spy_2026-10-08_both.json"),
+                    ("b", "run/source/spy_2026-10-08_both.sha256")]
+
+
+def test_main_reads_fixtures_from_gs(cli, monkeypatch):
+    monkeypatch.setattr(recovery, "load_capture", REAL_LOAD_CAPTURE)
+    _bucket(monkeypatch, _fixture_objects())
+    args = list(RUN_ARGS)
+    for ticker in ("SPY", "IWM"):
+        args += ["--fixture", f"{ticker}=gs://b/run/source/"
+                              f"{ticker.lower()}_2026-10-08_both.json"]
+
+    assert recovery.main(args) == 0
+
+    (run,) = (kw for name, kw in cli.calls if name == "run_recovery")
+    assert [c.ticker for c in run["captures"]] == ["IWM", "SPY"]
+    assert "capture_historical_options" not in cli.names()
+
+
+def _gs_precondition_args(monkeypatch, *, running=None):
+    deployed = {
+        "digests": {"premarket-brief": NEW_IMAGE},
+        "running": {"premarket-brief": running},
+        "digest_commits": {NEW_IMAGE: MERGE}}
+    _bucket(monkeypatch, {
+        ("b", "pre/adapters.json"): json.dumps(_adapters_document()).encode(),
+        ("b", "pre/deployed.json"): json.dumps(deployed).encode()})
+    return ["--adapters", "gs://b/pre/adapters.json",
+            "--deployed", "gs://b/pre/deployed.json"]
+
+
+@pytest.mark.parametrize("running, code", [(None, 0), (OLD_IMAGE, 4)])
+def test_main_reads_precondition_files_from_gs(cli, monkeypatch, running, code):
+    args = [*COMMIT_ARGS,
+            *_gs_precondition_args(monkeypatch, running=running)]
+
+    assert recovery.main(args) == code
+
+
+def test_main_commit_refuses_an_unreadable_gs_precondition_file(
+        cli, monkeypatch, caplog):
+    _bucket(monkeypatch, {})
+
+    assert recovery.main([*COMMIT_ARGS, "--adapters", "gs://b/a",
+                          "--deployed", "gs://b/d"]) == 4
+
+    assert not EFFECTS & set(cli.names())
+    assert "cannot be read (KeyError)" in caplog.text
+
+
+def test_main_commit_refuses_a_dirty_build(cli, tmp_path, monkeypatch):
+    monkeypatch.setattr(recovery, "code_version",
+                        lambda: {"git_commit": "b" * 40, "git_dirty": True})
+
+    assert recovery.main([*COMMIT_ARGS, *_precondition_args(tmp_path)]) == 4
+    assert not EFFECTS & set(cli.names())
+
+
+@pytest.mark.parametrize("argv", [
+    ["--commit"],
+    [*RUN_ARGS, "--commit"],
+    [*RUN_ARGS, "--commit", "--adapters", "a.json"],
+])
+def test_main_missing_precondition_files_take_precedence(cli, argv):
+    assert recovery.main(argv) == 4
+    assert not EFFECTS & set(cli.names())
+
+
+@pytest.mark.parametrize("built_from, shown", [
+    (MERGE, "precondition holds"), (OTHER, "does not contain")])
+def test_main_dry_run_rehearses_the_precondition(
+        cli, tmp_path, caplog, built_from, shown):
+    args = [*RUN_ARGS,
+            *_precondition_args(tmp_path, built_from=built_from)]
+
+    with caplog.at_level(logging.INFO):
+        assert recovery.main(args) == 0
+
+    assert shown in caplog.text
+    assert "run_recovery" in cli.names()
+
+
+def test_main_uploads_the_configuration_beside_the_captures(cli):
+    assert recovery.main(RUN_ARGS) == 0
+
+    (run,) = (kw for name, kw in cli.calls if name == "run_recovery")
+    (upload,) = (kw["args"] for name, kw in cli.calls
+                 if name == "upload_text_to_gcs")
+    bucket, path, text, content_type = upload
+    assert (bucket, content_type) == ("bucket", "application/json")
+    assert path == (f"options-recovery/{run_id_for(run['header'])}"
+                    "/configuration.json")
+    assert hashlib.sha256(text.encode()).hexdigest() == (
+        run["header"]["configuration_sha256"])
+    assert cli.names().index("upload_text_to_gcs") < cli.names().index(
+        "run_recovery")
+
+
+def test_main_logs_the_manifest_object_path(cli, tmp_path, caplog):
+    with caplog.at_level(logging.INFO):
+        assert recovery.main(
+            [*COMMIT_ARGS, *_precondition_args(tmp_path)]) == 0
+
+    assert f"options-recovery/{run_id_of(cli)}/manifest.json" in caplog.text
+    assert "gs://" not in caplog.text
