@@ -75,10 +75,10 @@ Inputs the spec implies but does not name, each pinned to the task that owns it:
 
 ## Capacity (CLAUDE.md rule 0; copied into the PR body)
 
-- **Volume:** the recovery reads two captures of about 1 KiB per record (18,908 records, under 19 MiB raw) and writes 18,908 snapshot rows, tens of `gamma_levels_eod` rows, one row each in `daily_vex`, `options_daily_features` and `etf_options_daily_greeks` per ticker, one session of `strat_features_<tf>` rows per timeframe per ticker (390 + 78 + 26 + 13 + 7 + 2), two ledger rows and about 19K manifest rows. The collector change adds no rows.
-- **Velocity:** batch statements only; at most 60 application round trips in phase 1 plus one statement in phase 2; two provider calls in total; the collector's skip-existing and watermark queries stay one statement each.
-- **Wall-clock:** 60 round trips at 2 s plus 60 s of local calculation and serialisation, about 180 s; the `options-chain-recovery` job is deployed with `--task-timeout 1800` (10x) and `--max-retries 0`; the integration suite's recovery tests run against the CI PostgreSQL in seconds.
-- **Cost:** one-off execution, $0 per run × 0 runs/day × 30 = $0/month ongoing; the two provider calls are within the existing plan.
+- **Volume:** 18,908 source rows (two captures at about 1 KiB per record, under 19 MiB raw) written to `etf_options_snapshots`, tens of `gamma_levels_eod` rows, 1 row per ticker in each of `daily_vex`, `options_daily_features` and `etf_options_daily_greeks`, 516 `strat_features_<tf>` rows per ticker for the dependent session (390 + 78 + 26 + 13 + 7 + 2), 2 ledger rows and about 20,000 manifest rows (19,954 in the full-volume run on local PostgreSQL). The collector change adds 0 rows.
+- **Velocity:** 300 statements, about, per run inside the recovery transaction (301 measured at full volume, table reflection included), plus 1 in the publication step; batch statements only. 2 provider calls in total. The collector's skip-existing and watermark queries stay 1 statement each.
+- **Wall-clock:** 600 s, about, for the statements at 2 s per round trip, plus about 60 s of compute. The job sizing is 2Gi memory, 1 CPU, 0 retries and `--task-timeout 3600`, over 4x that estimate; FEAT-DEPLOY-001 deploys it, not this PR. The full-volume run took 19.0 s against local PostgreSQL with 456 MiB peak memory; Cloud SQL latency is not checked.
+- **Cost:** $0 per run × 0 runs/day × 30 = $0/month ongoing, a one-off execution; the 2 provider calls are within the existing plan.
 
 ---
 

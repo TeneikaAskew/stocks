@@ -43,6 +43,7 @@ job it is to create:
   statements per run were measured, which at 2 s per round trip is about 600 s
   plus compute, so the timeout keeps 4x headroom. A committed run is finished
   with ``--publish-only``, never by a retry.
+- ``--service-account "${SA_EMAIL}"``, as the other jobs of ``gcp/deploy.sh``
 - the secrets and environment of ``fetch-av-options-backfill``: DB_PASS,
   AV_API_KEY, ALPHA_VANTAGE_API_KEY, CLOUD_SQL_CONNECTION_NAME, DB_USER,
   DB_NAME, GCS_BUCKET
@@ -353,6 +354,11 @@ def capture_historical_options(ticker: str, snapshot_date: date, api_key: str, *
 def _gcs_object(location: str) -> tuple[str, str]:
     bucket, _, blob_path = location.removeprefix("gs://").partition("/")
     return bucket, blob_path
+
+
+def _object_path(location: str) -> str:
+    """How a log line names an input: its object path, without the bucket."""
+    return _gcs_object(location)[1] if location.startswith("gs://") else location
 
 
 def _read_input(location: str) -> bytes:
@@ -1677,19 +1683,23 @@ def _precondition_failures(adapters_location: str | None,
     """
     if adapters_location is None or deployed_location is None:
         return ["the check needs --adapters and --deployed"]
+    reading = f"--adapters {_object_path(adapters_location)}"
     try:
         adapters = [_adapter_record(entry) for entry in
                     json.loads(_read_input(adapters_location))]
+        reading = f"--deployed {_object_path(deployed_location)}"
         deployed = json.loads(_read_input(deployed_location))
         commits = {
             image.rpartition("@")[2]: (
                 [built] if isinstance(built, str) else list(built))
             for image, built in deployed["digest_commits"].items()}
+        digests, running = dict(deployed["digests"]), dict(deployed["running"])
+        reading = "a value of --adapters or --deployed"
         return check_adapter_preconditions(
-            adapters, dict(deployed["digests"]), dict(deployed["running"]),
+            adapters, digests, running,
             lambda image, sha: sha in commits.get(image.rpartition("@")[2], ()))
     except Exception as exc:  # any unreadable input fails the precondition
-        return [f"the precondition files cannot be read ({type(exc).__name__})"]
+        return [f"{reading} cannot be read ({type(exc).__name__})"]
 
 
 # ── command line ──────────────────────────────────────────────────────
@@ -1702,7 +1712,7 @@ def _tickers_argument(text: str) -> tuple[str, ...]:
     return tuple(sorted(tickers))
 
 
-def _fixture_argument(text: str) -> tuple[str, Path]:
+def _fixture_argument(text: str) -> tuple[str, str]:
     ticker, separator, path = text.partition("=")
     if not (ticker and separator and path):
         raise argparse.ArgumentTypeError("expected TICKER=PATH")
