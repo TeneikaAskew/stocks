@@ -16,7 +16,7 @@ import sqlalchemy
 
 from gcp import database
 from gcp import options_chain_recovery as recovery
-from lib.options_revisions import run_id_for
+from lib.options_revisions import manifest_sha256, run_id_for
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "options_recovery"
 FIXTURE_NAMES = (
@@ -673,3 +673,83 @@ def test_pre_write_archive_defaults_to_the_configured_bucket(monkeypatch):
     monkeypatch.delenv("GCS_BUCKET")
     with pytest.raises(KeyError):  # no guessed bucket for the only backup
         recovery._archive_to_gcs("p", "[]")
+
+
+# ── manifest export ───────────────────────────────────────────────────
+
+
+def _manifest_entries(run_id):
+    """Entries out of the order the manifest hash is taken in."""
+    return [{"run_id": run_id, "table_name": table, "pk_json": key,
+             "disposition": "rewritten", "content_sha256_after": "f" * 64}
+            for table, key in (("daily_vex", '[["ticker","SPY"]]'),
+                               ("daily_vex", '[["ticker","IWM"]]'),
+                               ("a_table", '[["ticker","SPY"]]'))]
+
+
+def _export(upload, **changes):
+    header = _header([_capture()])
+    run_id = run_id_for(header)
+    entries = _manifest_entries(run_id)
+    arguments = {"run_id": run_id, "header": header, "entries": entries,
+                 "ledger_manifest_sha256": manifest_sha256(entries), **changes}
+    return recovery.export_manifest("bkt", upload=upload, **arguments)
+
+
+def test_export_manifest_hash_equals_manifest_sha256():
+    uploads = []
+
+    def upload(bucket, blob_path, text, content_type):
+        uploads.append((blob_path, content_type, text))
+        return f"gs://{bucket}/{blob_path}"
+
+    header = _header([_capture()])
+    run_id = run_id_for(header)
+    entries = _manifest_entries(run_id)
+    url, digest = _export(upload)
+
+    ((blob_path, content_type, text),) = uploads
+    assert blob_path == f"options-recovery/{run_id}/manifest.json"
+    assert (url, content_type) == (f"gs://bkt/{blob_path}", "application/json")
+    assert digest == hashlib.sha256(text.encode("utf-8")).hexdigest()
+    document = json.loads(text)
+    assert document == {"run_header": header,
+                        "entries": [entries[2], entries[1], entries[0]]}
+    # The entries as uploaded hash to the ledger's value, as they stand.
+    uploaded = json.dumps(document["entries"], sort_keys=True,
+                          ensure_ascii=False, separators=(",", ":"))
+    assert uploaded in text
+    assert hashlib.sha256(uploaded.encode("utf-8")).hexdigest() == (
+        manifest_sha256(entries))
+    assert run_id_for(document["run_header"]) == run_id
+
+
+def test_export_manifest_carries_the_pre_write_backup_hashes():
+    texts = []
+    backup = {"daily_vex": "a" * 64}
+
+    _export(lambda bucket, path, text, kind: texts.append(text),
+            pre_write_backup=backup)
+
+    assert json.loads(texts[0])["pre_write_backup"] == backup
+
+
+@pytest.mark.parametrize("changes, reason", [
+    ({"ledger_manifest_sha256": "0" * 64}, "manifest_hash_mismatch"),
+    ({"run_id": "0" * 64}, "header_mismatch"),
+])
+def test_export_manifest_refuses_what_the_ledger_does_not_hold(changes, reason):
+    uploads = []
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _export(lambda *args: uploads.append(args), **changes)
+
+    assert (refused.value.reason, uploads) == (reason, [])
+
+
+def test_export_manifest_upload_failure_raises():
+    def upload(*args):
+        raise OSError("bucket unavailable")
+
+    with pytest.raises(OSError, match="bucket unavailable"):
+        _export(upload)

@@ -15,6 +15,10 @@ validates, writes and records the whole set in one transaction. Its ledger rows
 stay unpublished until ``publish_revision``, called after that commit returned,
 stamps them: only then may an as-of reader use the recovered rows.
 
+The evidence: ``export_manifest`` uploads a run's header and manifest, and
+``verify_ledger_row`` checks a recorded partition from the database and the
+archived bytes alone, whichever process ran it.
+
 Spec: docs/superpowers/specs/2026-11-05-feat-option-001-chain-collector-recovery.md
 (Design 5 and "Bounded operational recovery and capacity").
 
@@ -34,7 +38,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, NamedTuple, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, Sequence
 
 import pandas as pd
 import requests
@@ -482,6 +486,14 @@ def _partition(table: str, scope: RunScope) -> tuple[str, dict]:
     return "ticker = ANY(:tickers) AND snapshot_date = :d", params
 
 
+def _scope_select(table: str, scope: RunScope) -> tuple[str, dict]:
+    """The query for the scope's rows of the table in key order, and its
+    parameters."""
+    condition, params = _partition(table, scope)
+    return (f"SELECT * FROM {table} WHERE {condition} "
+            f"ORDER BY {', '.join(_KEY_COLS[table])}"), params
+
+
 def _frames_by_ticker(scope: RunScope,
                       frames: Sequence[pd.DataFrame]) -> dict[str, pd.DataFrame]:
     """The frames in scope order; refuse any that are not exactly the scope,
@@ -704,13 +716,11 @@ def plan_write_set(conn: Connection, scope: RunScope,
     }
     plan = []
     for table in WRITE_SET:
-        condition, params = _partition(table, scope)
-        key = _KEY_COLS[table]
+        scope_sql, params = _scope_select(table, scope)
         plan.append(TableWrite(
             table=table,
-            pk_cols=key,
-            scope_sql=(f"SELECT * FROM {table} WHERE {condition} "
-                       f"ORDER BY {', '.join(key)}"),
+            pk_cols=_KEY_COLS[table],
+            scope_sql=scope_sql,
             scope_params=params,
             writer=writers[table]))
     return plan
@@ -728,15 +738,16 @@ def _scope_rows(conn: Connection, tw: TableWrite, *, lock: bool = False) -> list
     return list(conn.execute(sqlalchemy.text(sql), tw.scope_params).mappings())
 
 
-def _row_hashes(conn: Connection, tw: TableWrite, rows: list) -> dict[str, str]:
-    sqltypes = _sqltypes(conn, tw.table)
-    return {_row_key(row, tw.pk_cols, sqltypes):
-            content_hash_for_row(row, tw.pk_cols, sqltypes) for row in rows}
+def _row_hashes(conn: Connection, table: str,
+                rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    key, sqltypes = _KEY_COLS[table], _sqltypes(conn, table)
+    return {_row_key(row, key, sqltypes): content_hash_for_row(row, key, sqltypes)
+            for row in rows}
 
 
 def scope_hashes(conn: Connection, tw: TableWrite) -> dict[str, str]:
     """The partition's current rows, as ``pk_json`` to content hash."""
-    return _row_hashes(conn, tw, _scope_rows(conn, tw))
+    return _row_hashes(conn, tw.table, _scope_rows(conn, tw))
 
 
 def scope_keys(conn: Connection, tw: TableWrite) -> set[str]:
@@ -838,7 +849,7 @@ def _validate_scope(conn: Connection, plan: Sequence[TableWrite],
         rows = _scope_rows(conn, tw)
         if backup and sha256_hex(_rows_document(conn, tw, rows)) != backup[tw.table]:
             raise ScopeChangedError(tw.table)
-        before[tw.table] = _row_hashes(conn, tw, rows)
+        before[tw.table] = _row_hashes(conn, tw.table, rows)
     return before
 
 
@@ -884,6 +895,18 @@ def _partition_sha256(scope: RunScope, hashes: _Hashes) -> dict[str, str]:
     return {ticker: partition_content_sha256(c) for ticker, c in contents.items()}
 
 
+def _manifest_order(entry: Mapping[str, Any]) -> tuple[str, str]:
+    return entry["table_name"], entry["pk_json"]
+
+
+def _stored_manifest(conn: Connection, run_id: str) -> list[dict]:
+    """The run's manifest rows, in manifest order."""
+    rows = conn.execute(
+        sqlalchemy.text("SELECT * FROM options_recovery_manifest "
+                        "WHERE run_id = :r"), {"r": run_id}).mappings()
+    return sorted(map(dict, rows), key=_manifest_order)
+
+
 def _verify_recorded_run(conn: Connection, scope: RunScope, run_id: str,
                          plan: Sequence[TableWrite],
                          recorded: Mapping[str, tuple[str, str]],
@@ -895,11 +918,7 @@ def _verify_recorded_run(conn: Connection, scope: RunScope, run_id: str,
     changed since the run is refused, never written over.
     """
     live = {tw.table: scope_hashes(conn, tw) for tw in plan}
-    manifest = sorted(
-        (dict(row) for row in conn.execute(
-            sqlalchemy.text("SELECT * FROM options_recovery_manifest "
-                            "WHERE run_id = :r"), {"r": run_id}).mappings()),
-        key=lambda entry: (entry["table_name"], entry["pk_json"]))
+    manifest = _stored_manifest(conn, run_id)
     kept: dict[str, dict[str, str]] = {tw.table: {} for tw in plan}
     for entry in manifest:
         if entry["disposition"] != "deleted":
@@ -963,7 +982,8 @@ def _recover_in_transaction(conn: Connection, *, scope: RunScope,
         after_validate()
     for tw in plan:
         # READ COMMITTED: this sees what a competitor committed meanwhile.
-        if _row_hashes(conn, tw, _scope_rows(conn, tw, lock=True)) != before[tw.table]:
+        locked = _scope_rows(conn, tw, lock=True)
+        if _row_hashes(conn, tw.table, locked) != before[tw.table]:
             raise ScopeChangedError(tw.table)
 
     rows_written = {tw.table: tw.writer(conn) for tw in plan}
@@ -1080,3 +1100,204 @@ def publish_revision(engine, *, ticker: str, snapshot_date: date,
         raise Refusal("no_ledger_row")
     log.info("recovery: published %s %s run %s", ticker, snapshot_date, run_id)
     return as_utc_instant(published)
+
+
+# ── manifest export and ledger verification ───────────────────────────
+
+
+def export_manifest(bucket: str, run_id: str, header: Mapping[str, Any],
+                    entries: Sequence[Mapping[str, Any]], *,
+                    ledger_manifest_sha256: str,
+                    pre_write_backup: Mapping[str, str] | None = None,
+                    upload=upload_text_to_gcs) -> tuple[str, str]:
+    """Upload the run's header and manifest as one canonical JSON document;
+    return its ``gs://`` URL and its sha256.
+
+    The entries as they stand in the document must hash to the ledger's
+    ``manifest_sha256``, and the header to the run id: anything else is a
+    Refusal before the upload. *pre_write_backup* is
+    ``RecoveryResult.pre_write_backup``, left out of the document when empty.
+    A failed upload raises.
+    """
+    if run_id_for(header) != run_id:
+        raise Refusal("header_mismatch")
+    content: dict[str, Any] = {
+        "run_header": dict(header),
+        "entries": [dict(e) for e in sorted(entries, key=_manifest_order)],
+    }
+    if pre_write_backup:
+        content["pre_write_backup"] = dict(pre_write_backup)
+    document = canonical_json(content)
+    exported = canonical_json(json.loads(document)["entries"])
+    if sha256_hex(exported) != ledger_manifest_sha256:
+        raise Refusal("manifest_hash_mismatch")
+    url = upload(bucket, f"options-recovery/{run_id}/manifest.json",
+                 document.decode("utf-8"), "application/json")
+    return url, sha256_hex(document)
+
+
+@dataclass(frozen=True)
+class VerifyReport:
+    """What ``verify_ledger_row`` found. A flag is True only for what was
+    checked and holds.
+
+    ``run_id_ok``: the ledger row exists, its header hashes to the run id and
+    covers the partition. ``manifest_ok``: the manifest gives the ledger's
+    hashes, records exactly the stored rows and was not published incomplete.
+    ``source_rows_ok``: the recorded option snapshots are those of the archived
+    bytes. The sorted lists name what is wrong by table and key or column,
+    never by value.
+    """
+
+    run_id_ok: bool
+    manifest_ok: bool
+    source_rows_ok: bool
+    missing: list[str]
+    extra: list[str]
+    mismatched: list[str]
+
+
+class _Findings:
+    """The names found wrong so far; a set, as two checks can find one row."""
+
+    def __init__(self) -> None:
+        self.missing: set[str] = set()
+        self.extra: set[str] = set()
+        self.mismatched: set[str] = set()
+
+    def compare(self, table: str, recorded: Mapping[str, str | None],
+                actual: Mapping[str, str]) -> bool:
+        """Whether the recorded hashes, None for a deleted key, are the actual
+        ones; every difference is added."""
+        missing = {key for key in actual if key not in recorded}
+        extra = {key for key, content in recorded.items()
+                 if content is not None and key not in actual}
+        mismatched = {key for key in actual
+                      if key in recorded and recorded[key] != actual[key]}
+        for names, keys in ((self.missing, missing), (self.extra, extra),
+                            (self.mismatched, mismatched)):
+            names.update(f"{table} {key}" for key in keys)
+        return not (missing or extra or mismatched)
+
+    def report(self, *, run_id_ok: bool, manifest_ok: bool,
+               source_rows_ok: bool) -> VerifyReport:
+        return VerifyReport(
+            run_id_ok, manifest_ok, source_rows_ok, sorted(self.missing),
+            sorted(self.extra), sorted(self.mismatched))
+
+
+def _recorded_ticker(entry: Mapping[str, Any]) -> str | None:
+    """The ticker of the entry's key, None for text that is not a key."""
+    try:
+        return _ticker_of(entry["pk_json"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _header_covers(header: Mapping[str, Any], run_id: str, ticker: str,
+                   snapshot_date: date) -> bool:
+    """Whether the stored header is the run's and has the partition in scope."""
+    try:
+        if run_id_for(header) != run_id:
+            return False
+    except (TypeError, ValueError):  # not a header, or one carrying outputs
+        return False
+    scope = header["scope"]
+    return (ticker in scope["tickers"]
+            and scope["source_date"] == snapshot_date.isoformat())
+
+
+def _archived_hashes(conn: Connection, source: Mapping[str, Any], ticker: str,
+                     snapshot_date: date, body: bytes) -> dict[str, str]:
+    """The snapshot rows of the archived body, hashed as stored rows are."""
+    table = "etf_options_snapshots"
+    frame = _chain_frame(SourceCapture(
+        ticker=ticker, snapshot_date=snapshot_date, endpoint=source["endpoint"],
+        parameters=source["parameters"], body=body,
+        body_sha256=source["body_sha256"],
+        captured_at=datetime.fromisoformat(source["captured_at"])))
+    # A stored row has every column; the ones no vendor field fills are NULL.
+    unfilled = dict.fromkeys(_sqltypes(conn, table))
+    return _row_hashes(
+        conn, table, [{**unfilled, **row} for row in frame.to_dict("records")])
+
+
+def verify_ledger_row(conn: Connection, *, ticker: str, snapshot_date: date,
+                      run_id: str, archived_bodies: Mapping[str, bytes]
+                      ) -> VerifyReport:
+    """Check one recorded partition from the database and the archived bytes.
+
+    *archived_bodies* maps the ticker to the body ``archive_capture`` stored.
+    Nothing is written. The stored rows are compared too, so a run whose rows
+    a later writer changed is reported; call it in one transaction that
+    ``hold_one_snapshot`` accepted when writers may be active. Without the
+    run's own header the scope and the source are unknown, so neither the
+    stored rows nor the archived bytes are looked at.
+    """
+    found = _Findings()
+    ledger_name = "options_partition_revisions " + canonical_json(
+        [ticker, snapshot_date]).decode("utf-8")
+    ledger = {row["ticker"]: row for row in conn.execute(
+        sqlalchemy.text("SELECT * FROM options_partition_revisions "
+                        "WHERE run_id = :r AND snapshot_date = :d"),
+        {"r": run_id, "d": snapshot_date}).mappings()}
+    manifest = _stored_manifest(conn, run_id)
+
+    dangling = [e for e in manifest if _recorded_ticker(e) not in ledger]
+    found.extra.update(f"{e['table_name']} {e['pk_json']}" for e in dangling)
+    if ticker not in ledger:
+        found.missing.add(ledger_name)
+        return found.report(
+            run_id_ok=False, manifest_ok=False, source_rows_ok=False)
+    revision = ledger[ticker]
+
+    # Per table the ticker's entries, a deleted key without a hash.
+    recorded: dict[str, dict[str, str | None]] = {table: {} for table in WRITE_SET}
+    for entry in manifest:
+        if _recorded_ticker(entry) == ticker:
+            recorded.setdefault(entry["table_name"], {})[entry["pk_json"]] = (
+                None if entry["disposition"] == "deleted"
+                else entry["content_sha256_after"])
+    contents = [content for rows in recorded.values()
+                for content in rows.values() if content is not None]
+
+    wrong = []
+    if manifest_sha256(manifest) != revision["manifest_sha256"]:
+        wrong.append("manifest_sha256")
+    if (not any(recorded.values()) or partition_content_sha256(contents)
+            != revision["partition_content_sha256"]):
+        wrong.append("partition_content_sha256")
+        if revision["published_at"] is not None:
+            wrong.append("published_at")  # published without its whole manifest
+    found.mismatched.update(f"{ledger_name} {column}" for column in wrong)
+    manifest_ok = not (dangling or wrong)
+
+    header = revision["run_header"]
+    if not _header_covers(header, run_id, ticker, snapshot_date):
+        found.mismatched.add(f"{ledger_name} run_header")
+        return found.report(
+            run_id_ok=False, manifest_ok=manifest_ok, source_rows_ok=False)
+
+    scope = RunScope((ticker,), snapshot_date,
+                     date.fromisoformat(header["scope"]["dependent_date"]))
+    for table, rows in recorded.items():
+        live: dict[str, str] = {}
+        if table in WRITE_SET:  # a run stores nothing anywhere else
+            sql, params = _scope_select(table, scope)
+            live = _row_hashes(conn, table, conn.execute(
+                sqlalchemy.text(sql), params).mappings())
+        manifest_ok = found.compare(table, rows, live) and manifest_ok
+
+    (source,) = (s for s in header["sources"]
+                 if s["parameters"]["symbol"] == ticker)
+    body_name, source_rows_ok = f"archived body {ticker}", False
+    if ticker not in archived_bodies:
+        found.missing.add(body_name)
+    elif sha256_hex(archived_bodies[ticker]) != source["body_sha256"]:
+        found.mismatched.add(body_name)
+    else:
+        table = "etf_options_snapshots"
+        source_rows_ok = found.compare(table, recorded[table], _archived_hashes(
+            conn, source, ticker, snapshot_date, archived_bodies[ticker]))
+    return found.report(
+        run_id_ok=True, manifest_ok=manifest_ok, source_rows_ok=source_rows_ok)

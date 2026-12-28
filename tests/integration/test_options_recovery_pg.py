@@ -991,3 +991,260 @@ def test_row_changed_after_its_backup_aborts_typed(recovery_db):
     after = _stored(recovery_db)
     assert len(after["etf_options_snapshots"]) == 1
     assert after["options_partition_revisions"] == []
+
+
+# ── ledger verification ───────────────────────────────────────────────
+
+_LEDGER_ROW = 'options_partition_revisions ["SPY","2026-10-08"]'
+
+
+def _verify(engine, run_id, *, ticker="SPY", bodies=None) -> recovery.VerifyReport:
+    """The report of a process that ran nothing: the database and the archived
+    bytes are all it gets."""
+    recovery._REFLECTED_TABLES.clear()
+    if bodies is None:
+        bodies = {ticker: (_FIXTURES / f"{ticker.lower()}_2026-10-08_both.json"
+                           ).read_bytes()}
+    with engine.connect() as conn:
+        return recovery.verify_ledger_row(
+            conn, ticker=ticker, snapshot_date=SOURCE_DATE, run_id=run_id,
+            archived_bodies=bodies)
+
+
+def _committed_run_id(engine, **kwargs) -> str:
+    result = _run(engine, **kwargs)
+    assert result.committed
+    return result.run_id
+
+
+def _some_key(engine, table: str) -> str:
+    with engine.connect() as conn:
+        return conn.execute(sqlalchemy.text(
+            "SELECT min(pk_json) FROM options_recovery_manifest "
+            "WHERE table_name = :t"), {"t": table}).scalar_one()
+
+
+def _report(*, run_id_ok=True, manifest_ok=True, source_rows_ok=True,
+            missing=(), extra=(), mismatched=()) -> recovery.VerifyReport:
+    return recovery.VerifyReport(run_id_ok, manifest_ok, source_rows_ok,
+                                 list(missing), list(extra), list(mismatched))
+
+
+def test_verify_reproduces_run_id_manifest_and_source_hashes(recovery_db):
+    _insert_contract(recovery_db, 1.0)  # so the manifest holds a deletion
+    run_id = _committed_run_id(recovery_db)
+
+    assert _verify(recovery_db, run_id) == _report()
+    recovery.publish_revision(recovery_db, ticker="SPY",
+                              snapshot_date=SOURCE_DATE, run_id=run_id)
+    assert _verify(recovery_db, run_id) == _report()
+
+
+def test_verify_each_ticker_of_a_run(recovery_db):
+    scope = recovery.RunScope(("SPY", "IWM"), SOURCE_DATE, DEPENDENT_DATE)
+    run_id = _committed_run_id(recovery_db, scope=scope)
+
+    assert _verify(recovery_db, run_id) == _report()
+    assert _verify(recovery_db, run_id, ticker="IWM") == _report()
+
+    # Without its ledger row, one ticker's entries dangle in the other's report.
+    _execute(recovery_db, "DELETE FROM options_partition_revisions "
+                          "WHERE ticker = 'IWM'")
+    report = _verify(recovery_db, run_id)
+    assert (report.run_id_ok, report.manifest_ok, report.source_rows_ok) == (
+        True, False, True)
+    assert report.extra and all('["ticker","IWM"]' in name for name in report.extra)
+
+
+@pytest.mark.parametrize("table, source_rows_ok", [
+    ("etf_options_snapshots", False), ("daily_vex", True)])
+def test_verify_flags_tampered_manifest_hash(recovery_db, table, source_rows_ok):
+    run_id = _committed_run_id(recovery_db)
+    key = _some_key(recovery_db, table)
+    _execute(recovery_db,
+             "UPDATE options_recovery_manifest SET content_sha256_after = :h "
+             "WHERE table_name = :t AND pk_json = :k", h="0" * 64, t=table, k=key)
+
+    assert _verify(recovery_db, run_id) == _report(
+        manifest_ok=False, source_rows_ok=source_rows_ok,
+        mismatched=sorted([f"{table} {key}", f"{_LEDGER_ROW} manifest_sha256",
+                           f"{_LEDGER_ROW} partition_content_sha256"]))
+
+
+def test_verify_flags_a_tampered_value_that_is_no_content_hash(recovery_db):
+    run_id = _committed_run_id(recovery_db)
+    _execute(recovery_db, "UPDATE options_recovery_manifest "
+                          "SET model_rule = 'other' WHERE table_name = 'daily_vex'")
+
+    assert _verify(recovery_db, run_id) == _report(
+        manifest_ok=False, mismatched=[f"{_LEDGER_ROW} manifest_sha256"])
+
+
+@pytest.mark.parametrize("header", [
+    "jsonb_set(run_header, '{code_identity}', '\"other\"')",
+    "run_header || '{\"published_at\": null}'",
+    "'{}'",
+])
+def test_verify_flags_tampered_run_header(recovery_db, header):
+    run_id = _committed_run_id(recovery_db)
+    _execute(recovery_db,
+             f"UPDATE options_partition_revisions SET run_header = {header}")
+
+    # Nothing is read by a header that is not the run's.
+    assert _verify(recovery_db, run_id) == _report(
+        run_id_ok=False, source_rows_ok=False,
+        mismatched=[f"{_LEDGER_ROW} run_header"])
+
+
+def test_verify_flags_a_ledger_row_moved_to_another_partition(recovery_db):
+    run_id = _committed_run_id(recovery_db)
+    _execute(recovery_db, "UPDATE options_partition_revisions SET ticker = 'IWM'")
+
+    report = _verify(recovery_db, run_id, ticker="IWM")
+
+    assert (report.run_id_ok, report.manifest_ok, report.source_rows_ok) == (
+        False, False, False)
+
+
+def test_verify_flags_dangling_manifest_row(recovery_db):
+    run_id = _committed_run_id(recovery_db)
+    _execute(recovery_db, "DELETE FROM options_partition_revisions")
+
+    report = _verify(recovery_db, run_id)
+
+    with recovery_db.connect() as conn:
+        entries = conn.execute(sqlalchemy.text(
+            "SELECT table_name || ' ' || pk_json FROM options_recovery_manifest"
+        )).scalars().all()
+    assert entries
+    assert report == _report(
+        run_id_ok=False, manifest_ok=False, source_rows_ok=False,
+        missing=[_LEDGER_ROW], extra=sorted(entries))
+
+
+@pytest.mark.parametrize("table, source_rows_ok", [
+    ("etf_options_snapshots", False), ("strat_features_4h", True)])
+def test_verify_flags_missing_manifest_row(recovery_db, table, source_rows_ok):
+    run_id = _committed_run_id(recovery_db)
+    key = _some_key(recovery_db, table)
+    _execute(recovery_db, "DELETE FROM options_recovery_manifest "
+                          "WHERE table_name = :t AND pk_json = :k", t=table, k=key)
+
+    report = _verify(recovery_db, run_id)
+
+    assert report == _report(
+        manifest_ok=False, source_rows_ok=source_rows_ok,
+        missing=[f"{table} {key}"],
+        mismatched=[f"{_LEDGER_ROW} manifest_sha256",
+                    f"{_LEDGER_ROW} partition_content_sha256"])
+
+
+@pytest.mark.parametrize("key", [
+    '[["ticker","SPY"],["snapshot_date","2026-10-07"]]', "not a key"])
+def test_verify_flags_extra_manifest_row(recovery_db, key):
+    run_id = _committed_run_id(recovery_db)
+    _execute(recovery_db,
+             "INSERT INTO options_recovery_manifest SELECT run_id, table_name, "
+             " :k, disposition, content_sha256_before, content_sha256_after, "
+             " source_identity, pipeline, configuration_sha256, model_rule, "
+             " artifact_sha256, code_identity FROM options_recovery_manifest "
+             "WHERE table_name = 'daily_vex'", k=key)
+
+    report = _verify(recovery_db, run_id)
+
+    assert (report.run_id_ok, report.manifest_ok, report.source_rows_ok) == (
+        True, False, True)
+    assert (report.missing, report.extra) == ([], [f"daily_vex {key}"])
+    assert f"{_LEDGER_ROW} manifest_sha256" in report.mismatched
+
+
+def test_verify_flags_resurrected_deleted_key(recovery_db):
+    _insert_contract(recovery_db, 1.0)
+    result = _run(recovery_db)
+    (deleted,) = [e for e in result.manifest if e["disposition"] == "deleted"]
+    _insert_contract(recovery_db, 1.0)
+
+    assert _verify(recovery_db, result.run_id) == _report(
+        manifest_ok=False,
+        mismatched=[f"etf_options_snapshots {deleted['pk_json']}"])
+
+
+def test_verify_flags_published_without_manifest(recovery_db):
+    run_id = _committed_run_id(recovery_db)
+    _execute(recovery_db, "DELETE FROM options_recovery_manifest")
+    unpublished = _verify(recovery_db, run_id)
+    recovery.publish_revision(recovery_db, ticker="SPY",
+                              snapshot_date=SOURCE_DATE, run_id=run_id)
+
+    report = _verify(recovery_db, run_id)
+
+    assert (report.run_id_ok, report.manifest_ok, report.source_rows_ok) == (
+        True, False, False)
+    assert report.mismatched == [f"{_LEDGER_ROW} manifest_sha256",
+                                 f"{_LEDGER_ROW} partition_content_sha256",
+                                 f"{_LEDGER_ROW} published_at"]
+    assert unpublished.mismatched == report.mismatched[:2]
+    assert len(report.missing) == sum(_table_counts(recovery_db).values())
+
+
+def _table_counts(engine) -> dict[str, int]:
+    with engine.connect() as conn:
+        return _counts(conn)
+
+
+def test_verify_flags_published_partition_hash_the_manifest_does_not_give(
+        recovery_db):
+    run_id = _committed_run_id(recovery_db)
+    recovery.publish_revision(recovery_db, ticker="SPY",
+                              snapshot_date=SOURCE_DATE, run_id=run_id)
+    _execute(recovery_db, "UPDATE options_partition_revisions "
+                          "SET partition_content_sha256 = :h", h="0" * 64)
+
+    assert _verify(recovery_db, run_id) == _report(
+        manifest_ok=False,
+        mismatched=[f"{_LEDGER_ROW} partition_content_sha256",
+                    f"{_LEDGER_ROW} published_at"])
+
+
+@pytest.mark.parametrize("bodies, names", [
+    ({}, {"missing": ["archived body SPY"]}),
+    ({"SPY": b"V3ndorS3ntinel"}, {"mismatched": ["archived body SPY"]}),
+])
+def test_verify_flags_an_archive_that_is_not_the_recorded_one(
+        recovery_db, bodies, names):
+    run_id = _committed_run_id(recovery_db)
+
+    assert _verify(recovery_db, run_id, bodies=bodies) == _report(
+        source_rows_ok=False, **names)
+
+
+def test_manifest_completeness_over_dispositions(recovery_db):
+    _run(recovery_db)
+    _insert_contract(recovery_db, 1.0)
+    _execute(recovery_db, "UPDATE daily_vex SET total_vex = -1 "
+                          "WHERE snapshot_date = :d", d=SOURCE_DATE)
+
+    def live_keys():
+        with recovery_db.connect() as conn:
+            return {(tw.table, key) for tw in _plan(conn)
+                    for key in recovery.scope_keys(conn, tw)}
+
+    before = live_keys()
+    # The same body captured a minute later is another run.
+    captures = [replace(c, captured_at=c.captured_at + timedelta(minutes=1))
+                for c in _captures("SPY")]
+    run_id = _committed_run_id(recovery_db, captures=captures)
+    after = live_keys()
+
+    with recovery_db.connect() as conn:
+        entries = conn.execute(sqlalchemy.text(
+            "SELECT table_name, pk_json, disposition "
+            "FROM options_recovery_manifest WHERE run_id = :r"), {"r": run_id}).all()
+    keys = {kind: [(table, key) for table, key, disposition in entries
+                   if disposition == kind]
+            for kind in ("rewritten", "no_op", "deleted")}
+    assert all(keys.values())
+    assert sum(map(len, keys.values())) == len(entries) == len(before | after)
+    assert set(keys["deleted"]) == before - after
+    assert {*keys["rewritten"], *keys["no_op"]} == after
+    assert _verify(recovery_db, run_id) == _report()
