@@ -7,6 +7,7 @@ Run against an ephemeral Postgres loaded with `gcp/schema.sql`; see
 from __future__ import annotations
 
 import logging
+import traceback
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -187,6 +188,11 @@ def _other_header():
     return {"header": _header(_captures("IWM"))}
 
 
+def _bad_text():
+    return {"captures": [_altered_capture(
+        lambda records: records[0].update(contractID="\ud800"))]}
+
+
 def _long_symbol():
     return {"captures": [_altered_capture(
         lambda records: records[0].update(contractID="x" * 60))]}
@@ -199,6 +205,7 @@ def _long_symbol():
     (_tampered, None, "source_hash_mismatch"),
     (_other_chain, None, "capture_identity_mismatch"),
     (_lossy, None, "lossy_normalisation"),
+    (_bad_text, None, "lossy_normalisation"),
     (_late_dependent_date, None, "scope_mismatch"),
     (dict, "UPDATE daily_rates SET dgs3mo = 0.9", "rate_out_of_range"),
     (dict, "TRUNCATE TABLE market_data_intraday", "no_session_bars"),
@@ -287,3 +294,26 @@ def _assert_untouched(engine, expected) -> None:
     stored = _stored(engine)
     assert stored == expected
     assert all(stored[table] == [] for table in LEDGER_TABLES)
+
+
+def test_driver_encoding_error_is_a_database_error_without_its_text(
+        recovery_db, monkeypatch):
+    """The capture check refuses such text first; the boundary still holds for
+    text that reaches the driver another way."""
+    before = _stored(recovery_db)
+    (frame,) = _frames("SPY")
+    symbols = ["s3ntinel\ud800", *frame["contract_symbol"].iloc[1:]]
+    monkeypatch.setattr(recovery, "validate_captures",
+                        lambda captures: [frame.assign(contract_symbol=symbols)])
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db)
+
+    error = refused.value
+    assert (str(error), error.sqlstate) == ("database_error", None)
+    assert error.__cause__ is None and error.__context__ is None
+    assert "s3ntinel" not in "".join(traceback.format_exception(error))
+    _assert_untouched(recovery_db, before)
+    # The driver stopped mid-message: that connection is not handed out again.
+    monkeypatch.undo()
+    assert _run(recovery_db).committed is True

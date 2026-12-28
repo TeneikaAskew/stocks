@@ -397,6 +397,20 @@ def test_validate_captures_refuses_values_normalisation_would_lose(change):
     assert refused.value.reason == "lossy_normalisation"
 
 
+@pytest.mark.parametrize("field", ["contractID", "expiration"])
+def test_validate_captures_refuses_text_that_has_no_utf8_form(field):
+    records = _fixture_records()
+    records[3][field] += "\ud800"
+
+    with pytest.raises(recovery.Refusal) as refused:
+        recovery.validate_captures([_records_capture(records)])
+
+    error = refused.value
+    assert error.reason == "lossy_normalisation"
+    # An encoding error holds the whole text it could not encode.
+    assert error.__cause__ is None and error.__context__ is None
+
+
 def test_validate_captures_refuses_a_column_of_junk():
     records = [{**r, "open_interest": "junk"} for r in _fixture_records()]
 

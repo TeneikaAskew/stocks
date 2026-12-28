@@ -1092,7 +1092,7 @@ Every production module under `gcp/`, `lib/` and `platform/api/` — walked recu
 | [`lib/options_exec_backtest/runner.py`](../../../lib/options_exec_backtest/runner.py) | Walk-forward orchestrator for the options exec backtest. | — |
 | [`lib/options_greeks.py`](../../../lib/options_greeks.py) | Black-Scholes-Merton implied volatility solve and Greeks computation for | — |
 | [`lib/options_intraday.py`](../../../lib/options_intraday.py) | Intraday option repricing from EOD snapshots + 1-min underlying bars. | — |
-| [`lib/options_revisions.py`](../../../lib/options_revisions.py) | Canonical JSON, content hashes, run identity and as-of visibility of the | — |
+| [`lib/options_revisions.py`](../../../lib/options_revisions.py) | Canonical JSON, hashes, run identity and visibility of the options revision ledger. | — |
 | [`lib/playbook_rules.py`](../../../lib/playbook_rules.py) | The level study's entry, filter, stop and exit rules as versioned variants | — |
 | [`lib/signal_exits.py`](../../../lib/signal_exits.py) | The exit policy of a signal alert, in one place. | — |
 | [`lib/signals.py`](../../../lib/signals.py) | Signal generation — 3-of-5 condition scoring for CALL and PUT entries, | — |

@@ -1,5 +1,4 @@
-"""Canonical JSON, content hashes, run identity and as-of visibility of the
-options revision ledger.
+"""Canonical JSON, hashes, run identity and visibility of the options revision ledger.
 
 The canonical form is RFC 8785 style: UTF-8, keys sorted bytewise, no
 insignificant whitespace, NULL and NaN as ``null``, floats as their shortest

@@ -324,8 +324,19 @@ def build_run_header(*, spec_path: str, spec_blob_oid: str, module_path: str,
 # ── validation ────────────────────────────────────────────────────────
 
 
+def _has_utf8_form(value: Any) -> bool:
+    """False for text the database cannot store, as with a lone surrogate."""
+    try:
+        if isinstance(value, str):
+            value.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
 def _require_lossless(raw: pd.DataFrame, frame: pd.DataFrame) -> None:
-    """Refuse a frame that lost a record or a value the vendor did send.
+    """Refuse a frame that lost a record or a value the vendor did send, or
+    that holds text the database cannot store.
 
     Normalisation drops a record it cannot key and turns a number it cannot
     read into NaN. Only a value the vendor left empty may be missing.
@@ -337,6 +348,8 @@ def _require_lossless(raw: pd.DataFrame, frame: pd.DataFrame) -> None:
     for col in sent.columns.intersection(frame.columns):
         given = sent[col].notna() & (sent[col].astype(str).str.strip() != "")
         if (given & frame[col].isna()).any():
+            raise Refusal("lossy_normalisation")
+        if not frame[col].map(_has_utf8_form).all():
             raise Refusal("lossy_normalisation")
 
 
@@ -1016,6 +1029,12 @@ def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
                 if commit and result.rows_written:
                     transaction.commit()
                     result = replace(result, committed=True)
+            except UnicodeError:
+                # The driver stopped inside a message, so neither a rollback
+                # nor the pool can use this connection: closing it is what ends
+                # the transaction on the server.
+                conn.invalidate()
+                raise
             finally:
                 if transaction.is_active:
                     # cleanup — a dry run or a no-op ends here, and an original
@@ -1024,6 +1043,8 @@ def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
     except sqlalchemy.exc.StatementError as exc:
         # Its text and parameters can hold vendor values.
         database_error = Refusal("database_error", sqlstate=_sqlstate(exc))
+    except UnicodeError:  # holds the text the driver could not encode
+        database_error = Refusal("database_error")
     if database_error is not None:
         # Raised here, not in the handler, so not even __context__ keeps it.
         raise database_error
