@@ -3,7 +3,7 @@ feat_id: FEAT-DEPLOY-001
 spec: docs/superpowers/specs/2026-11-17-feat-deploy-001-earnings-reactions-timeout-r2.md
 branch: feature/feat-deploy-001-earnings-timeout
 pr: 2278
-status: ready
+status: done
 ---
 
 # Earnings reactions: a bounded run, a 19,800 s timeout, the Sunday chain and the weekday retirement: implementation plan (spec C r2)
