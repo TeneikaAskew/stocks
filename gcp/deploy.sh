@@ -3695,9 +3695,11 @@ deploy_param_sweep() {
 # earnings_options_strategy_winners, whose calculation_date is what
 # earnings-long-watchlist's freshness gate reads.
 #
-# Scheduled weekly (earnings-sweep-sunday, Sun 20:30 ET, with an
-# --options-insights args override — the bare sweep does NOT write the
-# winners table) since 2026-09-14: it ran on-demand only, while the
+# Run weekly since 2026-09-14, with --options-insights (the bare sweep does
+# NOT write the winners table); its Sunday run is started by
+# earnings-sunday-chain at 20:30 ET or after the views refresh completes
+# (FEAT-DEPLOY-001 spec C r2; earnings-sweep-sunday until then). Before
+# 2026-09-14 it ran on-demand only, while the
 # watchlist's gate accepts "at most one missed weekly refresh"
 # (MAX_SOURCE_AGE_DAYS=14) — so every second week without a manual sweep,
 # the Sunday watchlist failed closed on a stale snapshot (issue #1091 was
@@ -4220,8 +4222,11 @@ _unschedule() {
     fi
 }
 
-# Create-or-update a plain ":run" scheduler and VERIFY it (schedule, target
-# and ENABLED state read back) before returning. Nonzero on any mismatch.
+# Create-or-update a plain ":run" scheduler and VERIFY it (schedule, time
+# zone, target and ENABLED state read back) before returning. Nonzero on any
+# mismatch. The time zone is read back since FEAT-DEPLOY-001 spec C r2: a
+# replacement entry in another zone fires at another hour, so it must not
+# count as verified before the entries it replaces are deleted.
 # Used where a new entry replaces old ones: the old entries are only deleted
 # once the replacement is proven live, so a failed create cannot leave a job
 # with no trigger at all (Codex, PR #1004).
@@ -4248,10 +4253,10 @@ _schedule_verified() {
             --quiet >/dev/null || { echo "  ERROR: create of ${NAME} failed" >&2; return 1; }
     fi
     live=$(gcloud scheduler jobs describe "${NAME}" --location "${REGION}" \
-        --format="value(schedule,httpTarget.uri,state)" 2>/dev/null) \
+        --format="value(schedule,timeZone,httpTarget.uri,state)" 2>/dev/null) \
         || { echo "  ERROR: cannot read back ${NAME}" >&2; return 1; }
-    if [ "${live}" != "${CRON}"$'\t'"${uri}"$'\t'"ENABLED" ]; then
-        echo "  ERROR: ${NAME} read back as [${live//$'\t'/ | }], expected [${CRON} | ${uri} | ENABLED]" >&2
+    if [ "${live}" != "${CRON}"$'\t'"America/New_York"$'\t'"${uri}"$'\t'"ENABLED" ]; then
+        echo "  ERROR: ${NAME} read back as [${live//$'\t'/ | }], expected [${CRON} | America/New_York | ${uri} | ENABLED]" >&2
         return 1
     fi
     echo "  ${NAME}: verified ${CRON}"
@@ -4465,8 +4470,9 @@ _schedule_with_args() {
 }
 
 # Verified variant of _schedule_with_args, for triggers whose container args
-# ARE the contract (earnings-sweep-sunday: a bare sweep never writes the
-# winners table the watchlist's freshness gate reads). _schedule_with_args'
+# ARE the contract (signal-quality-report-nightly; earnings-sweep-sunday was
+# the first caller, until earnings-sunday-chain took over the Sunday
+# sweep). _schedule_with_args'
 # `|| echo "already exists"` swallows real creation failures and never
 # updates an existing entry, so a trigger created before an args change
 # would keep firing the OLD args forever. This helper updates-or-creates
@@ -4546,11 +4552,8 @@ deploy_schedulers() {
     # refresh's pre_fetched_at before it builds (it does not rely on a gap).
     _schedule_brief_slot "premarket-brief-late" "20 9 * * 1-5" "premarket-brief" "BRIEF_RUN_SLOT=late" \
         || SCHEDULER_FAILURES=$((SCHEDULER_FAILURES + 1))
-    # Pre-market brief — 9:00 AM ET Sundays (week-ahead earnings digest)
-    # Sunday brief moved to 9 PM ET (after weekly-earnings-refresh-* at
-    # 7-7:30 PM has populated fresh AV options + history + reactions
-    # for the upcoming Mon-Fri).
-    _schedule_brief "premarket-brief-sunday"   "0 21 * * 0"      "premarket-brief"
+    # The Sunday weekly brief is started by earnings-sunday-chain (below,
+    # with the earnings pipeline) at 21:00 ET or after the sweep completes.
     # Earnings-reactions brief — 8:35 AM ET weekdays (5 min after the
     # pre-market brief). Ranks the next session's reporters by their
     # historical post-earnings reaction pattern. Plain _schedule (no
@@ -4847,61 +4850,53 @@ deploy_schedulers() {
     _schedule "economic-events-daily"  "0 7 * * 1-5"  "fetch-economic-events"
 
     # ─────────────────────────────────────────────────────────────────
-    # Earnings pipeline (evening) — single chain Mon-Fri @ 7 PM ET +
-    # weekly setup Sun @ 7 PM ET. See docs/RUNBOOK_BACKFILL.md for the
-    # full architecture rationale.
+    # Earnings pipeline (evening). See docs/RUNBOOK_BACKFILL.md for the
+    # architecture rationale.
     #
-    # Daily (Mon-Fri 7 PM) — `daily-earnings-refresh`:
-    #   - fetch-earnings-calendar (scope=daily): AV HISTORICAL_OPTIONS
-    #     for TOMORROW's AV ∩ UW reporters (snapshot = today's close)
-    #   - fetch-earnings-history (scope=daily): force-refetch today's
-    #     reporters to capture post-close eps_actual
-    #   - compute-earnings-reactions (scope=daily): re-compute today's
-    #     just-reported tickers
+    # Weekdays (Mon-Fri): fetch-earnings-calendar at 19:00 ET
+    # (daily-earnings-refresh-calendar, AV HISTORICAL_OPTIONS for tomorrow's
+    # reporters). Until `./gcp/deploy.sh retire-weekday-earnings` runs (spec
+    # C r2 Close-out step 4), the live entries daily-earnings-refresh-history
+    # (19:15) and daily-earnings-refresh-reactions (19:30) still fire
+    # fetch-earnings-history and compute-earnings-reactions. They are no
+    # longer declared here, and nothing here deletes them: _schedule never
+    # deletes, so dropping their lines changes nothing live.
     #
-    # Weekly (Sun 7 PM) — `weekly-earnings-refresh`:
-    #   - fetch-earnings-calendar (scope=weekly): AV options for ALL
-    #     upcoming Mon-Fri AV ∩ UW (snapshot = Friday close)
-    #   - fetch-earnings-history (scope=weekly): pre-fetch history for
-    #     next-week's universe, skip-already-processed handles rest
-    #   - compute-earnings-reactions (scope=weekly): same window
+    # Sundays: fetch-earnings-calendar at 19:00 and fetch-earnings-history at
+    # 19:15 on their own crons, then earnings-sunday-chain at 19:30, which
+    # starts compute-earnings-reactions and then its four readers,
+    # earnings-long-watchlist (19:45), refresh-earnings-views (20:00, its
+    # default --mode=weekly), earnings-sweep --options-insights (20:30) and
+    # premarket-brief (21:00), each after the one before has completed and
+    # not before its time (gcp/earnings_sunday_chain.py). The five Sunday
+    # entries it replaces are deleted only after its own entry reads back,
+    # and only when the chain job exists, so a schedulers deploy run before
+    # the fetchers deploy keeps them and fails loudly.
     #
-    # Daily morning runs are deleted — data lands the prior evening
+    # Daily morning runs are deleted: data lands the prior evening
     # so the 8:30 AM Discord brief reads pre-fetched, settled data.
     # ─────────────────────────────────────────────────────────────────
     _schedule "daily-earnings-refresh-calendar"   "0 19 * * 1-5"  "fetch-earnings-calendar"
-    _schedule "daily-earnings-refresh-history"   "15 19 * * 1-5"  "fetch-earnings-history"
-    _schedule "daily-earnings-refresh-reactions" "30 19 * * 1-5"  "compute-earnings-reactions"
 
     _schedule "weekly-earnings-refresh-calendar"   "0 19 * * 0"  "fetch-earnings-calendar"
     _schedule "weekly-earnings-refresh-history"   "15 19 * * 0"  "fetch-earnings-history"
-    _schedule "weekly-earnings-refresh-reactions" "30 19 * * 0"  "compute-earnings-reactions"
-    # Sunday 7pm ET — long-side "Next NVAX" watchlist (PR-B follow-up).
-    # Fires after the refresh chain so the data is current.
-    _schedule "earnings-long-watchlist-sunday"    "45 19 * * 0"  "earnings-long-watchlist"
-    # Sunday 8:30pm ET — playability calibration sweep, AFTER the whole
-    # refresh chain (19:15/19:30/19:45) so it calibrates on that evening's
-    # reactions. --options-insights is REQUIRED here, not decoration: the
-    # bare sweep never touches earnings_options_strategy_winners (only the
-    # insights mode persists it — scripts/calibrate_earnings.py:306-308),
-    # and that table's calculation_date is what earnings-long-watchlist's
-    # freshness gate reads. With a weekly insights run the snapshot is at
-    # most ~7 days old at every 19:45 watchlist fire, half the gate's
-    # 14-day cap; unscheduled, the gate failed closed every second week
-    # (issue #1091). Manual plain-sweep runs keep their behavior — the
-    # override rides only this trigger. ~5-15 min at 2cpu/4Gi (the
-    # options-join is what the 4Gi bump was sized for) ≈ $0.05/run,
-    # ~$0.25/mo.
-    _schedule_with_args_verified "earnings-sweep-sunday"   "30 20 * * 0"  "earnings-sweep" \
-        "--options-insights" \
-        || SCHEDULER_FAILURES=$((SCHEDULER_FAILURES + 1))
-    # Earnings frontend data prep (mat view refreshes + upcoming rebuild).
-    # Weekly: Sun 8:00 PM ET — REFRESH MATERIALIZED VIEW × 2 after the
-    #   refresh chain (7:00/7:15/7:30/7:45 PM) finishes its source-data
-    #   refresh.
-    # Daily: 7:30 AM ET weekdays — rebuilds earnings_upcoming_with_history
-    #   before the 8:30 AM morning brief.
-    _schedule "refresh-earnings-views-weekly"     "0 20 * * 0"   "refresh-earnings-views"
+    if gcloud run jobs describe earnings-sunday-chain --region "${REGION}" --quiet >/dev/null 2>&1; then
+        if _schedule_verified "earnings-sunday-chain" "30 19 * * 0" "earnings-sunday-chain"; then
+            for OBSOLETE in weekly-earnings-refresh-reactions earnings-long-watchlist-sunday \
+                refresh-earnings-views-weekly earnings-sweep-sunday premarket-brief-sunday; do
+                _unschedule "${OBSOLETE}" || SCHEDULER_FAILURES=$((SCHEDULER_FAILURES + 1))
+            done
+        else
+            echo "  earnings-sunday-chain NOT verified; the five Sunday entries left in place." >&2
+            SCHEDULER_FAILURES=$((SCHEDULER_FAILURES + 1))
+        fi
+    else
+        echo "  ERROR: job earnings-sunday-chain not found; the five Sunday entries left in place (run ./gcp/deploy.sh fetchers first)." >&2
+        SCHEDULER_FAILURES=$((SCHEDULER_FAILURES + 1))
+    fi
+    # Earnings frontend data prep, daily: 7:30 AM ET weekdays rebuilds
+    # earnings_upcoming_with_history before the 8:30 AM morning brief. The
+    # weekly materialized-view refresh runs in earnings-sunday-chain.
     _schedule_args "refresh-earnings-views-daily" "30 7 * * 1-5" "refresh-earnings-views" "--mode=daily"
 
     # Platform keep-warm — DROPPED (was: a plain unauthenticated GET to
@@ -5563,8 +5558,8 @@ case "${1:-help}" in
         deploy_signal_quality_alarm
         deploy_signal_replay
         deploy_indicator_correlation
-        # Scheduled since 2026-09-14 (earnings-sweep-sunday) — a fresh
-        # project must create the job before that trigger can fire it.
+        # Started on Sundays by earnings-sunday-chain with --options-insights:
+        # a fresh project must create the job before the chain can start it.
         deploy_earnings_sweep
         deploy_weekly_pg_dump
         deploy_notifier
