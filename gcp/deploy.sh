@@ -3000,15 +3000,24 @@ deploy_fetch_earnings_history() {
 
 deploy_compute_earnings_reactions() {
     echo "Deploying compute-earnings-reactions job..."
-    # Phase 1.6 populator: joins earnings_history × market_data_daily
-    # (× earnings_calendar for timing fallback) to fill the
-    # earnings_reactions table the brief reads. Pure DB join, no
-    # external API calls — 1Gi/1CPU is plenty for ~300 tickers.
-    # 1800s timeout: ~1s per ticker × 320 tickers = ~5 min typical.
+    # Phase 1.6 populator: joins earnings_history x market_data_daily
+    # (x earnings_calendar for timing fallback) to fill the
+    # earnings_reactions table the brief reads. It also makes AlphaVantage
+    # calls: one SPLITS request per ticker whose event reaches the split
+    # check, paced at the 150 RPM local allocation, and it stops its vendor
+    # requests after 3 consecutive failures of one request kind or 10 request
+    # failures in a run (VendorRequestBudget, FEAT-DEPLOY-001 spec C r2).
+    # Capacity (spec C r2 Design 3 and 8): measured 17 s to 775 s a run
+    # without SPLITS; about 22 minutes at the weekday peak of about 396
+    # tickers with them; the stop adds at most 10 failed requests (304 s at
+    # 30 s a request, 604 s at r2's 60 s). 19,800 s is 4 times r2's bounded
+    # worst case (4,200 s peak plus 604 s, 4,804 s), rounded up to the half
+    # hour; Cloud Run charges the run, not the cap. 2Gi and 0 retries are
+    # the live values, on both branches so a create and an update converge.
     gcloud run jobs create compute-earnings-reactions \
         --image "${IMAGE_REF:?build_image has not run in this invocation}" --region "${REGION}" \
-        --memory 1Gi --cpu 1 --max-retries 1 \
-        --task-timeout 1800 \
+        --memory 2Gi --cpu 1 --max-retries 0 \
+        --task-timeout 19800 \
         --service-account "${SA_EMAIL}" \
         --command "python,-m,gcp.fetchers.compute_earnings_reactions" \
         ${DB_SECRET_FLAG} \
@@ -3016,7 +3025,8 @@ deploy_compute_earnings_reactions() {
         --quiet 2>/dev/null || \
     gcloud run jobs update compute-earnings-reactions \
         --image "${IMAGE_REF:?build_image has not run in this invocation}" --region "${REGION}" \
-        --task-timeout 1800 \
+        --memory 2Gi --cpu 1 --max-retries 0 \
+        --task-timeout 19800 \
         --command "python,-m,gcp.fetchers.compute_earnings_reactions" \
         ${DB_SECRET_FLAG} \
         --set-env-vars "${ENV_STRING}" \

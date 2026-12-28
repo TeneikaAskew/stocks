@@ -471,7 +471,9 @@ def test_live_job_config_drift_is_reported():
     (Codex, PR #1009.)"""
     live = json.loads(FIXTURE.read_text())
     drift = inv.reconcile(inv.repo_inventory(REPO), live)["jobs_config_drift"]
-    assert any("compute-earnings-reactions.memory" in d and "1Gi" in d and "2Gi" in d for d in drift), drift
+    # compute-earnings-reactions.memory now declares the live 2Gi (spec C r2
+    # Design 3); db-query is the live example of memory drift.
+    assert not any("compute-earnings-reactions.memory" in d for d in drift), drift
     # strat-engine.memory and build-options-greeks.task_timeout were raised
     # to their live values on #1022; db-query still drifts on both axes.
     assert any("db-query.memory" in d and "512Mi" in d and "8Gi" in d for d in drift), drift
@@ -496,7 +498,7 @@ def test_config_drift_compares_the_field_names_that_exist():
     assert "timeout" not in inv.JOB_CONFIG_FIELDS
     live = json.loads(FIXTURE.read_text())
     drift = inv.reconcile(inv.repo_inventory(REPO), live)["jobs_config_drift"]
-    assert any("compute-earnings-reactions.task_timeout" in d and "1800" in d and "5400" in d
+    assert any("compute-earnings-reactions.task_timeout" in d and "19800" in d and "5400" in d
                for d in drift), drift
 
 

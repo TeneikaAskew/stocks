@@ -371,12 +371,16 @@ def test_targets_that_read_no_secret_are_exempt_from_the_eager_probe():
 # STUB_EXISTING (comma list) makes describe succeed before any write;
 # STUB_PAUSED makes such an entry read back PAUSED after its update;
 # STUB_DRIFT_CRON=NAME makes that entry read back another cron.
+# STUB_FAIL_RUN_CREATE=1 makes every `run jobs create` exit 1, so a deploy
+# function's update branch runs.
 _STATEFUL_GCLOUD = r"""#!/usr/bin/env python3
 import base64, json, os, pathlib, sys
 a = sys.argv[1:]
 out = pathlib.Path(os.environ["OUT"])
 with (out / "argv.jsonl").open("a") as f:
     f.write(json.dumps(a) + "\n")
+if a[:3] == ["run", "jobs", "create"] and os.environ.get("STUB_FAIL_RUN_CREATE") == "1":
+    sys.exit(1)
 if a[:2] != ["scheduler", "jobs"]:
     sys.exit(0)
 store = out / "sched"
@@ -513,3 +517,55 @@ def test_schedule_brief_slot_refuses_a_fourth_argument_that_is_not_key_value(tmp
 def test_late_brief_scheduler_needs_the_late_slot_in_the_image():
     from gcp import premarket_brief
     assert "late" in premarket_brief.RUN_SLOTS
+
+
+# The reaction job's sizing (FEAT-DEPLOY-001 spec C r2 Design 3).
+
+def _run_deploy_fn(tmp_path, fn, **stub_env):
+    """Run deploy function `fn`, with every function it reaches defined,
+    against the recording stub. Returns the recorded `run jobs create|update`
+    argv lists, in order."""
+    binder = tmp_path / "bin"
+    binder.mkdir(parents=True)
+    g = binder / "gcloud"
+    g.write_text(_STATEFUL_GCLOUD)
+    g.chmod(g.stat().st_mode | stat.S_IEXEC)
+    env = dict(os.environ, PATH=f"{binder}:{os.environ['PATH']}", OUT=str(tmp_path), **stub_env)
+    defs = "\n".join(f"{n}() {{{FNS[n]}}}" for n in sorted(_closure({fn})))
+    script = ("set -uo pipefail\n"
+              "PROJECT_ID=proj; REGION=us-east1; SA_EMAIL=sa@proj.iam.gserviceaccount.com\n"
+              "IMAGE_REF=img@sha256:0; DB_SECRET_FLAG=--set-secrets=DB_PASS=db-trading-pass:latest\n"
+              "ENV_STRING=DB_NAME=trading\n"
+              f"{defs}\n{fn}\necho \"rc=$?\"\n")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                       env=env, cwd=str(REPO), timeout=120)
+    assert r.stdout.endswith("rc=0\n"), r.stdout[-800:] + r.stderr[-800:]
+    log = tmp_path / "argv.jsonl"
+    argv = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return [a for a in argv if a[:2] == ["run", "jobs"] and a[2] in ("create", "update")]
+
+
+def _flag(argv, name):
+    for i, x in enumerate(argv):
+        if x == name:
+            return argv[i + 1]
+        if x.startswith(name + "="):
+            return x.split("=", 1)[1]
+    return None
+
+
+def test_compute_earnings_reactions_declares_its_sizing_on_both_branches(tmp_path):
+    """Both branches carry the 19,800 s timeout, no retry, 2Gi and 1 CPU, so
+    a fresh create matches the live job and an update converges on it
+    (spec C r2 Design 3, done_when[2]). On main the create passed 1800,
+    --max-retries 1 and 1Gi, and the update 1800 with neither --max-retries
+    nor --memory."""
+    created = _run_deploy_fn(tmp_path / "create", "deploy_compute_earnings_reactions")
+    assert [a[2:4] for a in created] == [["create", "compute-earnings-reactions"]]
+    both = _run_deploy_fn(tmp_path / "update", "deploy_compute_earnings_reactions",
+                          STUB_FAIL_RUN_CREATE="1")
+    assert [a[2:4] for a in both] == [["create", "compute-earnings-reactions"],
+                                      ["update", "compute-earnings-reactions"]]
+    for a in created + both:
+        assert (_flag(a, "--task-timeout"), _flag(a, "--max-retries"), _flag(a, "--memory"),
+                _flag(a, "--cpu")) == ("19800", "0", "2Gi", "1"), a
