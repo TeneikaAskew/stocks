@@ -8,8 +8,10 @@ import pandas as pd
 import pytest
 
 from lib.options_revisions import (
+    HASH_EXCLUDED_COLUMNS,
     RUN_HEADER_EXCLUDED,
     canonical_json,
+    content_hash_for_row,
     manifest_sha256,
     partition_content_sha256,
     pk_json,
@@ -198,3 +200,26 @@ def test_typed_row_refuses_a_value_its_column_cannot_hold(value, sqltype):
 def test_typed_row_refuses_a_column_without_a_type():
     with pytest.raises(KeyError):
         typed_row({"surprise": 1}, {"strike": "DOUBLE PRECISION"})
+
+
+def test_content_hash_ignores_keys_and_bookkeeping_but_no_other_column():
+    sqltypes = {
+        "id": "BIGINT", "ticker": "VARCHAR(10)", "total_vex": "DOUBLE PRECISION",
+        **dict.fromkeys(("inserted_at", "computed_at", "updated_at"),
+                        "TIMESTAMP WITH TIME ZONE"),
+    }
+    written = datetime(2026, 12, 20, 15, 0, tzinfo=timezone.utc)
+    row = {"id": 1, "ticker": "SPY", "total_vex": 5,
+           "inserted_at": written, "computed_at": written, "updated_at": written}
+    later = written + timedelta(days=1)
+
+    def content_hash(changed):
+        return content_hash_for_row({**row, **changed}, ["ticker"], sqltypes)
+
+    assert HASH_EXCLUDED_COLUMNS == {
+        "id", "inserted_at", "computed_at", "updated_at"}
+    assert content_hash({}) == row_content_sha256({"total_vex": 5.0}, [])
+    assert content_hash({"computed_at": later}) == content_hash({})
+    assert content_hash({"id": 2, "inserted_at": later, "updated_at": None}) == (
+        content_hash({}))
+    assert content_hash({"total_vex": 6}) != content_hash({})

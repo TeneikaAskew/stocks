@@ -5,7 +5,9 @@ Run against an ephemeral Postgres loaded with `gcp/schema.sql`; see
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+import json
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -19,7 +21,14 @@ from gcp.research.strat_engine.strat_data_builder import FOUR_H_DDL
 from lib.eastern_time import eastern_index_to_utc
 from lib.features.flow_direction import compute_daily_greeks_frame
 from lib.options_greeks import get_rate_and_yield
-from lib.options_revisions import row_content_sha256, typed_row
+from lib.options_revisions import (
+    manifest_sha256,
+    partition_content_sha256,
+    row_content_sha256,
+    run_id_for,
+    sha256_hex,
+    typed_row,
+)
 
 _REPO = Path(__file__).resolve().parents[2]
 _FIXTURES = _REPO / "tests" / "fixtures" / "options_recovery"
@@ -190,7 +199,9 @@ def test_plan_write_set_computes_every_table_in_one_open_transaction(recovery_db
         nightly = compute_daily_greeks_frame(
             recovery.OpenConnectionEngine(conn), "SPY",
             SOURCE_DATE.isoformat(), SOURCE_DATE.isoformat()).iloc[0]
-        assert (greeks.vanna, greeks.charm) == (nightly["vanna"], nightly["charm"])
+        # Not to the last bit: its sums follow the order the rows are stored in.
+        assert (greeks.vanna, greeks.charm) == pytest.approx(
+            (nightly["vanna"], nightly["charm"]), rel=1e-12)
 
         for tw in plan:
             assert len(recovery.scope_keys(conn, tw)) == written[tw.table]
@@ -335,3 +346,531 @@ def test_unrelated_row_counts_cover_the_scope_tickers_outside_its_dates(
                       "gamma_levels_eod": len(HISTORY_DATES),
                       "daily_vex": len(HISTORY_DATES) + 1,
                       "strat_features_4h": 1}
+
+
+# ── the recovery transaction ──────────────────────────────────────────
+
+COMPUTED_AT = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+LEDGER_TABLES = ("options_partition_revisions", "options_recovery_manifest")
+FEATURE_TABLES = tuple(t for t in recovery.WRITE_SET if t.startswith("strat_"))
+
+
+def _captures(*tickers: str, kind: str = "both") -> list[recovery.SourceCapture]:
+    return [recovery.load_capture(
+        _FIXTURES / f"{ticker.lower()}_2026-10-08_{kind}.json", ticker, SOURCE_DATE)
+        for ticker in tickers]
+
+
+def _altered_capture(change) -> recovery.SourceCapture:
+    """The SPY capture with *change* applied to its list of records."""
+    (capture,) = _captures("SPY")
+    payload = json.loads(capture.body)
+    change(payload["data"])
+    body = json.dumps(payload).encode()
+    return replace(capture, body=body, body_sha256=sha256_hex(body))
+
+
+def _header(captures, scope=SCOPE) -> dict:
+    return recovery.build_run_header(
+        spec_path="docs/superpowers/specs/spec.md", spec_blob_oid="a" * 40,
+        module_path="gcp/options_chain_recovery.py", git_commit="b" * 40,
+        image_digest="sha256:" + "c" * 64, configuration_sha256="d" * 64,
+        scope=scope, captures=captures, fixtures={})
+
+
+def _run(engine, *, captures=None, scope=SCOPE, commit=True, **kwargs):
+    captures = captures or _captures(*scope.tickers)
+    kwargs.setdefault("archive", lambda blob_path, text: None)
+    return recovery.run_recovery(
+        engine, scope=scope, captures=captures, commit=commit,
+        **{"header": _header(captures, scope), "clock": lambda: COMPUTED_AT,
+           **kwargs})
+
+
+def _stored(engine) -> dict[str, list[str]]:
+    """Every row of the write set and the ledger, as text, on a new connection."""
+    with engine.connect() as other:
+        return {
+            table: other.execute(sqlalchemy.text(
+                f"SELECT t::text FROM {table} t ORDER BY 1")).scalars().all()
+            for table in (*recovery.WRITE_SET, *LEDGER_TABLES)}
+
+
+def _entries(result, table: str) -> dict[str, dict]:
+    return {e["pk_json"]: e for e in result.manifest if e["table_name"] == table}
+
+
+def _execute(engine, sql: str, **params) -> None:
+    with engine.begin() as other:
+        other.execute(sqlalchemy.text(sql), params)
+
+
+_INSERT_CONTRACT = (
+    "INSERT INTO etf_options_snapshots (ticker, snapshot_ts, snapshot_date, "
+    " market_session, option_type, expiration, strike, open_interest, data_source) "
+    "VALUES ('SPY', :ts, '2026-10-08', :session, 'calls', '2026-10-09', "
+    " :strike, 5, 'alphavantage')")
+
+
+def _insert_contract(engine, strike: float, *, session="EOD",
+                     ts="2026-10-08T23:00:00Z") -> None:
+    _execute(engine, _INSERT_CONTRACT, strike=strike, session=session, ts=ts)
+
+
+def test_dry_run_writes_nothing(recovery_db):
+    untouched = _stored(recovery_db)
+
+    result = _run(recovery_db, commit=False)
+
+    assert result.committed is False
+    assert result.rows_written["etf_options_snapshots"] == 8
+    assert result.rows_written["strat_features_5m"] == SESSION_BARS["5m"]
+    assert len(result.manifest) == sum(result.rows_written.values())
+    assert _stored(recovery_db) == untouched
+
+
+def test_committed_run_writes_every_table_and_ledger(recovery_db):
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(executemany)
+
+    sqlalchemy.event.listen(recovery_db, "before_cursor_execute", record)
+    try:
+        result = _run(recovery_db)
+    finally:
+        sqlalchemy.event.remove(recovery_db, "before_cursor_execute", record)
+
+    # Batched, not one round trip per row: over 1,000 rows and manifest rows,
+    # with up to 110 statements of table reflection in a fresh process.
+    assert not any(statements)
+    assert len(statements) < 400
+    assert result.committed is True
+    with recovery_db.connect() as other:
+        assert _counts(other) == result.rows_written
+        (row,) = other.execute(sqlalchemy.text(
+            "SELECT * FROM options_partition_revisions")).mappings()
+        manifest = [dict(r) for r in other.execute(sqlalchemy.text(
+            "SELECT * FROM options_recovery_manifest")).mappings()]
+        live = {tw.table: recovery.scope_hashes(other, tw) for tw in _plan(other)}
+    assert {t: result.rows_written[t] for t in DAILY_TABLES} == (
+        dict.fromkeys(DAILY_TABLES, 1))
+    assert {label: result.rows_written[f"strat_features_{label}"]
+            for label in SESSION_BARS} == SESSION_BARS
+
+    header = _header(_captures("SPY"))
+    assert row["run_id"] == result.run_id == run_id_for(header)
+    assert run_id_for(row["run_header"]) == result.run_id
+    assert (row["ticker"], row["snapshot_date"]) == ("SPY", SOURCE_DATE)
+    assert row["published_at"] is None
+    assert row["computed_at"] == COMPUTED_AT
+    assert row["captured_at"] == _captures("SPY")[0].captured_at
+    assert row["partition_content_sha256"] == result.partition_content_sha256
+    assert row["manifest_sha256"] == result.manifest_sha256
+
+    # The stored rows alone reproduce both hashes and name every live row.
+    assert manifest_sha256(manifest) == result.manifest_sha256
+    assert partition_content_sha256(
+        e["content_sha256_after"] for e in manifest) == result.partition_content_sha256
+    assert {(e["table_name"], e["pk_json"]): e["content_sha256_after"]
+            for e in manifest} == {
+        (table, pk): content for table, rows in live.items()
+        for pk, content in rows.items()}
+    source = header["sources"][0]
+    for entry in manifest:
+        assert entry["disposition"] == "rewritten"
+        assert entry["content_sha256_before"] is None
+        assert entry["source_identity"] == source
+        assert entry["pipeline"] == "gcp/options_chain_recovery.py@" + "b" * 40
+        assert entry["configuration_sha256"] == "d" * 64
+        assert entry["model_rule"] == recovery.MODEL_RULES[entry["table_name"]]
+        assert entry["artifact_sha256"] == source["body_sha256"]
+        assert entry["code_identity"] == "sha256:" + "c" * 64
+
+
+def test_two_ticker_run_writes_one_ledger_row_per_ticker(recovery_db):
+    scope = recovery.RunScope(("SPY", "IWM"), SOURCE_DATE, DEPENDENT_DATE)
+
+    result = _run(recovery_db, scope=scope)
+
+    with recovery_db.connect() as other:
+        rows = other.execute(sqlalchemy.text(
+            "SELECT ticker, run_id, manifest_sha256 "
+            "FROM options_partition_revisions ORDER BY 1")).all()
+    assert [tuple(r) for r in rows] == [
+        (ticker, result.run_id, result.manifest_sha256) for ticker in ("IWM", "SPY")]
+    bodies = {c.ticker: c.body_sha256 for c in _captures("SPY", "IWM")}
+    for entry in result.manifest:
+        ticker = json.loads(entry["pk_json"])[0][1]
+        assert entry["source_identity"]["parameters"]["symbol"] == ticker
+        assert entry["artifact_sha256"] == bodies[ticker]
+    second = _run(recovery_db, scope=scope)
+    assert (second.committed, second.rows_written) == (False, {})
+
+
+def _fail_after(table: str, monkeypatch) -> None:
+    """Make *table*'s writer raise once its rows are written."""
+    plan_write_set = recovery.plan_write_set
+
+    def planned(*args):
+        def failing(writer, conn):
+            assert writer(conn) > 0
+            raise RuntimeError("injected")
+        return [
+            replace(tw, writer=lambda conn, w=tw.writer: failing(w, conn))
+            if tw.table == table else tw for tw in plan_write_set(*args)]
+
+    monkeypatch.setattr(recovery, "plan_write_set", planned)
+
+
+def test_injected_failure_in_final_strat_write_leaves_everything_byte_identical(
+        recovery_db, seed, monkeypatch):
+    seed("daily_vex", [{"ticker": "SPY", "snapshot_date": SOURCE_DATE,
+                        "total_vex": -1.0}])
+    _insert_contract(recovery_db, 1.0)
+    untouched = _stored(recovery_db)
+    _fail_after("strat_features_4h", monkeypatch)
+
+    with pytest.raises(RuntimeError, match="injected"):
+        _run(recovery_db)
+
+    assert _stored(recovery_db) == untouched
+
+
+def test_competitor_row_committed_after_validation_aborts_typed(recovery_db):
+    untouched = _stored(recovery_db)
+
+    with pytest.raises(recovery.ScopeChangedError) as refused:
+        _run(recovery_db,
+             after_validate=lambda: _insert_contract(recovery_db, 700.0))
+
+    assert (refused.value.reason, refused.value.table) == (
+        "scope_changed", "etf_options_snapshots")
+    after = _stored(recovery_db)
+    (competitor,) = after.pop("etf_options_snapshots")
+    assert ",700," in competitor
+    assert untouched.pop("etf_options_snapshots") == []
+    assert after == untouched
+
+
+def test_competitor_update_committed_after_validation_aborts_typed(recovery_db, seed):
+    seed("daily_vex", [{"ticker": "SPY", "snapshot_date": SOURCE_DATE,
+                        "total_vex": -1.0}])
+
+    with pytest.raises(recovery.ScopeChangedError) as refused:
+        _run(recovery_db, after_validate=lambda: _execute(
+            recovery_db, "UPDATE daily_vex SET total_vex = -2 "
+                         "WHERE snapshot_date = :d", d=SOURCE_DATE))
+
+    assert refused.value.table == "daily_vex"
+    with recovery_db.connect() as other:
+        assert other.execute(sqlalchemy.text(
+            "SELECT total_vex FROM daily_vex WHERE snapshot_date = :d"),
+            {"d": SOURCE_DATE}).scalars().all() == [-2.0]
+        assert _counts(other)["etf_options_snapshots"] == 0
+
+
+def test_validated_rows_are_locked_until_the_transaction_ends(
+        recovery_db, seed, monkeypatch):
+    seed("strat_features_4h", [
+        {"ticker": "SPY", "ts": "2026-10-09T12:00:00+00:00",
+         "bar_date": DEPENDENT_DATE}])
+    plan_write_set = recovery.plan_write_set
+    blocked = []
+
+    def planned(*args):
+        first, *rest = plan_write_set(*args)
+
+        def writer(conn):
+            with pytest.raises(sqlalchemy.exc.DBAPIError, match="lock timeout"):
+                with recovery_db.begin() as other:
+                    other.execute(sqlalchemy.text("SET LOCAL lock_timeout = '200ms'"))
+                    other.execute(sqlalchemy.text(
+                        "UPDATE strat_features_4h SET total_gex = 1"))
+            blocked.append(True)
+            return first.writer(conn)
+        return [replace(first, writer=writer), *rest]
+
+    monkeypatch.setattr(recovery, "plan_write_set", planned)
+
+    assert _run(recovery_db).committed is True
+    assert blocked == [True]
+
+
+def test_row_added_outside_the_scope_during_the_writes_refuses(
+        recovery_db, monkeypatch):
+    plan_write_set = recovery.plan_write_set
+
+    def planned(*args):
+        first, *rest = plan_write_set(*args)
+
+        def writer(conn):
+            _execute(recovery_db, "INSERT INTO daily_vex (ticker, snapshot_date) "
+                                  "VALUES ('SPY', '2026-10-12')")
+            return first.writer(conn)
+        return [replace(first, writer=writer), *rest]
+
+    monkeypatch.setattr(recovery, "plan_write_set", planned)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db)
+
+    assert refused.value.reason == "unrelated_rows_changed"
+    after = _stored(recovery_db)
+    assert after["etf_options_snapshots"] == after["options_partition_revisions"] == []
+
+
+def test_stale_eod_contracts_are_deleted_and_other_rows_kept(recovery_db, seed):
+    _insert_contract(recovery_db, 1.0)
+    _insert_contract(recovery_db, 2.0, session="REALTIME", ts="2026-10-08T15:00:00Z")
+    seed("gamma_levels_eod", [
+        {"ticker": "SPY", "snapshot_date": SOURCE_DATE,
+         "level_kind": "unavailable", "level_strike": 665.0}])
+
+    result = _run(recovery_db)
+
+    with recovery_db.connect() as other:
+        kept = other.execute(sqlalchemy.text(
+            "SELECT market_session, count(*), min(strike) "
+            "FROM etf_options_snapshots GROUP BY 1 ORDER BY 1")).all()
+    assert [tuple(r) for r in kept] == [("EOD", 8, 665.0), ("REALTIME", 1, 2.0)]
+    snapshots = _entries(result, "etf_options_snapshots")
+    (deleted,) = [e for e in snapshots.values() if e["disposition"] == "deleted"]
+    assert '["strike",1.0]' in deleted["pk_json"]
+    assert deleted["content_sha256_before"] and deleted["content_sha256_after"] is None
+    for entries, key in ((snapshots, '["strike",2.0]'),
+                         (_entries(result, "gamma_levels_eod"), '"unavailable"')):
+        (entry,) = [e for pk, e in entries.items() if key in pk]
+        assert entry["disposition"] == "no_op"
+        assert entry["content_sha256_before"] == entry["content_sha256_after"]
+    # The deletion is part of the recorded run, so a retry is still a no-op.
+    assert _run(recovery_db).rows_written == {}
+
+
+def test_retry_with_equal_content_is_a_no_op_with_zero_writes(recovery_db):
+    first = _run(recovery_db)
+    stored = _stored(recovery_db)
+
+    second = _run(recovery_db, clock=lambda: COMPUTED_AT + timedelta(days=1))
+
+    assert (second.committed, second.rows_written) == (False, {})
+    assert _stored(recovery_db) == stored
+    assert (second.run_id, second.manifest, second.manifest_sha256,
+            second.partition_content_sha256) == (
+        first.run_id, first.manifest, first.manifest_sha256,
+        first.partition_content_sha256)
+
+
+def _uneven(records: list[dict]) -> None:
+    """Values whose sums round by their order, and whose deltas tie."""
+    for i, record in enumerate(records):
+        record.update(expiration="2026-10-16", implied_volatility=f"0.1{i}7",
+                      open_interest=str(1000 + 333 * i))
+        record["delta"] = "0.40000" if record["type"] == "call" else "-0.30000"
+
+
+def test_computed_rows_do_not_depend_on_the_order_the_source_is_stored_in(
+        recovery_db):
+    captures = [_altered_capture(_uneven)]
+    first = _run(recovery_db, captures=captures)
+    computed = [_entries(first, table) for table in DAILY_TABLES]
+
+    for order in ("strike DESC, option_type", "option_type, strike",
+                  "implied_volatility DESC"):
+        with recovery_db.begin() as other:
+            # An update moves the row, so this stores them in the order given.
+            for row_id in other.execute(sqlalchemy.text(
+                    f"SELECT id FROM etf_options_snapshots ORDER BY {order}"
+                    )).scalars().all():
+                other.execute(sqlalchemy.text(
+                    "UPDATE etf_options_snapshots SET inserted_at = now() "
+                    "WHERE id = :id"), {"id": row_id})
+
+        retry = _run(recovery_db, captures=captures)
+
+        assert retry.rows_written == {}
+        assert [_entries(retry, table) for table in DAILY_TABLES] == computed
+
+    with recovery_db.connect() as other:  # the builders' stand-in is gone
+        assert other.execute(sqlalchemy.text(
+            "SELECT count(*) FROM pg_class "
+            "WHERE relname = 'etf_options_snapshots'")).scalar_one() == 1
+
+
+def test_retry_with_changed_content_refuses_with_zero_mutations(
+        recovery_db, monkeypatch):
+    """The header names the capture's hash, so other bytes are another run: the
+    same run changes content only when what it computes does."""
+    _run(recovery_db)
+    stored = _stored(recovery_db)
+    (altered,) = recovery.validate_captures(
+        [_altered_capture(lambda records: records[0].update(volume="999"))])
+    monkeypatch.setattr(recovery, "validate_captures", lambda captures: [altered])
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db)
+
+    assert refused.value.reason == "content_changed_on_retry"
+    assert _stored(recovery_db) == stored
+
+
+@pytest.mark.parametrize("mutation", [
+    "UPDATE etf_options_snapshots SET last_price = 99 WHERE strike = 665",
+    "DELETE FROM strat_features_4h",
+    "DELETE FROM options_recovery_manifest WHERE table_name = 'daily_vex'",
+    "UPDATE options_partition_revisions SET manifest_sha256 = repeat('0', 64)",
+], ids=["later_writer", "row_removed", "manifest_gap", "ledger_tampered"])
+def test_retry_never_rewrites_what_changed_since_the_run(recovery_db, mutation):
+    """Writing over a later writer's rows is a new run, not a retry."""
+    _run(recovery_db)
+    _execute(recovery_db, mutation)
+    stored = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db)
+
+    assert refused.value.reason == "content_changed_on_retry"
+    assert _stored(recovery_db) == stored
+
+
+def test_repeated_backfill_converges_with_published_at_unchanged(recovery_db):
+    _run(recovery_db)
+    _run(recovery_db)
+    _execute(recovery_db, "UPDATE options_partition_revisions "
+                          "SET published_at = clock_timestamp()")
+    stored = _stored(recovery_db)
+
+    third = _run(recovery_db)
+
+    assert (third.committed, third.rows_written) == (False, {})
+    assert _stored(recovery_db) == stored
+
+
+def _calls_only():
+    return {"captures": _captures("SPY", kind="calls_only")}
+
+
+def _duplicates():
+    return {"captures": _captures("SPY", kind="dup_differing")}
+
+
+def _tampered():
+    return {"captures": [replace(_captures("SPY")[0], body_sha256="0" * 64)]}
+
+
+def _other_chain():
+    return {"captures": [
+        _altered_capture(lambda records: records[0].update(symbol="IWM"))]}
+
+
+def _lossy():
+    return {"captures": [
+        _altered_capture(lambda records: records[0].update(volume="junk"))]}
+
+
+def _late_dependent_date():
+    return {"scope": replace(SCOPE, dependent_date=date(2026, 10, 20))}
+
+
+@pytest.mark.parametrize("inputs, remove, reason", [
+    (_calls_only, None, "incomplete_chain"),
+    (_duplicates, None, "duplicate_contracts"),
+    (_tampered, None, "source_hash_mismatch"),
+    (_other_chain, None, "capture_identity_mismatch"),
+    (_lossy, None, "lossy_normalisation"),
+    (_late_dependent_date, None, "scope_mismatch"),
+    (dict, "UPDATE daily_rates SET dgs3mo = 0.9", "rate_out_of_range"),
+    (dict, "TRUNCATE TABLE market_data_intraday", "no_session_bars"),
+    (dict, "TRUNCATE TABLE market_data_daily", "no_vix"),
+    (dict, "TRUNCATE TABLE daily_vex", "insufficient_history"),
+])
+def test_negative_fixtures_exit_before_any_write(recovery_db, inputs, remove, reason):
+    if remove:
+        _execute(recovery_db, remove)
+    untouched = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db, **inputs())
+
+    assert refused.value.reason == reason
+    assert _stored(recovery_db) == untouched
+
+
+def test_unknown_column_exits_before_any_write(recovery_db, monkeypatch):
+    untouched = _stored(recovery_db)
+    (frame,) = _frames("SPY")
+    monkeypatch.setattr(recovery, "validate_captures",
+                        lambda captures: [frame.assign(surprise=1)])
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db)
+
+    assert refused.value.reason == "unknown_column"
+    assert _stored(recovery_db) == untouched
+
+
+def test_dependent_session_rows_have_gamma_context(recovery_db):
+    _run(recovery_db)
+
+    with recovery_db.connect() as other:
+        for table in FEATURE_TABLES:
+            rows, with_gamma = other.execute(sqlalchemy.text(
+                f"SELECT count(*), count(total_gex) FROM {table} "
+                "WHERE ticker = 'SPY' AND bar_date = :d"),
+                {"d": DEPENDENT_DATE}).one()
+            assert rows == with_gamma == (
+                SESSION_BARS[table.removeprefix("strat_features_")]), table
+
+
+def test_pre_write_rows_are_archived_before_the_transaction(recovery_db, seed):
+    seed("daily_vex", [{"ticker": "SPY", "snapshot_date": SOURCE_DATE,
+                        "total_vex": -1.0}])
+    untouched = _stored(recovery_db)
+    archived = {}
+
+    def archive(blob_path, text):
+        assert _stored(recovery_db) == untouched
+        archived[blob_path] = text
+
+    result = _run(recovery_db, archive=archive)
+
+    prefix = f"options-recovery/{result.run_id}/pre-write"
+    assert result.pre_write_backup == {
+        table: sha256_hex(archived[f"{prefix}/{table}.json"].encode())
+        for table in recovery.WRITE_SET}
+    assert len(archived) == len(recovery.WRITE_SET)
+    (row,) = json.loads(archived[f"{prefix}/daily_vex.json"])
+    assert (row["ticker"], row["snapshot_date"], row["total_vex"]) == (
+        "SPY", "2026-10-08", -1.0)
+    assert row["computed_at"].endswith("Z")  # whole rows, bookkeeping included
+    assert archived[f"{prefix}/etf_options_snapshots.json"] == "[]"
+
+    # A retry must not put the recovered rows in the place of the backup.
+    retry = _run(recovery_db, archive=lambda *args: pytest.fail("archived again"))
+    assert retry.pre_write_backup == {}
+
+
+def test_failed_backup_stops_the_run(recovery_db):
+    untouched = _stored(recovery_db)
+
+    def archive(blob_path, text):
+        raise OSError("bucket unavailable")
+
+    with pytest.raises(OSError, match="bucket unavailable"):
+        _run(recovery_db, archive=archive)
+
+    assert _stored(recovery_db) == untouched
+
+
+def test_row_changed_after_its_backup_aborts_typed(recovery_db):
+    def archive(blob_path, text):
+        if blob_path.endswith("/etf_options_snapshots.json"):
+            _insert_contract(recovery_db, 700.0)
+
+    with pytest.raises(recovery.ScopeChangedError) as refused:
+        _run(recovery_db, archive=archive)
+
+    assert refused.value.table == "etf_options_snapshots"
+    after = _stored(recovery_db)
+    assert len(after["etf_options_snapshots"]) == 1
+    assert after["options_partition_revisions"] == []

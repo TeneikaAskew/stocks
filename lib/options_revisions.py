@@ -26,6 +26,12 @@ RUN_HEADER_EXCLUDED = frozenset({
     "partition_content_sha256", "run_id", "row_hashes",
 })
 
+#: What a content hash leaves out besides the key: the surrogate key and the
+#: write clocks, which change when a row is rewritten with the same content.
+HASH_EXCLUDED_COLUMNS = frozenset({
+    "id", "inserted_at", "computed_at", "updated_at",
+})
+
 _NUMPY_SCALARS = (np.bool_, np.integer, np.floating, np.str_, np.bytes_)
 
 
@@ -153,3 +159,11 @@ def typed_row(row: Mapping[str, Any], sqltypes: Mapping[str, str]) -> dict:
     A missing value is None, and a naive timestamp is UTC.
     """
     return {col: _typed(value, sqltypes[col]) for col, value in row.items()}
+
+
+def content_hash_for_row(row: Mapping[str, Any], pk_cols: Sequence[str],
+                         sqltypes: Mapping[str, str]) -> str:
+    """The content hash of a database row: typed, bookkeeping columns left out."""
+    content = {col: value for col, value in typed_row(row, sqltypes).items()
+               if col not in HASH_EXCLUDED_COLUMNS}
+    return row_content_sha256(content, pk_cols)

@@ -592,3 +592,70 @@ def test_checked_upsert_refuses_an_unknown_column_before_writing(monkeypatch):
 
     assert refused.value.reason == "unknown_column"
     assert conn.calls == []
+
+
+# ── the recovery run ──────────────────────────────────────────────────
+
+
+class UntouchedEngine:
+    """An engine that must not be asked for a connection."""
+
+    def connect(self):
+        raise AssertionError("the refusal must come before any connection")
+
+
+@pytest.mark.parametrize("captures, reason", [
+    (lambda: [_fixture_capture("spy_2026-10-08_calls_only")], "incomplete_chain"),
+    (lambda: [_fixture_capture("spy_2026-10-08_dup_differing")],
+     "duplicate_contracts"),
+    (lambda: [replace(_fixture_capture("spy_2026-10-08_both"), body=b"{}")],
+     "source_hash_mismatch"),
+])
+def test_run_recovery_refuses_bad_captures_before_connecting(captures, reason):
+    captures = captures()
+
+    with pytest.raises(recovery.Refusal) as refused:
+        recovery.run_recovery(
+            UntouchedEngine(), scope=replace(SCOPE, tickers=("SPY",)),
+            captures=captures, header=_header(captures), commit=True)
+
+    assert refused.value.reason == reason
+
+
+def test_run_recovery_refuses_a_header_of_other_inputs():
+    capture = _fixture_capture("spy_2026-10-08_both")
+    header = _header([capture])
+
+    for scope, captures in (
+            (SCOPE, [capture]),
+            (replace(SCOPE, tickers=("SPY",)),
+             [replace(capture, captured_at=CLOCK + timedelta(minutes=1))])):
+        with pytest.raises(recovery.Refusal) as refused:
+            recovery.run_recovery(UntouchedEngine(), scope=scope,
+                                  captures=captures, header=header, commit=True)
+        assert refused.value.reason == "header_mismatch"
+
+
+def test_scope_changed_error_is_a_refusal_naming_its_table():
+    error = recovery.ScopeChangedError("daily_vex")
+
+    assert isinstance(error, recovery.Refusal)
+    assert (error.reason, error.table) == ("scope_changed", "daily_vex")
+
+
+def test_every_table_of_the_write_set_names_its_model_rule():
+    assert set(recovery.MODEL_RULES) == set(recovery.WRITE_SET)
+
+
+def test_pre_write_archive_defaults_to_the_configured_bucket(monkeypatch):
+    uploads = []
+    monkeypatch.setattr(recovery, "upload_text_to_gcs",
+                        lambda *args: uploads.append(args))
+    monkeypatch.setenv("GCS_BUCKET", "bkt")
+    recovery._archive_to_gcs("options-recovery/r/pre-write/daily_vex.json", "[]")
+    assert uploads == [("bkt", "options-recovery/r/pre-write/daily_vex.json",
+                        "[]", "application/json")]
+
+    monkeypatch.delenv("GCS_BUCKET")
+    with pytest.raises(KeyError):  # no guessed bucket for the only backup
+        recovery._archive_to_gcs("p", "[]")
