@@ -1,0 +1,371 @@
+[
+ {
+  "adjusted_close": 278.44,
+  "atr_14": 4.903408870527624,
+  "atr_5": 5.5767015452043145,
+  "close": 278.44,
+  "data_source": "av_daily_backfill",
+  "date": "2026-11-12",
+  "gap_pct": -0.1095,
+  "high": 282.2,
+  "low": 278.04,
+  "open": 281.43,
+  "pre_excluded_spikes": 0,
+  "pre_excluded_stale_prints": 6,
+  "pre_fetched_at": "2026-11-15 06:01:31.077252+00",
+  "pre_filter_params": {
+   "atr": 4.892132640195508,
+   "atr_basis": "atr_14",
+   "pm_spike_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "73617388-0038-4dd4-9fbf-60d186473068",
+    "status": "ok",
+    "value": 0.5462641152456128
+   },
+   "pm_stale_print_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "73617388-0038-4dd4-9fbf-60d186473068",
+    "status": "ok",
+    "value": 0.04035844331726609
+   },
+   "policy_effective_from": "2015-01-02"
+  },
+  "pre_filter_status": "ok",
+  "pre_high": 283.38,
+  "pre_low": 280.55,
+  "pre_range_atr": 0.5785,
+  "pre_recompute_run": "fetch-market-data-686d7",
+  "pre_volume": 518436,
+  "pre_vwap": 281.78988130511766,
+  "ticker": "IWM",
+  "volume": 22644959
+ },
+ {
+  "adjusted_close": 277.54,
+  "atr_14": 4.874951094061365,
+  "atr_5": 5.3623612361634505,
+  "close": 277.54,
+  "data_source": "av_daily_backfill",
+  "date": "2026-11-13",
+  "gap_pct": -0.0503,
+  "high": 279.17,
+  "low": 274.665,
+  "open": 278.95,
+  "pre_excluded_spikes": 0,
+  "pre_excluded_stale_prints": 5,
+  "pre_fetched_at": "2026-11-15 06:01:31.077252+00",
+  "pre_filter_params": {
+   "atr": 4.903408886281885,
+   "atr_basis": "atr_14",
+   "pm_spike_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "73617388-0038-4dd4-9fbf-60d186473068",
+    "status": "ok",
+    "value": 0.5462641152456128
+   },
+   "pm_stale_print_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "73617388-0038-4dd4-9fbf-60d186473068",
+    "status": "ok",
+    "value": 0.04035844331726609
+   },
+   "policy_effective_from": "2015-01-02"
+  },
+  "pre_filter_status": "ok",
+  "pre_high": 280.65,
+  "pre_low": 277.86,
+  "pre_range_atr": 0.569,
+  "pre_recompute_run": "fetch-market-data-686d7",
+  "pre_volume": 532044,
+  "pre_vwap": 279.475084562367,
+  "ticker": "IWM",
+  "volume": 17722264
+ },
+ {
+  "adjusted_close": 272.94,
+  "atr_14": 4.924597440446365,
+  "atr_5": 5.40388898893076,
+  "close": 272.94,
+  "data_source": "alphavantage_daily",
+  "date": "2026-11-16",
+  "gap_pct": -0.3531,
+  "high": 276.54,
+  "low": 271.97,
+  "open": 276.1,
+  "pre_excluded_spikes": 0,
+  "pre_excluded_stale_prints": 10,
+  "pre_fetched_at": "2026-11-17 04:00:34.954074+00",
+  "pre_filter_params": {
+   "atr": 4.8749510897114705,
+   "atr_basis": "atr_14",
+   "pm_spike_atr": {
+    "effective_from": "2026-11-16",
+    "run_id": "929e221d-80a0-46ae-aedc-876417db4036",
+    "status": "ok",
+    "value": 0.542076067170152
+   },
+   "pm_stale_print_atr": {
+    "effective_from": "2026-11-16",
+    "run_id": "929e221d-80a0-46ae-aedc-876417db4036",
+    "status": "ok",
+    "value": 0.03287993142806097
+   },
+   "policy_effective_from": "2015-01-02"
+  },
+  "pre_filter_status": "ok",
+  "pre_high": 278.92,
+  "pre_low": 275.74,
+  "pre_range_atr": 0.6523,
+  "pre_recompute_run": null,
+  "pre_volume": 251072,
+  "pre_vwap": 276.33673363484047,
+  "ticker": "IWM",
+  "volume": 25827480
+ },
+ {
+  "adjusted_close": 688.17,
+  "atr_14": 16.282121886052593,
+  "atr_5": 19.04597649645838,
+  "close": 688.17,
+  "data_source": "av_daily_backfill",
+  "date": "2026-11-12",
+  "gap_pct": -0.8503,
+  "high": 694.5599,
+  "low": 679.83,
+  "open": 680.315,
+  "pre_excluded_spikes": 0,
+  "pre_excluded_stale_prints": 14,
+  "pre_fetched_at": "2026-11-15 06:02:16.839598+00",
+  "pre_filter_params": {
+   "atr": 16.40152363303384,
+   "atr_basis": "atr_14",
+   "pm_spike_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "24863580-0907-40b3-941b-ef0e1255f8ff",
+    "status": "ok",
+    "value": 1.072507165357459
+   },
+   "pm_stale_print_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "24863580-0907-40b3-941b-ef0e1255f8ff",
+    "status": "ok",
+    "value": 0.04346000599370179
+   },
+   "policy_effective_from": "2015-01-02"
+  },
+  "pre_filter_status": "ok",
+  "pre_high": 694.5783,
+  "pre_low": 674.76,
+  "pre_range_atr": 1.2083,
+  "pre_recompute_run": "fetch-market-data-686d7",
+  "pre_volume": 2699091,
+  "pre_vwap": 682.3847231737709,
+  "ticker": "QQQ",
+  "volume": 37219462
+ },
+ {
+  "adjusted_close": 679.89,
+  "atr_14": 16.338327465620264,
+  "atr_5": 18.650581197166698,
+  "close": 679.89,
+  "data_source": "av_daily_backfill",
+  "date": "2026-11-13",
+  "gap_pct": -0.3139,
+  "high": 688.75,
+  "low": 671.681,
+  "open": 688.54,
+  "pre_excluded_spikes": 1,
+  "pre_excluded_stale_prints": 3,
+  "pre_fetched_at": "2026-11-15 06:02:16.839598+00",
+  "pre_filter_params": {
+   "atr": 16.28212191039137,
+   "atr_basis": "atr_14",
+   "pm_spike_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "24863580-0907-40b3-941b-ef0e1255f8ff",
+    "status": "ok",
+    "value": 1.072507165357459
+   },
+   "pm_stale_print_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "24863580-0907-40b3-941b-ef0e1255f8ff",
+    "status": "ok",
+    "value": 0.04346000599370179
+   },
+   "policy_effective_from": "2015-01-02"
+  },
+  "pre_filter_status": "ok",
+  "pre_high": 693.13,
+  "pre_low": 684.94,
+  "pre_range_atr": 0.503,
+  "pre_recompute_run": "fetch-market-data-686d7",
+  "pre_volume": 1951904,
+  "pre_vwap": 689.4013350403247,
+  "ticker": "QQQ",
+  "volume": 42098628
+ },
+ {
+  "adjusted_close": 661.75,
+  "atr_14": 16.557732651953685,
+  "atr_5": 18.802464957733353,
+  "close": 661.75,
+  "data_source": "alphavantage_daily",
+  "date": "2026-11-16",
+  "gap_pct": -0.6766,
+  "high": 672.15,
+  "low": 660.48,
+  "open": 671.04,
+  "pre_excluded_spikes": 0,
+  "pre_excluded_stale_prints": 17,
+  "pre_fetched_at": "2026-11-17 04:00:37.638825+00",
+  "pre_filter_params": {
+   "atr": 16.33832747133474,
+   "atr_basis": "atr_14",
+   "pm_spike_atr": {
+    "effective_from": "2026-11-16",
+    "run_id": "929e221d-80a0-46ae-aedc-876417db4036",
+    "status": "ok",
+    "value": 1.072507165357459
+   },
+   "pm_stale_print_atr": {
+    "effective_from": "2026-11-16",
+    "run_id": "929e221d-80a0-46ae-aedc-876417db4036",
+    "status": "ok",
+    "value": 0.03712180991173313
+   },
+   "policy_effective_from": "2015-01-02"
+  },
+  "pre_filter_status": "ok",
+  "pre_high": 681.022,
+  "pre_low": 668.28,
+  "pre_range_atr": 0.7799,
+  "pre_recompute_run": null,
+  "pre_volume": 1842883,
+  "pre_vwap": 671.8260491446825,
+  "ticker": "QQQ",
+  "volume": 41548828
+ },
+ {
+  "adjusted_close": 757.12,
+  "atr_14": 10.943097917012102,
+  "atr_5": 12.887703389477995,
+  "close": 757.12,
+  "data_source": "av_daily_backfill",
+  "date": "2026-11-12",
+  "gap_pct": -0.4212,
+  "high": 763.04,
+  "low": 753.67,
+  "open": 753.98,
+  "pre_excluded_spikes": 0,
+  "pre_excluded_stale_prints": 17,
+  "pre_fetched_at": "2026-11-15 06:02:54.103215+00",
+  "pre_filter_params": {
+   "atr": 11.064105496053728,
+   "atr_basis": "atr_14",
+   "pm_spike_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "41a158eb-60fd-44a9-bda7-5c30cc2adb94",
+    "status": "ok",
+    "value": 0.9423201653542802
+   },
+   "pm_stale_print_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "41a158eb-60fd-44a9-bda7-5c30cc2adb94",
+    "status": "ok",
+    "value": 0.04214892083963373
+   },
+   "policy_effective_from": "2015-01-02"
+  },
+  "pre_filter_status": "ok",
+  "pre_high": 759.8261,
+  "pre_low": 749.92,
+  "pre_range_atr": 0.8953,
+  "pre_recompute_run": "fetch-market-data-686d7",
+  "pre_volume": 1820251,
+  "pre_vwap": 754.9994727684167,
+  "ticker": "SPY",
+  "volume": 37460594
+ },
+ {
+  "adjusted_close": 754.37,
+  "atr_14": 11.035733780082667,
+  "atr_5": 12.758162711582399,
+  "close": 754.37,
+  "data_source": "av_daily_backfill",
+  "date": "2026-11-13",
+  "gap_pct": -0.0687,
+  "high": 760.12,
+  "low": 747.88,
+  "open": 760.07,
+  "pre_excluded_spikes": 0,
+  "pre_excluded_stale_prints": 13,
+  "pre_fetched_at": "2026-11-15 06:02:54.103215+00",
+  "pre_filter_params": {
+   "atr": 10.943097952342281,
+   "atr_basis": "atr_14",
+   "pm_spike_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "41a158eb-60fd-44a9-bda7-5c30cc2adb94",
+    "status": "ok",
+    "value": 0.9423201653542802
+   },
+   "pm_stale_print_atr": {
+    "effective_from": "2026-11-12",
+    "run_id": "41a158eb-60fd-44a9-bda7-5c30cc2adb94",
+    "status": "ok",
+    "value": 0.04214892083963373
+   },
+   "policy_effective_from": "2015-01-02"
+  },
+  "pre_filter_status": "ok",
+  "pre_high": 762.6931,
+  "pre_low": 755.73,
+  "pre_range_atr": 0.6363,
+  "pre_recompute_run": "fetch-market-data-686d7",
+  "pre_volume": 1204378,
+  "pre_vwap": 760.0677333541602,
+  "ticker": "SPY",
+  "volume": 38720038
+ },
+ {
+  "adjusted_close": 739.95,
+  "atr_14": 11.411752805373427,
+  "atr_5": 13.46653016926591,
+  "close": 739.95,
+  "data_source": "alphavantage_daily",
+  "date": "2026-11-16",
+  "gap_pct": -0.2413,
+  "high": 749.82,
+  "low": 738.07,
+  "open": 749.66,
+  "pre_excluded_spikes": 0,
+  "pre_excluded_stale_prints": 13,
+  "pre_fetched_at": "2026-11-17 04:00:36.383259+00",
+  "pre_filter_params": {
+   "atr": 11.035733790402155,
+   "atr_basis": "atr_14",
+   "pm_spike_atr": {
+    "effective_from": "2026-11-16",
+    "run_id": "929e221d-80a0-46ae-aedc-876417db4036",
+    "status": "ok",
+    "value": 0.9423201653542802
+   },
+   "pm_stale_print_atr": {
+    "effective_from": "2026-11-16",
+    "run_id": "929e221d-80a0-46ae-aedc-876417db4036",
+    "status": "ok",
+    "value": 0.035928084025308005
+   },
+   "policy_effective_from": "2015-01-02"
+  },
+  "pre_filter_status": "ok",
+  "pre_high": 754.3772,
+  "pre_low": 747.94,
+  "pre_range_atr": 0.5833,
+  "pre_recompute_run": null,
+  "pre_volume": 1153075,
+  "pre_vwap": 749.9781538976216,
+  "ticker": "SPY",
+  "volume": 65089297
+ }
+]

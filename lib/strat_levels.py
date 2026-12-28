@@ -3602,8 +3602,12 @@ def persist_level_map(
     source_data_as_of=None,
     max_age_business_days: int = 2,
     today=None,
+    replay_run_id: Optional[str] = None,
 ) -> int:
     """Persist a LevelMap into the strat_levels table.
+
+    With `replay_run_id` (FEAT-REPLAY-001) the rows go to replay.strat_levels,
+    keyed by the run first, and nothing touches strat_levels.
 
     Inserts one row per StratLevel in level_map.levels. Re-runs of the
     same (ticker, as_of, level_name) update the price, strat_class,
@@ -3656,18 +3660,32 @@ def persist_level_map(
         max_age_business_days=max_age_business_days, today=today,
     )
 
-    sql = (
-        "INSERT INTO strat_levels "
-        "(ticker, as_of, level_name, price, timeframe, level_type, "
-        " strat_class, is_current, period_label, source_data_as_of) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-        "ON CONFLICT (ticker, as_of, level_name) DO UPDATE SET "
-        "  price = EXCLUDED.price, "
-        "  strat_class = EXCLUDED.strat_class, "
-        "  is_current = EXCLUDED.is_current, "
-        "  period_label = EXCLUDED.period_label, "
-        "  source_data_as_of = EXCLUDED.source_data_as_of"
-    )
+    if replay_run_id is None:
+        sql = (
+            "INSERT INTO strat_levels "
+            "(ticker, as_of, level_name, price, timeframe, level_type, "
+            " strat_class, is_current, period_label, source_data_as_of) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (ticker, as_of, level_name) DO UPDATE SET "
+            "  price = EXCLUDED.price, "
+            "  strat_class = EXCLUDED.strat_class, "
+            "  is_current = EXCLUDED.is_current, "
+            "  period_label = EXCLUDED.period_label, "
+            "  source_data_as_of = EXCLUDED.source_data_as_of"
+        )
+    else:
+        sql = (
+            "INSERT INTO replay.strat_levels "
+            "(replay_run_id, ticker, as_of, level_name, price, timeframe, level_type, "
+            " strat_class, is_current, period_label, source_data_as_of) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (replay_run_id, ticker, as_of, level_name) DO UPDATE SET "
+            "  price = EXCLUDED.price, "
+            "  strat_class = EXCLUDED.strat_class, "
+            "  is_current = EXCLUDED.is_current, "
+            "  period_label = EXCLUDED.period_label, "
+            "  source_data_as_of = EXCLUDED.source_data_as_of"
+        )
     rows = [
         (
             level_map.ticker, level_map.as_of, lev.name, lev.price,
@@ -3676,6 +3694,8 @@ def persist_level_map(
         )
         for lev in level_map.levels
     ]
+    if replay_run_id is not None:
+        rows = [(replay_run_id, *row) for row in rows]
     cur = conn.cursor()
     cur.executemany(sql, rows)
     return len(rows)

@@ -1709,9 +1709,12 @@ ALTER TABLE strat_levels
 -- Migration: widen strat_class for existing instances. Idempotent.
 DO $$
 BEGIN
+    -- Scoped to the current schema: replay.strat_levels (FEAT-REPLAY-001)
+    -- holds a strat_class column too, and two rows would fail this subquery.
     IF (SELECT character_maximum_length
           FROM information_schema.columns
-         WHERE table_name='strat_levels' AND column_name='strat_class') < 16 THEN
+         WHERE table_schema = current_schema()
+           AND table_name='strat_levels' AND column_name='strat_class') < 16 THEN
         ALTER TABLE strat_levels ALTER COLUMN strat_class TYPE VARCHAR(16);
     END IF;
 END $$;
@@ -5671,4 +5674,456 @@ CREATE TABLE IF NOT EXISTS intraday_bar_flag_coverage (
     CHECK ((bars_judged = 0) = (first_judged_ts IS NULL)),
     CHECK (read_start < read_end),
     PRIMARY KEY (ticker, interval, ts, rule_version)
+);
+
+
+-- ============================================================================
+-- FEAT-REPLAY-001 (full-pull replay, spec r2 2026-11-17, Design 1): schema
+-- replay, the store a replay run writes instead of the live tables. Every
+-- table has replay_run_id first in its primary key and in every unique key
+-- (#2077 gap 3), so one run's write or rerun never touches another run's
+-- rows. No table here takes a default, a sequence or a foreign key from
+-- schema public: LIKE ... INCLUDING DEFAULTS would copy nextval of the live
+-- sequence, so every column is written out, the three serial ids are
+-- identities owned by the replay table, and defaults are literals, NOW() or
+-- gen_random_uuid(). The live CHECK constraints are copied. run_kind has no
+-- default here, so a writer that omits it fails instead of labelling a replay
+-- row live. Nothing writes these tables while REPLAY_RUN_ID is unset
+-- (gcp/replay_store.py holds the write fence). The replay role and its grants
+-- are gcp/queries/replay_role_grants.sql, applied by the owner.
+-- ============================================================================
+CREATE SCHEMA IF NOT EXISTS replay;
+
+CREATE TABLE IF NOT EXISTS replay.runs (
+    replay_run_id  TEXT         NOT NULL,
+    requested_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    requested_by   TEXT,
+    tickers        TEXT[]       NOT NULL,
+    first_session  DATE         NOT NULL,
+    last_session   DATE         NOT NULL,
+    params         JSONB        NOT NULL,   -- what a rerun of the run id must match
+    bar_source     JSONB,                   -- session to as_read or vendor_revised, set by fix
+    code_version   JSONB        NOT NULL,   -- gcp.bar_recompute.code_version()
+    status         VARCHAR(16)  NOT NULL
+        CONSTRAINT replay_runs_status_check CHECK (status IN ('pulling', 'pulled', 'fixed', 'compared', 'failed')),
+    vendor_calls   INTEGER      NOT NULL DEFAULT 0,
+    updated_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT replay_runs_sessions_check CHECK (first_session <= last_session),
+    PRIMARY KEY (replay_run_id)
+);
+
+-- One row per (run, ticker, month) the pull asked the vendor for, whatever
+-- the answer: reason is the FETCH_* reason of fetch_month, request the
+-- parameters as sent without the key.
+CREATE TABLE IF NOT EXISTS replay.pulls (
+    replay_run_id  TEXT         NOT NULL,
+    ticker         VARCHAR(10)  NOT NULL,
+    month          DATE         NOT NULL,   -- the first of the Eastern month
+    requested_at   TIMESTAMPTZ  NOT NULL,
+    answered_at    TIMESTAMPTZ,
+    reason         VARCHAR(32)  NOT NULL,
+    rows           INTEGER,
+    newest_ts      TIMESTAMPTZ,
+    request        JSONB        NOT NULL,
+    body_sha256    TEXT,
+    object_name    TEXT,
+    PRIMARY KEY (replay_run_id, ticker, month)
+);
+
+-- market_data_intraday's columns; ts a true UTC instant.
+CREATE TABLE IF NOT EXISTS replay.intraday_bars (
+    replay_run_id  TEXT         NOT NULL,
+    ticker         VARCHAR(10)  NOT NULL,
+    interval       VARCHAR(5)   NOT NULL DEFAULT '1min',
+    ts             TIMESTAMPTZ  NOT NULL,
+    open           DOUBLE PRECISION,
+    high           DOUBLE PRECISION,
+    low            DOUBLE PRECISION,
+    close          DOUBLE PRECISION,
+    volume         BIGINT,
+    data_source    VARCHAR(50),
+    inserted_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (replay_run_id, ticker, interval, ts)
+);
+
+-- intraday_bar_flags' columns; judged_with says whether the flag came from
+-- the pass cut where the live pass could read (cut) or from the whole read
+-- window on a bar the cut pass could not judge (full, #2077 gap 2).
+CREATE TABLE IF NOT EXISTS replay.intraday_bar_flags (
+    replay_run_id  TEXT              NOT NULL,
+    ticker         VARCHAR(10)       NOT NULL,
+    interval       VARCHAR(5)        NOT NULL DEFAULT '1min',
+    ts             TIMESTAMPTZ       NOT NULL,
+    side           VARCHAR(4)        NOT NULL
+        CONSTRAINT replay_intraday_bar_flags_side_check CHECK (side IN ('high', 'low')),
+    rule_version   VARCHAR(32)       NOT NULL,
+    print_kind     VARCHAR(14)       NOT NULL
+        CONSTRAINT replay_intraday_bar_flags_print_kind_check CHECK (print_kind IN ('wick', 'open', 'close', 'open_and_close')),
+    session_part   VARCHAR(8)        NOT NULL
+        CONSTRAINT replay_intraday_bar_flags_session_part_check CHECK (session_part IN ('regular', 'extended')),
+    observed       DOUBLE PRECISION  NOT NULL,
+    reference      DOUBLE PRECISION  NOT NULL,
+    bound          DOUBLE PRECISION  NOT NULL,
+    scale          DOUBLE PRECISION  NOT NULL,
+    excess_bp      DOUBLE PRECISION  NOT NULL,
+    read_start     TIMESTAMPTZ       NOT NULL,
+    read_end       TIMESTAMPTZ       NOT NULL,
+    detected_at    TIMESTAMPTZ       NOT NULL,
+    checked_at     TIMESTAMPTZ       NOT NULL,
+    run_id         TEXT              NOT NULL,
+    judged_with    VARCHAR(4)        NOT NULL
+        CONSTRAINT replay_intraday_bar_flags_judged_with_check CHECK (judged_with IN ('cut', 'full')),
+    CONSTRAINT replay_intraday_bar_flags_read_check CHECK (read_start < read_end),
+    PRIMARY KEY (replay_run_id, ticker, interval, ts, side, rule_version)
+);
+
+-- intraday_bar_flag_coverage's columns (the cut pass's counts), plus where
+-- the read was cut, from what, and whether a full pass ran.
+CREATE TABLE IF NOT EXISTS replay.intraday_bar_flag_coverage (
+    replay_run_id       TEXT         NOT NULL,
+    ticker              VARCHAR(10)  NOT NULL,
+    interval            VARCHAR(5)   NOT NULL DEFAULT '1min',
+    ts                  TIMESTAMPTZ  NOT NULL,
+    rule_version        VARCHAR(32)  NOT NULL,
+    month               DATE         NOT NULL,
+    read_start          TIMESTAMPTZ  NOT NULL,
+    read_end            TIMESTAMPTZ  NOT NULL,
+    params              JSONB        NOT NULL,
+    bars_in_month       INTEGER      NOT NULL,
+    bars_judged         INTEGER      NOT NULL,
+    first_judged_ts     TIMESTAMPTZ,
+    last_judged_ts      TIMESTAMPTZ,
+    flags_regular_high  INTEGER      NOT NULL,
+    flags_regular_low   INTEGER      NOT NULL,
+    flags_extended_high INTEGER      NOT NULL,
+    flags_extended_low  INTEGER      NOT NULL,
+    bars_basis          JSONB        NOT NULL,
+    session_sha256      JSONB        NOT NULL,
+    code_version        JSONB        NOT NULL,
+    run_id              TEXT         NOT NULL,
+    checked_at          TIMESTAMPTZ  NOT NULL,
+    cut_at              TIMESTAMPTZ,
+    cut_source          VARCHAR(16)  NOT NULL
+        CONSTRAINT replay_intraday_bar_flag_coverage_cut_source_check CHECK (cut_source IN ('live_coverage', 'none')),
+    full_pass           BOOLEAN      NOT NULL,
+    CONSTRAINT replay_intraday_bar_flag_coverage_judged_check CHECK ((bars_judged = 0) = (first_judged_ts IS NULL)),
+    CONSTRAINT replay_intraday_bar_flag_coverage_read_check CHECK (read_start < read_end),
+    PRIMARY KEY (replay_run_id, ticker, interval, ts, rule_version)
+);
+
+-- One premarket read per (run, ticker, session, read kind), each from its
+-- own source at its own cutoff (Design 4): the eleven PREMARKET_COLUMNS with
+-- market_data_daily's types, the prior inputs used and the bars read.
+CREATE TABLE IF NOT EXISTS replay.premarket (
+    replay_run_id              TEXT              NOT NULL,
+    ticker                     VARCHAR(10)       NOT NULL,
+    date                       DATE              NOT NULL,
+    read_kind                  VARCHAR(16)       NOT NULL
+        CONSTRAINT replay_premarket_read_kind_check CHECK (read_kind IN ('refresh_0820', 'refresh_0920', 'nightly_0930')),
+    cutoff                     TIMESTAMPTZ       NOT NULL,
+    bar_source                 VARCHAR(16)       NOT NULL
+        CONSTRAINT replay_premarket_bar_source_check CHECK (bar_source IN ('as_read', 'vendor_revised')),
+    as_read_object             TEXT,
+    status                     VARCHAR(20)       NOT NULL
+        CONSTRAINT replay_premarket_status_check CHECK (status IN ('ok', 'no_premarket_bars')),
+    pre_high                   DOUBLE PRECISION,
+    pre_low                    DOUBLE PRECISION,
+    pre_vwap                   DOUBLE PRECISION,
+    pre_volume                 BIGINT,
+    gap_pct                    DOUBLE PRECISION,
+    pre_range_atr              DOUBLE PRECISION,
+    pre_fetched_at             TIMESTAMPTZ,
+    pre_excluded_stale_prints  INTEGER,
+    pre_excluded_spikes        INTEGER,
+    pre_filter_status          VARCHAR(40),
+    pre_filter_params          JSONB,
+    prior_inputs               JSONB             NOT NULL,
+    bars_basis                 JSONB,
+    written_at                 TIMESTAMPTZ       NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (replay_run_id, ticker, date, read_kind)
+);
+
+-- premarket_analysis' columns, keyed by run; the id is this table's own.
+CREATE TABLE IF NOT EXISTS replay.premarket_analysis (
+    replay_run_id                TEXT NOT NULL,
+    id                           BIGINT GENERATED BY DEFAULT AS IDENTITY,
+    analysis_date                DATE NOT NULL,
+    ticker                       VARCHAR(10) NOT NULL,
+    price                        DOUBLE PRECISION,
+    rsi                          DOUBLE PRECISION,
+    rsi_direction                VARCHAR(4),
+    consecutive_up               INTEGER,
+    consecutive_down             INTEGER,
+    signal_status                VARCHAR(50),
+    strat_candle                 VARCHAR(10),
+    strat_combo                  VARCHAR(30),
+    strat_setup                  BOOLEAN,
+    ftfc_score                   DOUBLE PRECISION,
+    ftfc_direction               VARCHAR(10),
+    ftfc_labels                  JSONB,
+    prev_day_high                DOUBLE PRECISION,
+    prev_day_low                 DOUBLE PRECISION,
+    change_pct                   DOUBLE PRECISION,
+    rvol                         DOUBLE PRECISION,
+    sma200                       DOUBLE PRECISION,
+    bb_upper                     DOUBLE PRECISION,
+    bb_lower                     DOUBLE PRECISION,
+    ema9                         DOUBLE PRECISION,
+    ema20                        DOUBLE PRECISION,
+    atr14                        DOUBLE PRECISION,
+    volatility_20d               DOUBLE PRECISION,
+    macd_cross                   VARCHAR(10),
+    vol_regime                   VARCHAR(10),
+    above_sma200                 BOOLEAN,
+    stoch_rsi_k                  DOUBLE PRECISION,
+    stoch_rsi_d                  DOUBLE PRECISION,
+    recommended_orb_window       VARCHAR(8),
+    recommended_orb_reason       TEXT,
+    playbook                     TEXT,
+    analysis_ts                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    data_as_of                   TIMESTAMPTZ,
+    data_freshness_status        VARCHAR(20),
+    llm_overview                 TEXT,
+    llm_orb_explanation          TEXT,
+    llm_analysis                 TEXT,
+    llm_playbook                 TEXT,
+    calls_trigger_price          DOUBLE PRECISION,
+    calls_trigger_name           VARCHAR(20),
+    calls_stop_price             DOUBLE PRECISION,
+    calls_stop_name              VARCHAR(20),
+    calls_t1_price               DOUBLE PRECISION,
+    calls_t2_price               DOUBLE PRECISION,
+    calls_t3_price               DOUBLE PRECISION,
+    puts_trigger_price           DOUBLE PRECISION,
+    puts_trigger_name            VARCHAR(20),
+    puts_stop_price              DOUBLE PRECISION,
+    puts_stop_name               VARCHAR(20),
+    puts_t1_price                DOUBLE PRECISION,
+    puts_t2_price                DOUBLE PRECISION,
+    puts_t3_price                DOUBLE PRECISION,
+    calls_plan_t1_price          DOUBLE PRECISION,
+    calls_plan_t2_price          DOUBLE PRECISION,
+    calls_plan_t3_price          DOUBLE PRECISION,
+    puts_plan_t1_price           DOUBLE PRECISION,
+    puts_plan_t2_price           DOUBLE PRECISION,
+    puts_plan_t3_price           DOUBLE PRECISION,
+    puts_reanchor_open           DOUBLE PRECISION,
+    puts_reanchor_trigger        DOUBLE PRECISION,
+    puts_reanchor_trigger_name   VARCHAR(20),
+    puts_reanchor_stop           DOUBLE PRECISION,
+    puts_reanchor_t1             DOUBLE PRECISION,
+    puts_reanchor_t2             DOUBLE PRECISION,
+    puts_reanchor_t3             DOUBLE PRECISION,
+    puts_reanchor_at             TIMESTAMPTZ,
+    calls_trigger_hit_ts         TIMESTAMPTZ,
+    calls_t1_hit_ts              TIMESTAMPTZ,
+    calls_t2_hit_ts              TIMESTAMPTZ,
+    calls_t3_hit_ts              TIMESTAMPTZ,
+    calls_stop_hit_ts            TIMESTAMPTZ,
+    calls_reversal_after_trigger BOOLEAN,
+    calls_time_to_t1_min         INTEGER,
+    calls_mae_pct                DOUBLE PRECISION,
+    calls_mfe_pct                DOUBLE PRECISION,
+    calls_eod_pnl_pct            DOUBLE PRECISION,
+    calls_eod_pnl_dollar         DOUBLE PRECISION,
+    puts_trigger_hit_ts          TIMESTAMPTZ,
+    puts_t1_hit_ts               TIMESTAMPTZ,
+    puts_t2_hit_ts               TIMESTAMPTZ,
+    puts_t3_hit_ts               TIMESTAMPTZ,
+    puts_stop_hit_ts             TIMESTAMPTZ,
+    puts_reversal_after_trigger  BOOLEAN,
+    puts_time_to_t1_min          INTEGER,
+    puts_mae_pct                 DOUBLE PRECISION,
+    puts_mfe_pct                 DOUBLE PRECISION,
+    puts_eod_pnl_pct             DOUBLE PRECISION,
+    puts_eod_pnl_dollar          DOUBLE PRECISION,
+    calls_entry_status           VARCHAR(16),
+    calls_fill_price             DOUBLE PRECISION,
+    calls_exit_reason            VARCHAR(8),
+    puts_entry_status            VARCHAR(16),
+    puts_fill_price              DOUBLE PRECISION,
+    puts_exit_reason             VARCHAR(8),
+    calls_plan_entry_status      VARCHAR(16),
+    calls_plan_fill_price        DOUBLE PRECISION,
+    calls_plan_fill_ts           TIMESTAMPTZ,
+    calls_plan_r                 DOUBLE PRECISION,
+    calls_plan_r_status          VARCHAR(24),
+    calls_plan_t1_hit_ts         TIMESTAMPTZ,
+    calls_plan_t2_hit_ts         TIMESTAMPTZ,
+    calls_plan_t3_hit_ts         TIMESTAMPTZ,
+    calls_plan_exit              TEXT,
+    puts_plan_entry_status       VARCHAR(16),
+    puts_plan_fill_price         DOUBLE PRECISION,
+    puts_plan_fill_ts            TIMESTAMPTZ,
+    puts_plan_r                  DOUBLE PRECISION,
+    puts_plan_r_status           VARCHAR(24),
+    puts_plan_t1_hit_ts          TIMESTAMPTZ,
+    puts_plan_t2_hit_ts          TIMESTAMPTZ,
+    puts_plan_t3_hit_ts          TIMESTAMPTZ,
+    puts_plan_exit               TEXT,
+    outcome_resolved_at          TIMESTAMPTZ,
+    outcome_resolver_version     VARCHAR(20),
+    level_basis                  JSONB,
+    tf_continuity                VARCHAR(12),
+    tf_continuity_frames         JSONB,
+    misprint_rule                VARCHAR(32),
+    misprints_ignored            INTEGER,
+    run_kind                     VARCHAR(16) NOT NULL,
+    CONSTRAINT replay_premarket_analysis_run_kind_check CHECK (run_kind IN ('live', 'replay', 'backfill')),
+    PRIMARY KEY (replay_run_id, id),
+    UNIQUE (replay_run_id, analysis_date, ticker)
+);
+
+-- premarket_analysis_history's columns, keyed by run; the id is this
+-- table's own.
+CREATE TABLE IF NOT EXISTS replay.premarket_analysis_history (
+    replay_run_id          TEXT NOT NULL,
+    id                     BIGINT GENERATED BY DEFAULT AS IDENTITY,
+    analysis_date          DATE NOT NULL,
+    ticker                 VARCHAR(10) NOT NULL,
+    price                  DOUBLE PRECISION,
+    rsi                    DOUBLE PRECISION,
+    rsi_direction          VARCHAR(4),
+    consecutive_up         INTEGER,
+    consecutive_down       INTEGER,
+    signal_status          VARCHAR(50),
+    strat_candle           VARCHAR(10),
+    strat_combo            VARCHAR(30),
+    strat_setup            BOOLEAN,
+    ftfc_score             DOUBLE PRECISION,
+    ftfc_direction         VARCHAR(10),
+    ftfc_labels            JSONB,
+    prev_day_high          DOUBLE PRECISION,
+    prev_day_low           DOUBLE PRECISION,
+    change_pct             DOUBLE PRECISION,
+    rvol                   DOUBLE PRECISION,
+    sma200                 DOUBLE PRECISION,
+    bb_upper               DOUBLE PRECISION,
+    bb_lower               DOUBLE PRECISION,
+    ema9                   DOUBLE PRECISION,
+    ema20                  DOUBLE PRECISION,
+    atr14                  DOUBLE PRECISION,
+    volatility_20d         DOUBLE PRECISION,
+    macd_cross             VARCHAR(10),
+    vol_regime             VARCHAR(10),
+    above_sma200           BOOLEAN,
+    stoch_rsi_k            DOUBLE PRECISION,
+    stoch_rsi_d            DOUBLE PRECISION,
+    recommended_orb_window VARCHAR(8),
+    recommended_orb_reason TEXT,
+    playbook               TEXT,
+    data_as_of             TIMESTAMPTZ,
+    data_freshness_status  VARCHAR(20),
+    llm_overview           TEXT,
+    llm_orb_explanation    TEXT,
+    llm_analysis           TEXT,
+    llm_playbook           TEXT,
+    written_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    run_kind               VARCHAR(20) NOT NULL,
+    triggered_by           VARCHAR(64),
+    notes                  TEXT,
+    calls_trigger_price    DOUBLE PRECISION,
+    calls_trigger_name     VARCHAR(20),
+    calls_stop_price       DOUBLE PRECISION,
+    calls_stop_name        VARCHAR(20),
+    calls_t1_price         DOUBLE PRECISION,
+    calls_t2_price         DOUBLE PRECISION,
+    calls_t3_price         DOUBLE PRECISION,
+    puts_trigger_price     DOUBLE PRECISION,
+    puts_trigger_name      VARCHAR(20),
+    puts_stop_price        DOUBLE PRECISION,
+    puts_stop_name         VARCHAR(20),
+    puts_t1_price          DOUBLE PRECISION,
+    puts_t2_price          DOUBLE PRECISION,
+    puts_t3_price          DOUBLE PRECISION,
+    calls_plan_t1_price    DOUBLE PRECISION,
+    calls_plan_t2_price    DOUBLE PRECISION,
+    calls_plan_t3_price    DOUBLE PRECISION,
+    puts_plan_t1_price     DOUBLE PRECISION,
+    puts_plan_t2_price     DOUBLE PRECISION,
+    puts_plan_t3_price     DOUBLE PRECISION,
+    level_basis            JSONB,
+    tf_continuity          VARCHAR(12),
+    tf_continuity_frames   JSONB,
+    misprint_rule          VARCHAR(32),
+    misprints_ignored      INTEGER,
+    PRIMARY KEY (replay_run_id, id),
+    UNIQUE (replay_run_id, analysis_date, ticker, written_at)
+);
+
+-- strat_levels' columns, keyed by run then the live key.
+CREATE TABLE IF NOT EXISTS replay.strat_levels (
+    replay_run_id      TEXT           NOT NULL,
+    ticker             VARCHAR(10)    NOT NULL,
+    as_of              TIMESTAMPTZ    NOT NULL,
+    level_name         VARCHAR(50)    NOT NULL,
+    price              NUMERIC(12,4)  NOT NULL,
+    timeframe          VARCHAR(8),
+    level_type         VARCHAR(20),
+    strat_class        VARCHAR(16),
+    is_current         BOOLEAN        DEFAULT FALSE,
+    period_label       VARCHAR(40),
+    source_data_as_of  TIMESTAMPTZ,
+    inserted_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (replay_run_id, ticker, as_of, level_name)
+);
+
+-- insight_reports' columns, keyed by run.
+CREATE TABLE IF NOT EXISTS replay.insight_reports (
+    replay_run_id   TEXT           NOT NULL,
+    id              UUID           NOT NULL DEFAULT gen_random_uuid(),
+    ticker          VARCHAR(10)    NOT NULL,
+    as_of           TIMESTAMPTZ    NOT NULL,
+    report          JSONB          NOT NULL,
+    model_versions  JSONB          NOT NULL,
+    cost_usd        NUMERIC(10,4),
+    per_role_cost   JSONB,
+    latency_ms      INTEGER,
+    created_at      TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    run_kind        VARCHAR(16)    NOT NULL
+        CONSTRAINT replay_insight_reports_run_kind_check CHECK (run_kind IN ('live', 'replay', 'backfill')),
+    PRIMARY KEY (replay_run_id, id),
+    UNIQUE (replay_run_id, ticker, as_of)
+);
+
+-- insight_runs' columns, keyed by run; report_id references the run's own
+-- replay.insight_reports row.
+CREATE TABLE IF NOT EXISTS replay.insight_runs (
+    replay_run_id  TEXT         NOT NULL,
+    id             UUID         NOT NULL DEFAULT gen_random_uuid(),
+    ticker         VARCHAR(10)  NOT NULL,
+    status         VARCHAR(16)  NOT NULL DEFAULT 'queued'
+        CONSTRAINT replay_insight_runs_status_check CHECK (status IN ('queued', 'running', 'done', 'failed')),
+    trigger        VARCHAR(16)  NOT NULL DEFAULT 'on_demand'
+        CONSTRAINT replay_insight_runs_trigger_check CHECK (trigger IN ('on_demand', 'scheduled', 'local_dev', 'manual_batch',
+                           'cache_hit', 'replay_refresh')),
+    started_at     TIMESTAMPTZ,
+    finished_at    TIMESTAMPTZ,
+    error          TEXT,
+    report_id      UUID,
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (replay_run_id, id),
+    FOREIGN KEY (replay_run_id, report_id) REFERENCES replay.insight_reports (replay_run_id, id)
+);
+
+-- insight_reports_history's columns, keyed by run; the id is this table's
+-- own and insight_run_id references the run's own replay.insight_runs row.
+CREATE TABLE IF NOT EXISTS replay.insight_reports_history (
+    replay_run_id   TEXT           NOT NULL,
+    id              BIGINT GENERATED BY DEFAULT AS IDENTITY,
+    insight_run_id  UUID,
+    ticker          VARCHAR(10)    NOT NULL,
+    as_of           TIMESTAMPTZ    NOT NULL,
+    report          JSONB          NOT NULL,
+    model_versions  JSONB,
+    cost_usd        NUMERIC(10,4),
+    per_role_cost   JSONB,
+    latency_ms      INTEGER,
+    written_at      TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    run_kind        VARCHAR(20)    NOT NULL,
+    triggered_by    VARCHAR(64),
+    notes           TEXT,
+    PRIMARY KEY (replay_run_id, id),
+    UNIQUE (replay_run_id, ticker, as_of, written_at),
+    FOREIGN KEY (replay_run_id, insight_run_id) REFERENCES replay.insight_runs (replay_run_id, id)
 );

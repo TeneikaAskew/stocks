@@ -332,13 +332,14 @@ import sqlite3  # noqa: E402
 
 from tests.gcp.test_premarket_filter_callers import _sql_param  # noqa: E402
 
-# gcp/schema.sql as FEAT-SIGNAL-001 misprint-aware consumers r3 leaves it (sha256
-# of the file's bytes; it was
-# 4467b253db2db684c9ecf5d3364aee4f9c123a3d33ebc989c86431bd74c99967 before r3
+# gcp/schema.sql as FEAT-REPLAY-001 leaves it (sha256 of the file's bytes; it was
+# fda449616eb7f4abe5ce4cded64fb138a121af906d8b33a95d92de3e1d719e82 before the
+# replay store's schema replay and the current-schema scope of the strat_class
+# migration, 4467b253db2db684c9ecf5d3364aee4f9c123a3d33ebc989c86431bd74c99967 before r3
 # added misprint_rule and misprints_ignored to the two premarket_analysis tables,
 # and b017fbd2fadb5dbfd39b20953451c5a90f46720c4c860c3ae9b00e66afcba55f before #2001
 # added the bar flag columns). A schema change moves this pin on purpose.
-SCHEMA_SHA256 = "fda449616eb7f4abe5ce4cded64fb138a121af906d8b33a95d92de3e1d719e82"
+SCHEMA_SHA256 = "b6c18988f5dd183777ee8a694b51c2c0cf9c6b4c2fc430b38cd4c7a433e81f35"
 
 # What an earlier run left in the session's market_data_daily row.
 STORED = {"pre_high": 660.398, "pre_low": 649.62, "pre_range_atr": 0.9876, "pre_vwap": 655.0,
