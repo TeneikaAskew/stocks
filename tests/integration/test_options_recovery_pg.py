@@ -6,6 +6,8 @@ Run against an ephemeral Postgres loaded with `gcp/schema.sql`; see
 from __future__ import annotations
 
 import json
+import logging
+import traceback
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -196,12 +198,13 @@ def test_plan_write_set_computes_every_table_in_one_open_transaction(recovery_db
             "SELECT vanna, charm, n_contracts FROM etf_options_daily_greeks")).one()
         assert greeks.n_contracts > 0
         # As the nightly builder computes them, whatever the date's own rate.
-        nightly = compute_daily_greeks_frame(
-            recovery.OpenConnectionEngine(conn), "SPY",
-            SOURCE_DATE.isoformat(), SOURCE_DATE.isoformat()).iloc[0]
-        # Not to the last bit: its sums follow the order the rows are stored in.
-        assert (greeks.vanna, greeks.charm) == pytest.approx(
-            (nightly["vanna"], nightly["charm"]), rel=1e-12)
+        # It takes the first of equal deltas as the spot, so it has to read
+        # the rows in the order the recovery did.
+        with recovery._source_in_key_order(conn, SCOPE):
+            nightly = compute_daily_greeks_frame(
+                recovery.OpenConnectionEngine(conn), "SPY",
+                SOURCE_DATE.isoformat(), SOURCE_DATE.isoformat()).iloc[0]
+        assert (greeks.vanna, greeks.charm) == (nightly["vanna"], nightly["charm"])
 
         for tw in plan:
             assert len(recovery.scope_keys(conn, tw)) == written[tw.table]
@@ -235,9 +238,6 @@ def test_rewrite_replaces_partial_rows_and_stamps_their_computation(recovery_db,
     seed("gamma_levels_eod", [
         {"ticker": "SPY", "snapshot_date": day, "level_kind": "king",
          "level_strike": 1.0} for day in (date(2026, 10, 7), SOURCE_DATE)])
-    seed("gamma_levels_eod", [
-        {"ticker": "SPY", "snapshot_date": SOURCE_DATE,
-         "level_kind": "unavailable", "level_strike": 665.0}])
     seed("strat_features_4h", [
         {"ticker": "SPY", "ts": "2026-10-09T12:00:00+00:00",
          "bar_date": DEPENDENT_DATE, "computed_at": long_ago}])
@@ -251,10 +251,6 @@ def test_rewrite_replaces_partial_rows_and_stamps_their_computation(recovery_db,
             "SELECT snapshot_date FROM gamma_levels_eod WHERE level_strike = 1.0"
         )).scalars().all()
         assert stale == [date(2026, 10, 7)]  # outside the scope: kept
-        # A marker is not one of the builder's levels: also kept.
-        assert conn.execute(sqlalchemy.text(
-            "SELECT count(*) FROM gamma_levels_eod "
-            "WHERE level_kind = 'unavailable'")).scalar_one() == 1
         for table in ("daily_vex", "strat_features_4h"):
             assert conn.execute(sqlalchemy.text(
                 f"SELECT min(computed_at) > '2020-01-02' FROM {table}")).scalar_one(), table
@@ -263,6 +259,27 @@ def test_rewrite_replaces_partial_rows_and_stamps_their_computation(recovery_db,
         assert conn.execute(sqlalchemy.text(
             "SELECT count(*) FROM daily_vex WHERE total_vex = -1.0")).scalar_one() == 0
         transaction.rollback()
+
+
+def _seed_marker(seed) -> None:
+    seed("gamma_levels_eod", [
+        {"ticker": "SPY", "snapshot_date": SOURCE_DATE,
+         "level_kind": "unavailable", "level_strike": 665.0}])
+
+
+def test_gamma_level_writer_keeps_a_marker(recovery_db, seed):
+    _seed_marker(seed)
+
+    with recovery_db.connect() as conn:
+        transaction = conn.begin()
+        for tw in _plan(conn)[:2]:
+            tw.writer(conn)
+        kinds = conn.execute(sqlalchemy.text(
+            "SELECT level_kind FROM gamma_levels_eod WHERE snapshot_date = :d"),
+            {"d": SOURCE_DATE}).scalars().all()
+        transaction.rollback()
+
+    assert kinds.count("unavailable") == 1 and len(kinds) > 1
 
 
 def test_stored_source_rows_hash_as_the_capture_does(recovery_db):
@@ -465,13 +482,14 @@ def test_committed_run_writes_every_table_and_ledger(recovery_db):
     assert row["published_at"] is None
     assert row["computed_at"] == COMPUTED_AT
     assert row["captured_at"] == _captures("SPY")[0].captured_at
-    assert row["partition_content_sha256"] == result.partition_content_sha256
+    assert result.partition_content_sha256 == {
+        "SPY": row["partition_content_sha256"]}
     assert row["manifest_sha256"] == result.manifest_sha256
 
     # The stored rows alone reproduce both hashes and name every live row.
     assert manifest_sha256(manifest) == result.manifest_sha256
-    assert partition_content_sha256(
-        e["content_sha256_after"] for e in manifest) == result.partition_content_sha256
+    assert partition_content_sha256(e["content_sha256_after"] for e in manifest) == (
+        row["partition_content_sha256"])
     assert {(e["table_name"], e["pk_json"]): e["content_sha256_after"]
             for e in manifest} == {
         (table, pk): content for table, rows in live.items()
@@ -495,10 +513,19 @@ def test_two_ticker_run_writes_one_ledger_row_per_ticker(recovery_db):
 
     with recovery_db.connect() as other:
         rows = other.execute(sqlalchemy.text(
-            "SELECT ticker, run_id, manifest_sha256 "
+            "SELECT ticker, run_id, manifest_sha256, partition_content_sha256 "
             "FROM options_partition_revisions ORDER BY 1")).all()
+    # The manifest is the run's; the partition hash covers its own ticker only,
+    # the dependent session's features included.
+    own = {ticker: partition_content_sha256(
+        e["content_sha256_after"] for e in result.manifest
+        if json.loads(e["pk_json"])[0] == ["ticker", ticker])
+        for ticker in ("IWM", "SPY")}
+    assert own["IWM"] != own["SPY"]
+    assert result.partition_content_sha256 == own
     assert [tuple(r) for r in rows] == [
-        (ticker, result.run_id, result.manifest_sha256) for ticker in ("IWM", "SPY")]
+        (ticker, result.run_id, result.manifest_sha256, own[ticker])
+        for ticker in ("IWM", "SPY")]
     bodies = {c.ticker: c.body_sha256 for c in _captures("SPY", "IWM")}
     for entry in result.manifest:
         ticker = json.loads(entry["pk_json"])[0][1]
@@ -620,31 +647,108 @@ def test_row_added_outside_the_scope_during_the_writes_refuses(
     assert after["etf_options_snapshots"] == after["options_partition_revisions"] == []
 
 
-def test_stale_eod_contracts_are_deleted_and_other_rows_kept(recovery_db, seed):
+def test_stale_eod_contracts_are_deleted(recovery_db):
     _insert_contract(recovery_db, 1.0)
-    _insert_contract(recovery_db, 2.0, session="REALTIME", ts="2026-10-08T15:00:00Z")
-    seed("gamma_levels_eod", [
-        {"ticker": "SPY", "snapshot_date": SOURCE_DATE,
-         "level_kind": "unavailable", "level_strike": 665.0}])
 
     result = _run(recovery_db)
 
     with recovery_db.connect() as other:
-        kept = other.execute(sqlalchemy.text(
-            "SELECT market_session, count(*), min(strike) "
-            "FROM etf_options_snapshots GROUP BY 1 ORDER BY 1")).all()
-    assert [tuple(r) for r in kept] == [("EOD", 8, 665.0), ("REALTIME", 1, 2.0)]
-    snapshots = _entries(result, "etf_options_snapshots")
-    (deleted,) = [e for e in snapshots.values() if e["disposition"] == "deleted"]
+        assert _counts(other)["etf_options_snapshots"] == 8
+    (deleted,) = [e for e in result.manifest if e["disposition"] == "deleted"]
+    assert deleted["table_name"] == "etf_options_snapshots"
     assert '["strike",1.0]' in deleted["pk_json"]
     assert deleted["content_sha256_before"] and deleted["content_sha256_after"] is None
-    for entries, key in ((snapshots, '["strike",2.0]'),
-                         (_entries(result, "gamma_levels_eod"), '"unavailable"')):
-        (entry,) = [e for pk, e in entries.items() if key in pk]
-        assert entry["disposition"] == "no_op"
-        assert entry["content_sha256_before"] == entry["content_sha256_after"]
     # The deletion is part of the recorded run, so a retry is still a no-op.
     assert _run(recovery_db).rows_written == {}
+
+
+def test_realtime_and_other_source_rows_of_the_date_are_not_in_the_scope(
+        recovery_db):
+    _insert_contract(recovery_db, 2.0, session="REALTIME", ts="2026-10-08T15:00:00Z")
+    _insert_contract(recovery_db, 3.0, ts="2026-10-08T15:00:00Z")
+    _execute(recovery_db, "UPDATE etf_options_snapshots "
+                          "SET data_source = 'yahooquery' WHERE strike = 3")
+    others = _stored(recovery_db)["etf_options_snapshots"]
+    with recovery_db.connect() as conn:
+        assert recovery.unrelated_row_counts(
+            conn, SCOPE)["etf_options_snapshots"] == 2
+
+    result = _run(recovery_db)
+
+    assert result.committed is True
+    stored = _stored(recovery_db)["etf_options_snapshots"]
+    assert len(stored) == 10 and set(others) < set(stored)
+    assert len(_entries(result, "etf_options_snapshots")) == 8
+
+
+def test_a_row_of_another_source_on_a_captured_key_refuses(recovery_db):
+    """The upsert would take that row over, so it counts as an unrelated row."""
+    _insert_contract(recovery_db, 665.0)
+    _execute(recovery_db,
+             "UPDATE etf_options_snapshots SET data_source = 'yahooquery'")
+    untouched = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db)
+
+    assert refused.value.reason == "unrelated_rows_changed"
+    assert _stored(recovery_db) == untouched
+
+
+def test_missing_gamma_context_refuses_with_zero_writes(recovery_db, seed):
+    """The feature builder takes the date's context from its first level row,
+    here the marker, which carries none."""
+    _seed_marker(seed)
+    untouched = _stored(recovery_db)
+
+    with pytest.raises(recovery.Refusal) as refused:
+        _run(recovery_db)
+
+    assert refused.value.reason == "missing_gamma_context"
+    assert _stored(recovery_db) == untouched
+
+
+def test_manifest_records_a_changed_row_and_a_level_that_moved(recovery_db, seed):
+    seed("daily_vex", [{"ticker": "SPY", "snapshot_date": SOURCE_DATE,
+                        "total_vex": -1.0}])
+    seed("gamma_levels_eod", [
+        {"ticker": "SPY", "snapshot_date": SOURCE_DATE, "level_kind": "king",
+         "level_strike": 1.0}])
+    with recovery_db.connect() as conn:
+        plan = {tw.table: tw for tw in _plan(conn)}
+        before = {table: recovery.scope_hashes(conn, plan[table])
+                  for table in ("daily_vex", "gamma_levels_eod")}
+
+    result = _run(recovery_db)
+
+    (vex,) = _entries(result, "daily_vex").values()
+    assert vex["disposition"] == "rewritten"
+    assert vex["content_sha256_before"] == before["daily_vex"][vex["pk_json"]]
+    assert vex["content_sha256_after"] not in (None, vex["content_sha256_before"])
+    ((moved, old_hash),) = before["gamma_levels_eod"].items()
+    level = _entries(result, "gamma_levels_eod")[moved]
+    assert (level["disposition"], level["content_sha256_before"],
+            level["content_sha256_after"]) == ("deleted", old_hash, None)
+
+
+def test_database_error_carries_no_vendor_text(recovery_db, caplog):
+    sentinel = "V3ndorS3ntinel" * 5  # longer than contract_symbol holds
+    captures = [_altered_capture(
+        lambda records: records[0].update(contractID=sentinel))]
+    untouched = _stored(recovery_db)
+
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(recovery.Refusal) as refused:
+            _run(recovery_db, captures=captures)
+
+    error = refused.value
+    assert (error.reason, error.sqlstate) == ("database_error", "22001")
+    assert str(error) == "database_error (SQLSTATE 22001)"
+    assert error.__cause__ is None and error.__context__ is None
+    shown = "".join(traceback.format_exception(error)) + caplog.text + "".join(
+        repr(record.__dict__) for record in caplog.records)
+    assert "V3ndorS3ntinel" not in shown
+    assert _stored(recovery_db) == untouched
 
 
 def test_retry_with_equal_content_is_a_no_op_with_zero_writes(recovery_db):
@@ -671,46 +775,56 @@ def _uneven(records: list[dict]) -> None:
 
 def test_computed_rows_do_not_depend_on_the_order_the_source_is_stored_in(
         recovery_db):
-    captures = [_altered_capture(_uneven)]
-    first = _run(recovery_db, captures=captures)
-    computed = [_entries(first, table) for table in DAILY_TABLES]
+    (frame,) = recovery.validate_captures([_altered_capture(_uneven)])
+    computed = []
 
-    for order in ("strike DESC, option_type", "option_type, strike",
-                  "implied_volatility DESC"):
-        with recovery_db.begin() as other:
-            # An update moves the row, so this stores them in the order given.
-            for row_id in other.execute(sqlalchemy.text(
-                    f"SELECT id FROM etf_options_snapshots ORDER BY {order}"
-                    )).scalars().all():
-                other.execute(sqlalchemy.text(
-                    "UPDATE etf_options_snapshots SET inserted_at = now() "
-                    "WHERE id = :id"), {"id": row_id})
+    for order in (["strike", "option_type"], ["option_type", "strike"],
+                  ["implied_volatility"]):
+        with recovery_db.connect() as conn:
+            transaction = conn.begin()
+            upsert_dataframe_on(
+                conn, frame.sort_values(order, ascending=False),
+                "etf_options_snapshots",
+                list(recovery._KEY_COLS["etf_options_snapshots"]))
+            features, greeks = _plan(conn)[3:5]
+            for tw in (features, greeks):
+                assert tw.writer(conn) == 1
+            computed.append([recovery.scope_hashes(conn, tw)
+                             for tw in (features, greeks)])
+            # The builders' stand-in is gone.
+            assert conn.execute(sqlalchemy.text(
+                "SELECT count(*) FROM pg_class "
+                "WHERE relname = 'etf_options_snapshots'")).scalar_one() == 1
+            transaction.rollback()
 
-        retry = _run(recovery_db, captures=captures)
-
-        assert retry.rows_written == {}
-        assert [_entries(retry, table) for table in DAILY_TABLES] == computed
-
-    with recovery_db.connect() as other:  # the builders' stand-in is gone
-        assert other.execute(sqlalchemy.text(
-            "SELECT count(*) FROM pg_class "
-            "WHERE relname = 'etf_options_snapshots'")).scalar_one() == 1
+    assert computed[0] == computed[1] == computed[2]
 
 
-def test_retry_with_changed_content_refuses_with_zero_mutations(
-        recovery_db, monkeypatch):
-    """The header names the capture's hash, so other bytes are another run: the
-    same run changes content only when what it computes does."""
-    _run(recovery_db)
+def test_retry_is_a_no_op_after_later_market_data_arrives(recovery_db, seed):
+    """The features read bars and terciles past the scope's dates, so what a
+    rerun would compute moves with the market; the recorded rows do not."""
+    first = _run(recovery_db)
+    minutes = eastern_index_to_utc(
+        pd.date_range("2026-10-12 09:30", periods=60, freq="min"))
+    seed("market_data_intraday", [
+        {"ticker": "SPY", "interval": "1min", "ts": ts.to_pydatetime(),
+         "open": 700.0, "high": 701.0, "low": 699.0, "close": 700.5,
+         "volume": 10_000, "data_source": "alphavantage"} for ts in minutes])
+    later = [DEPENDENT_DATE + timedelta(days=n) for n in range(1, 16)]
+    seed("gamma_levels_eod", [
+        {"ticker": "SPY", "snapshot_date": day, "level_kind": "king",
+         "level_strike": 660.0, "total_gex": 9e12, "spot_estimate": 660.0,
+         "regime": "positive_gamma"} for day in later])
+    seed("daily_vex", [
+        {"ticker": "SPY", "snapshot_date": day, "total_vex": 9e12}
+        for day in later])
+    _insert_contract(recovery_db, 2.0, session="REALTIME", ts="2026-10-08T15:00:00Z")
     stored = _stored(recovery_db)
-    (altered,) = recovery.validate_captures(
-        [_altered_capture(lambda records: records[0].update(volume="999"))])
-    monkeypatch.setattr(recovery, "validate_captures", lambda captures: [altered])
 
-    with pytest.raises(recovery.Refusal) as refused:
-        _run(recovery_db)
+    second = _run(recovery_db)
 
-    assert refused.value.reason == "content_changed_on_retry"
+    assert (second.committed, second.rows_written) == (False, {})
+    assert second.manifest == first.manifest
     assert _stored(recovery_db) == stored
 
 
@@ -719,8 +833,11 @@ def test_retry_with_changed_content_refuses_with_zero_mutations(
     "DELETE FROM strat_features_4h",
     "DELETE FROM options_recovery_manifest WHERE table_name = 'daily_vex'",
     "UPDATE options_partition_revisions SET manifest_sha256 = repeat('0', 64)",
-], ids=["later_writer", "row_removed", "manifest_gap", "ledger_tampered"])
-def test_retry_never_rewrites_what_changed_since_the_run(recovery_db, mutation):
+    "UPDATE options_partition_revisions "
+    "SET partition_content_sha256 = repeat('0', 64)",
+], ids=["later_writer", "row_removed", "manifest_gap", "manifest_hash",
+        "partition_hash"])
+def test_retry_with_changed_content_refuses_with_zero_mutations(recovery_db, mutation):
     """Writing over a later writer's rows is a new run, not a retry."""
     _run(recovery_db)
     _execute(recovery_db, mutation)

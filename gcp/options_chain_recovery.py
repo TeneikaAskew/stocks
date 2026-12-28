@@ -27,6 +27,7 @@ import json
 import logging
 import math
 import os
+import re
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
@@ -116,7 +117,8 @@ MODEL_RULES = {
        for label, _ in TF_LIST},
 }
 
-#: The stored rows a capture replaces: the date's REALTIME rows are not its own.
+#: The stored rows a capture replaces. The date's REALTIME rows, and those of
+#: another source, are not its own.
 _EOD_PARTITION = ("ticker = ANY(:tickers) AND snapshot_date = :d "
                   "AND data_source = 'alphavantage' AND market_session = 'EOD'")
 
@@ -133,13 +135,17 @@ _BAR_LOOKBACK = timedelta(days=45)
 class Refusal(Exception):
     """The run will not go on; ``reason`` says why, with no vendor text.
 
-    ``sides`` is the ``lib.gamma.SIDES_*`` value of an ``incomplete_chain``.
+    ``sides`` is the ``lib.gamma.SIDES_*`` value of an ``incomplete_chain``,
+    ``sqlstate`` the code of a ``database_error`` when the server gave one.
     """
 
-    def __init__(self, reason: str, *, sides: str | None = None):
-        super().__init__(reason)
+    def __init__(self, reason: str, *, sides: str | None = None,
+                 sqlstate: str | None = None):
+        super().__init__(
+            reason if sqlstate is None else f"{reason} (SQLSTATE {sqlstate})")
         self.reason = reason
         self.sides = sides
+        self.sqlstate = sqlstate
 
 
 class ScopeChangedError(Refusal):
@@ -449,11 +455,16 @@ def _upsert_known_columns(conn: Connection, frame: pd.DataFrame,
     return upsert_dataframe_on(conn, frame, table, list(_KEY_COLS[table]))
 
 
-def _partition(table: str, scope: RunScope) -> tuple[str, date]:
-    """The table's date column and the scope's date in it."""
+def _partition(table: str, scope: RunScope) -> tuple[str, dict]:
+    """The condition that selects the scope's rows of the table, and its
+    parameters."""
+    params = {"tickers": list(scope.tickers), "d": scope.source_date}
+    if table == "etf_options_snapshots":
+        return _EOD_PARTITION, params
     if table.startswith("strat_features_"):
-        return "bar_date", scope.dependent_date
-    return "snapshot_date", scope.source_date
+        return ("ticker = ANY(:tickers) AND bar_date = :d",
+                {**params, "d": scope.dependent_date})
+    return "ticker = ANY(:tickers) AND snapshot_date = :d", params
 
 
 def _frames_by_ticker(scope: RunScope,
@@ -490,8 +501,7 @@ def _write_snapshots(conn: Connection, scope: RunScope,
                 for row in chain[list(key)].to_dict("records")}
     stored = conn.execute(
         sqlalchemy.text(
-            f"SELECT id, {', '.join(key)} FROM {table} "
-            f"WHERE {_EOD_PARTITION}"),
+            f"SELECT id, {', '.join(key)} FROM {table} WHERE {_EOD_PARTITION}"),
         {"tickers": list(scope.tickers), "d": scope.source_date}).mappings()
     stale = [row["id"] for row in stored
              if _row_key(row, key, sqltypes) not in captured]
@@ -540,9 +550,10 @@ def _write_daily_vex(conn: Connection, scope: RunScope,
 def _source_in_key_order(conn: Connection, scope: RunScope) -> Iterator[None]:
     """Let the builders read the source partition in one order, always.
 
-    They add floats up, and pick between equal deltas, in the order the scan
-    returns the rows, which a rewrite of the same content changes: a retry
-    would compute other values. Until the block ends their unqualified
+    They take the first of equally near deltas in the order the scan returns
+    the rows: for the Greeks that contract's strike is the spot, so vanna and
+    charm can change sign with the order alone. In key order the dry run and
+    the commit compute the same rows. Until the block ends their unqualified
     ``etf_options_snapshots`` is a temporary copy stored in key order. After an
     exception the owner's rollback removes it.
     """
@@ -637,6 +648,8 @@ def _write_features(conn: Connection, scope: RunScope, tf_label: str,
         rows = rows[rows["bar_date"] == scope.dependent_date].reset_index()
         if rows.empty:
             raise Refusal("no_session_bars")
+        if rows["total_gex"].isna().any():
+            raise Refusal("missing_gamma_context")
         rows["ticker"] = ticker
         rows["computed_at"] = utc_now()
         written += _upsert_known_columns(conn, rows, f"strat_features_{tf_label}")
@@ -676,14 +689,14 @@ def plan_write_set(conn: Connection, scope: RunScope,
     }
     plan = []
     for table in WRITE_SET:
-        date_col, day = _partition(table, scope)
+        condition, params = _partition(table, scope)
         key = _KEY_COLS[table]
         plan.append(TableWrite(
             table=table,
             pk_cols=key,
-            scope_sql=(f"SELECT * FROM {table} WHERE ticker = ANY(:tickers) "
-                       f"AND {date_col} = :d ORDER BY {', '.join(key)}"),
-            scope_params={"tickers": list(scope.tickers), "d": day},
+            scope_sql=(f"SELECT * FROM {table} WHERE {condition} "
+                       f"ORDER BY {', '.join(key)}"),
+            scope_params=params,
             writer=writers[table]))
     return plan
 
@@ -717,14 +730,16 @@ def scope_keys(conn: Connection, tw: TableWrite) -> set[str]:
 
 
 def unrelated_row_counts(conn: Connection, scope: RunScope) -> dict[str, int]:
-    """Per table, the rows of the scope's tickers outside the scope's date."""
+    """Per table, the rows of the scope's tickers outside the scope."""
     counts = {}
     for table in WRITE_SET:
-        date_col, day = _partition(table, scope)
+        condition, params = _partition(table, scope)
+        # IS NOT TRUE: a row without a session or a source is outside too.
         counts[table] = conn.execute(
             sqlalchemy.text(f"SELECT count(*) FROM {table} "
-                            f"WHERE ticker = ANY(:tickers) AND {date_col} <> :d"),
-            {"tickers": list(scope.tickers), "d": day}).scalar_one()
+                            f"WHERE ticker = ANY(:tickers) "
+                            f"AND ({condition}) IS NOT TRUE"),
+            params).scalar_one()
     return counts
 
 
@@ -735,8 +750,10 @@ def unrelated_row_counts(conn: Connection, scope: RunScope) -> dict[str, int]:
 class RecoveryResult:
     """What a run computed, and whether it was committed.
 
-    ``rows_written`` is empty when the run was already recorded with this very
-    content. ``pre_write_backup`` maps each table to the sha256 of its archived
+    ``partition_content_sha256`` maps each ticker to the hash of its own rows,
+    the dependent session's included; ``manifest_sha256`` covers the run.
+    ``rows_written`` is empty when the run was already recorded and its rows
+    are still the stored ones. ``pre_write_backup`` maps each table to the sha256 of its archived
     rows, and is empty when the run was already recorded: the first
     invocation's backup stands.
     """
@@ -744,7 +761,7 @@ class RecoveryResult:
     run_id: str
     committed: bool
     manifest: list[dict]
-    partition_content_sha256: str
+    partition_content_sha256: dict[str, str]
     manifest_sha256: str
     rows_written: dict[str, int]
     pre_write_backup: dict[str, str]
@@ -810,6 +827,10 @@ def _validate_scope(conn: Connection, plan: Sequence[TableWrite],
     return before
 
 
+def _ticker_of(key: str) -> str:
+    return dict(json.loads(key))["ticker"]
+
+
 def _build_manifest(run_id: str, header: Mapping[str, Any],
                     before: _Hashes, after: _Hashes) -> list[dict]:
     """One entry per key that was or is stored, by table and key."""
@@ -820,7 +841,7 @@ def _build_manifest(run_id: str, header: Mapping[str, Any],
     for table in sorted(after):
         for key in sorted({*before[table], *after[table]}):
             old, new = before[table].get(key), after[table].get(key)
-            source = sources[dict(json.loads(key))["ticker"]]
+            source = sources[_ticker_of(key)]
             entries.append({
                 "run_id": run_id,
                 "table_name": table,
@@ -839,41 +860,44 @@ def _build_manifest(run_id: str, header: Mapping[str, Any],
     return entries
 
 
-def _stored_manifest(conn: Connection, run_id: str) -> list[dict]:
-    return [dict(row) for row in conn.execute(
-        sqlalchemy.text("SELECT * FROM options_recovery_manifest "
-                        "WHERE run_id = :r"), {"r": run_id}).mappings()]
+def _partition_sha256(scope: RunScope, hashes: _Hashes) -> dict[str, str]:
+    """Each ticker's hash over its rows of every write-set table."""
+    contents: dict[str, list[str]] = {ticker: [] for ticker in scope.tickers}
+    for rows in hashes.values():
+        for key, content in rows.items():
+            contents[_ticker_of(key)].append(content)
+    return {ticker: partition_content_sha256(c) for ticker, c in contents.items()}
 
 
-def _retry_manifest(conn: Connection, run_id: str, header: Mapping[str, Any],
-                    recorded: Mapping[str, tuple[str, str]], scope: RunScope,
-                    before: _Hashes, after: _Hashes) -> list[dict]:
-    """The recorded manifest, if this run has just recomputed it exactly.
+def _verify_recorded_run(conn: Connection, scope: RunScope, run_id: str,
+                         plan: Sequence[TableWrite],
+                         recorded: Mapping[str, tuple[str, str]],
+                         backup: Mapping[str, str]) -> RecoveryResult:
+    """The recorded run, if its rows are still exactly the stored ones.
 
-    ``after`` must be both what is recorded and what was already stored: a row
-    that anyone changed since the run is refused, never written over. The
-    dispositions are relative to the rows the first invocation found, so the
-    comparison takes its hashes of those rows.
+    Nothing is recomputed: the features read bars and terciles past the
+    scope's dates, so a rerun moves with later market data. A row that anyone
+    changed since the run is refused, never written over.
     """
-    stored = _stored_manifest(conn, run_id)
-    first_before: dict[str, dict[str, str]] = {table: {} for table in after}
-    for entry in stored:
-        if entry["content_sha256_before"] is not None:
-            first_before[entry["table_name"]][entry["pk_json"]] = (
-                entry["content_sha256_before"])
-    manifest = _build_manifest(run_id, header, first_before, after)
-    digests = (_partition_sha256(after), manifest_sha256(manifest))
-    if (before != after
-            or manifest_sha256(stored) != digests[1]
-            or recorded != dict.fromkeys(scope.tickers, digests)):
+    live = {tw.table: scope_hashes(conn, tw) for tw in plan}
+    manifest = sorted(
+        (dict(row) for row in conn.execute(
+            sqlalchemy.text("SELECT * FROM options_recovery_manifest "
+                            "WHERE run_id = :r"), {"r": run_id}).mappings()),
+        key=lambda entry: (entry["table_name"], entry["pk_json"]))
+    kept: dict[str, dict[str, str]] = {tw.table: {} for tw in plan}
+    for entry in manifest:
+        if entry["disposition"] != "deleted":
+            kept.setdefault(entry["table_name"], {})[entry["pk_json"]] = (
+                entry["content_sha256_after"])
+    partitions, digest = _partition_sha256(scope, live), manifest_sha256(manifest)
+    if live != kept or recorded != {
+            ticker: (partition, digest) for ticker, partition in partitions.items()}:
         raise Refusal("content_changed_on_retry")
-    return manifest
-
-
-def _partition_sha256(hashes: _Hashes) -> str:
-    """Over every row of the run's partitions, all tables and tickers."""
-    return partition_content_sha256(
-        content for rows in hashes.values() for content in rows.values())
+    return RecoveryResult(
+        run_id=run_id, committed=False, manifest=manifest,
+        partition_content_sha256=partitions, manifest_sha256=digest,
+        rows_written={}, pre_write_backup=dict(backup))
 
 
 def _record_run(conn: Connection, scope: RunScope,
@@ -894,7 +918,8 @@ def _record_run(conn: Connection, scope: RunScope,
             "captured_at": capture.captured_at,
             "computed_at": computed_at,
             "published_at": None,
-            "partition_content_sha256": result.partition_content_sha256,
+            "partition_content_sha256":
+                result.partition_content_sha256[capture.ticker],
             "manifest_sha256": result.manifest_sha256,
         }
         for capture in captures]))
@@ -913,6 +938,10 @@ def _recover_in_transaction(conn: Connection, *, scope: RunScope,
         conn.execute(
             sqlalchemy.text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
             {"k": f"options_recovery:{ticker}:{scope.source_date}"})
+    recorded = _recorded_revisions(conn, scope, run_id)
+    if recorded:
+        return _verify_recorded_run(conn, scope, run_id, plan, recorded, backup)
+
     before = _validate_scope(conn, plan, backup)
     unrelated = unrelated_row_counts(conn, scope)
     if after_validate is not None:
@@ -927,24 +956,27 @@ def _recover_in_transaction(conn: Connection, *, scope: RunScope,
     after = {tw.table: scope_hashes(conn, tw) for tw in plan}
     if unrelated_row_counts(conn, scope) != unrelated:
         raise Refusal("unrelated_rows_changed")
-    recorded = _recorded_revisions(conn, scope, run_id)
-    if recorded:
-        manifest = _retry_manifest(
-            conn, run_id, header, recorded, scope, before, after)
-        rows_written = {}
-    else:
-        manifest = _build_manifest(run_id, header, before, after)
+    manifest = _build_manifest(run_id, header, before, after)
     result = RecoveryResult(
         run_id=run_id,
         committed=False,
         manifest=manifest,
-        partition_content_sha256=_partition_sha256(after),
+        partition_content_sha256=_partition_sha256(scope, after),
         manifest_sha256=manifest_sha256(manifest),
         rows_written=rows_written,
         pre_write_backup=dict(backup))
-    if not recorded:
-        _record_run(conn, scope, captures, header, result, computed_at)
+    _record_run(conn, scope, captures, header, result, computed_at)
     return result
+
+
+def _sqlstate(exc: sqlalchemy.exc.StatementError) -> str | None:
+    """The server's error code, or None when the server gave none."""
+    detail = exc.orig.args[0] if exc.orig is not None and exc.orig.args else None
+    code = (detail.get("C") if isinstance(detail, dict)  # pg8000
+            else getattr(exc.orig, "pgcode", None))  # psycopg2
+    if isinstance(code, str) and re.fullmatch("[0-9A-Z]{5}", code):
+        return code
+    return None
 
 
 def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
@@ -956,9 +988,10 @@ def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
 
     The rows about to be replaced go to ``archive(blob_path, text)`` first.
     Without *commit* the same transaction runs and is rolled back. A run the
-    ledger already holds writes nothing: equal content returns
-    ``committed=False`` with no ``rows_written``, any other is a Refusal.
-    *after_validate* runs between the validation and the writes.
+    ledger already holds writes nothing: while its rows are the stored ones it
+    returns ``committed=False`` with no ``rows_written``, else it is a Refusal.
+    *after_validate* runs between the validation and the writes. A failed
+    statement is a ``database_error`` Refusal, without the driver's text.
     """
     inputs = _header_inputs(scope, captures)
     if inputs != {name: header[name] for name in inputs}:
@@ -966,24 +999,32 @@ def run_recovery(engine, *, scope: RunScope, captures: Sequence[SourceCapture],
     run_id = run_id_for(header)
     frames = validate_captures(captures)
     rates = validate_rates(scope.source_date)
-    with engine.connect() as conn:
-        plan = plan_write_set(conn, scope, frames, rates)
-        backup = _archive_pre_write(conn, scope, plan, run_id, archive)
-        transaction = conn.begin()
-        try:
-            result = _recover_in_transaction(
-                conn, scope=scope, captures=captures, header=header,
-                run_id=run_id, plan=plan, backup=backup,
-                after_validate=after_validate,
-                computed_at=as_utc_instant(clock()))
-            if commit and result.rows_written:
-                transaction.commit()
-                result = replace(result, committed=True)
-        finally:
-            if transaction.is_active:
-                # cleanup — a dry run or a no-op ends here, and an original
-                # error has already propagated
-                transaction.rollback()
+    database_error = None
+    try:
+        with engine.connect() as conn:
+            plan = plan_write_set(conn, scope, frames, rates)
+            backup = _archive_pre_write(conn, scope, plan, run_id, archive)
+            transaction = conn.begin()
+            try:
+                result = _recover_in_transaction(
+                    conn, scope=scope, captures=captures, header=header,
+                    run_id=run_id, plan=plan, backup=backup,
+                    after_validate=after_validate,
+                    computed_at=as_utc_instant(clock()))
+                if commit and result.rows_written:
+                    transaction.commit()
+                    result = replace(result, committed=True)
+            finally:
+                if transaction.is_active:
+                    # cleanup — a dry run or a no-op ends here, and an original
+                    # error has already propagated
+                    transaction.rollback()
+    except sqlalchemy.exc.StatementError as exc:
+        # Its text and parameters can hold vendor values.
+        database_error = Refusal("database_error", sqlstate=_sqlstate(exc))
+    if database_error is not None:
+        # Raised here, not in the handler, so not even __context__ keeps it.
+        raise database_error
     log.info("recovery: run %s committed=%s rows=%d", run_id, result.committed,
              sum(result.rows_written.values()))
     return result
