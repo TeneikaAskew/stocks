@@ -36,6 +36,9 @@ from lib.strat_levels import (
 from lib.signals import check_call_conditions, check_put_conditions
 from lib.strategies.calibration import resolve_rsi_bands
 from lib.config import load_config
+from gcp.replay_store import (
+    ReplayConfigError, ReplayRowMissing, ReplayWriteRefused, current_run, read_premarket,
+)
 
 # Configure logging for the Cloud Run Job. Without this, `logger.info()`
 # calls in this module (e.g. the persist_level_map success/failure log)
@@ -1016,6 +1019,40 @@ def _level_params_query(sql: str, params: dict):
     return database.query_to_dataframe_strict(sql, params)
 
 
+def _replay_read_kind() -> str:
+    """The replay.premarket read a brief under a replay run takes its session
+    premarket from (FEAT-REPLAY-001 Design 5): the late refresh's 09:20 read
+    with BRIEF_RUN_SLOT=late, the 08:20 refresh's otherwise."""
+    return 'refresh_0920' if _resolve_run_slot() == 'late' else 'refresh_0820'
+
+
+REPLAY_RUN_TICKERS_SQL = "SELECT tickers FROM replay.runs WHERE replay_run_id = :r"
+
+
+def _replay_brief_tickers(run_id: str) -> list[str]:
+    """The tickers a brief under a replay run builds (#2266, as the insight's
+    Choice 15): BRIEF_TICKERS when set, else the run's tickers from
+    replay.runs. A ticker outside the run, or a run that is not there,
+    raises ReplayConfigError, before any other read."""
+    from gcp import database  # noqa: PLC0415
+    frame = database.query_to_dataframe_strict(REPLAY_RUN_TICKERS_SQL, {'r': run_id})
+    if frame.empty:
+        raise ReplayConfigError(f"replay run {run_id!r} is not in replay.runs")
+    run_tickers = [str(t).strip().upper() for t in frame.iloc[0]['tickers']]
+    raw = os.environ.get("BRIEF_TICKERS")
+    if raw and raw.strip():
+        parts = [t.strip().upper() for t in raw.replace(',', ' ').replace(';', ' ').split()
+                 if t.strip()]
+        outside = [t for t in parts if t not in run_tickers]
+        if outside:
+            raise ReplayConfigError(
+                f"BRIEF_TICKERS names {', '.join(outside)}, outside replay run {run_id!r} "
+                f"({', '.join(run_tickers)})")
+        if parts:
+            return parts
+    return run_tickers
+
+
 def _strict_read(sql: str, params: dict):
     """gcp.database's strict reader: a failed query raises (CLAUDE.md 3.7),
     never an empty frame. The dry run's bars and cutoff reads go through it."""
@@ -1186,7 +1223,8 @@ def _premarket_from_bars(ticker: str, session_date: date, prior: dict, level_par
 
 def generate_premarket_brief(cfg=None, data_dir: str = None, *,
                              no_persist: bool = False,
-                             premarket_from_bars: bool = False) -> dict:
+                             premarket_from_bars: bool = False,
+                             tickers: Optional[list] = None) -> dict:
     """Generate pre-market brief for all tickers.
 
     Returns a dict with per-ticker analysis and economic events.
@@ -1211,6 +1249,13 @@ def generate_premarket_brief(cfg=None, data_dir: str = None, *,
     bars up to the original brief's cutoff (_premarket_from_bars) and uses
     it in place of the stored pre_* values, in memory. A failed read there
     raises out of this function.
+
+    Under a replay run (REPLAY_RUN_ID, FEAT-REPLAY-001 Design 5) the session
+    premarket is the run's replay.premarket row (gcp.replay_store
+    .read_premarket; a missing row raises ReplayRowMissing), the null-close
+    cleanup does not run, the levels go to replay.strat_levels, and a
+    ReplayWriteRefused or ReplayRowMissing is never caught here. `tickers`
+    (main's, from the run) replaces the BRIEF_TICKERS resolution.
     """
     if premarket_from_bars and not no_persist:
         raise ValueError("premarket_from_bars is a dry run's option: it needs no_persist")
@@ -1218,7 +1263,8 @@ def generate_premarket_brief(cfg=None, data_dir: str = None, *,
         cfg = load_config()
 
     data_dir = data_dir or cfg.market.data_dir
-    tickers = _resolve_brief_tickers(cfg.market.tickers)
+    tickers = list(tickers) if tickers is not None else _resolve_brief_tickers(cfg.market.tickers)
+    replay_run = current_run()
     signal_threshold = cfg.signal.premarket_signal_threshold
     building_threshold = cfg.signal.premarket_building_threshold
 
@@ -1284,6 +1330,9 @@ def generate_premarket_brief(cfg=None, data_dir: str = None, *,
             # these rows. Fire-and-forget — failure here is non-fatal.
             if no_persist:
                 print(f"[brief:{ticker}] null-close cleanup skipped (no-persist)",
+                      file=sys.stderr, flush=True)
+            elif replay_run is not None:
+                print(f"[brief:{ticker}] null-close cleanup skipped (replay run {replay_run})",
                       file=sys.stderr, flush=True)
             else:
                 _delete_null_close_rows(ticker, analysis_date)
@@ -1613,7 +1662,12 @@ def generate_premarket_brief(cfg=None, data_dir: str = None, *,
             # analysis_date, written by fetch-premarket-refresh at 08:20 ET),
             # read before the frame is cut to prior sessions. The prior
             # day's pre_* is never this session's (FEAT-STRAT-001).
-            session_premarket = premarket_snapshot_from_daily(df, analysis_date)
+            if replay_run is not None:
+                # A replay run: the run's own premarket read (FEAT-REPLAY-001).
+                session_premarket = read_premarket(
+                    _strict_read, replay_run, ticker, analysis_date, _replay_read_kind())
+            else:
+                session_premarket = premarket_snapshot_from_daily(df, analysis_date)
             stored_row = session_row_from_daily(df, analysis_date) if premarket_from_bars else None
             # Same as_of cutoff applied above for the strat block — keep
             # the level map honest on historical replays so PDH/PDL/PWH
@@ -1778,6 +1832,7 @@ def generate_premarket_brief(cfg=None, data_dir: str = None, *,
                             level_map, conn.connection,
                             source_data_as_of=_src_age,
                             today=_today_ref,
+                            replay_run_id=replay_run,
                         )
                         conn.connection.commit()
                     print(f"[brief:{ticker}] persisted {n} strat_levels rows "
@@ -1792,6 +1847,10 @@ def generate_premarket_brief(cfg=None, data_dir: str = None, *,
                       file=sys.stderr, flush=True)
                 d['status'] = 'STALE_DAILY_DATA'
                 d['playbook_error'] = f"strat_levels persist refused: {exc}"
+            except (ReplayWriteRefused, ReplayRowMissing):
+                # A replay run's refusal is the run's failure, never a
+                # PLAYBOOK_FAILED row (FEAT-REPLAY-001, CLAUDE.md 3.7).
+                raise
             except Exception as exc:
                 import traceback
                 print(f"[brief:{ticker}] strat_levels persist FAILED: {type(exc).__name__}: {exc}",
@@ -1821,7 +1880,7 @@ def generate_premarket_brief(cfg=None, data_dir: str = None, *,
                 d['playbook_error'] = (
                     f"strat_levels persist failed: {type(exc).__name__}: {exc}")
         except Exception as e:
-            if e is strict_read_failure:
+            if e is strict_read_failure or isinstance(e, (ReplayWriteRefused, ReplayRowMissing)):
                 raise
             import traceback
             print(f"[brief:{ticker}] playbook block FAILED: {type(e).__name__}: {e}",
@@ -4130,9 +4189,24 @@ def persist_to_cloud_sql(brief: dict, allow_update: bool = False,
         logger.warning("gcp.database not available -- skipping DB persist")
         return 0
 
+    # Under a replay run (FEAT-REPLAY-001) the rows go to schema replay,
+    # keyed by the run, and a database that is not configured is an error.
+    replay_run = current_run()
     if not is_cloud_sql_configured():
+        if replay_run is not None:
+            raise ReplayConfigError("a replay run's brief needs the database configured")
         logger.info("Cloud SQL not configured -- skipping DB persist")
         return 0
+    history_table = ('replay.premarket_analysis_history' if replay_run is not None
+                     else 'premarket_analysis_history')
+    canonical_table = 'replay.premarket_analysis' if replay_run is not None else 'premarket_analysis'
+    canonical_key = (['replay_run_id', 'analysis_date', 'ticker'] if replay_run is not None
+                     else ['analysis_date', 'ticker'])
+
+    def _keyed(frame: pd.DataFrame) -> pd.DataFrame:
+        if replay_run is not None:
+            frame.insert(0, 'replay_run_id', replay_run)
+        return frame
 
     # Honour the brief's resolved analysis_date (BRIEF_AS_OF) so
     # historical replays write to the correct date row, not today's.
@@ -4159,8 +4233,8 @@ def persist_to_cloud_sql(brief: dict, allow_update: bool = False,
         late slot's LATE_SLOT_APPLIED or LATE_SLOT_NOT_APPLIED text, put in
         front of the ticker's own stale or failed note when it has one."""
         history_rows = build_history_rows(brief, built, run_kind, triggered_by, late_note)
-        history_df = pd.DataFrame(history_rows)
-        n_hist = bulk_insert_dataframe(history_df, 'premarket_analysis_history')
+        history_df = _keyed(pd.DataFrame(history_rows))
+        n_hist = bulk_insert_dataframe(history_df, history_table)
         logger.info("Inserted %d rows into premarket_analysis_history (run_kind=%s)",
                     n_hist, run_kind)
         return n_hist
@@ -4257,9 +4331,9 @@ def persist_to_cloud_sql(brief: dict, allow_update: bool = False,
     # rows that do not exist yet (see the default path below).
     rows_to_write, skipped = plan_canonical_writes(canonical_rows, allow_update)
     if allow_update:
-        df = pd.DataFrame(rows_to_write)
-        n = upsert_dataframe(df, 'premarket_analysis', ['analysis_date', 'ticker'])
-        logger.info("UPSERTED %d rows to premarket_analysis (allow_update=True)", n)
+        df = _keyed(pd.DataFrame(rows_to_write))
+        n = upsert_dataframe(df, canonical_table, canonical_key)
+        logger.info("UPSERTED %d rows to %s (allow_update=True)", n, canonical_table)
         return n
 
     # Default path — INSERT only the rows that don't already exist.
@@ -4274,9 +4348,8 @@ def persist_to_cloud_sql(brief: dict, allow_update: bool = False,
     # existing live row is still protected: only --update / BRIEF_UPDATE
     # overwrite one, and that is the explicit operator path.
     if rows_to_write:
-        df = pd.DataFrame(rows_to_write)
-        n = upsert_dataframe(df, 'premarket_analysis',
-                             ['analysis_date', 'ticker'])
+        df = _keyed(pd.DataFrame(rows_to_write))
+        n = upsert_dataframe(df, canonical_table, canonical_key)
         logger.info("Inserted %d new rows to premarket_analysis", n)
     else:
         n = 0
@@ -4663,6 +4736,27 @@ def main(argv: Optional[list[str]] = None):
     )
     args = parser.parse_args(argv)
 
+    # A replay run (FEAT-REPLAY-001 Design 5): its refusals, before any
+    # read. A replay needs the session it replays; it never posts a stored
+    # row and never recomputes the premarket from the live bars.
+    try:
+        replay_run = current_run()
+    except ReplayConfigError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(2)
+    if replay_run is not None:
+        refused = None
+        if _as_of_override() is None:
+            refused = "no BRIEF_AS_OF (a replay run needs the session it replays)"
+        elif args.post_existing:
+            refused = "--post-existing"
+        elif _env_true('BRIEF_PREMARKET_FROM_BARS'):
+            refused = "BRIEF_PREMARKET_FROM_BARS=true"
+        if refused:
+            print(f"ERROR: REPLAY_RUN_ID={replay_run} cannot be combined with {refused}",
+                  file=sys.stderr)
+            sys.exit(2)
+
     # The dry run's refusals, before the configuration is loaded and before
     # any query: a run that asked both to write nothing and to overwrite, to
     # post a stored row, or to take the late slot's guarded overwrite would
@@ -4718,12 +4812,26 @@ def main(argv: Optional[list[str]] = None):
             print("ERROR: BRIEF_RUN_SLOT=late cannot be combined with --update "
                   "or BRIEF_UPDATE=true", file=sys.stderr)
             sys.exit(2)
-        if _as_of_override() is not None:
+        if replay_run is not None:
+            logger.info("BRIEF_RUN_SLOT=late under replay run %s: the session premarket is "
+                        "the run's refresh_0920 read; the late slot's flow does not run",
+                        replay_run)
+        elif _as_of_override() is not None:
             logger.info("BRIEF_RUN_SLOT=late has no effect on a BRIEF_AS_OF replay")
+
+    # The run's tickers (#2266), read before anything else the brief reads.
+    replay_tickers = None
+    if replay_run is not None:
+        try:
+            replay_tickers = _replay_brief_tickers(replay_run)
+        except ReplayConfigError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            sys.exit(2)
 
     allow_update, run_kind = _resolve_run_kind_and_update(args.update)
     triggered_by = (
-        os.environ.get('BRIEF_TRIGGERED_BY')
+        f'replay:{replay_run}' if replay_run is not None
+        else os.environ.get('BRIEF_TRIGGERED_BY')
         or ('cli' if sys.stdin.isatty() else 'cloud-run-job')
     )
 
@@ -4747,8 +4855,9 @@ def main(argv: Optional[list[str]] = None):
     # of this — premarket_analysis + premarket_analysis_history rows
     # are always written regardless of the Discord policy.
     post_to_discord_env = os.environ.get('BRIEF_POST_TO_DISCORD', '').lower()
-    if no_persist:
-        no_discord = True   # a dry run posts nothing, force-on included
+    if no_persist or replay_run is not None:
+        # A dry run and a replay run post nothing, force-on included.
+        no_discord = True
     elif post_to_discord_env == 'true':
         no_discord = False  # explicit force-on; wins over AS_OF auto-suppress
     else:
@@ -4786,13 +4895,19 @@ def main(argv: Optional[list[str]] = None):
     try:
         if no_persist:
             brief = generate_premarket_brief(cfg=cfg, data_dir=data_dir, no_persist=True,
-                                             premarket_from_bars=premarket_from_bars)
+                                             premarket_from_bars=premarket_from_bars,
+                                             tickers=replay_tickers)
         else:
-            brief = generate_premarket_brief(cfg=cfg, data_dir=data_dir)
+            brief = generate_premarket_brief(cfg=cfg, data_dir=data_dir, tickers=replay_tickers)
     except LevelParamsUnavailable as exc:
         # INTERNAL failure (CLAUDE.md 3.7): no premarket_analysis row is
         # written for any ticker; the job goes red.
         logger.error("premarket brief aborted: %s (%s)", exc.reason, exc)
+        sys.exit(1)
+    except (ReplayRowMissing, ReplayWriteRefused) as exc:
+        # A replay run's missing row or refused write: no row is written for
+        # any ticker and the run exits 1 (FEAT-REPLAY-001).
+        print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
         sys.exit(1)
     print(json.dumps(brief, indent=2, default=str))
 
@@ -4805,10 +4920,14 @@ def main(argv: Optional[list[str]] = None):
 
     # Persist to Cloud SQL — always writes history; current-table
     # write is conditional on allow_update + per-ticker existence.
-    n = persist_to_cloud_sql(
-        brief, allow_update=allow_update,
-        run_kind=run_kind, triggered_by=triggered_by,
-    )
+    try:
+        n = persist_to_cloud_sql(
+            brief, allow_update=allow_update,
+            run_kind=run_kind, triggered_by=triggered_by,
+        )
+    except (ReplayWriteRefused, ReplayConfigError) as exc:
+        print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
+        sys.exit(1)
     print(f"Persisted {n} rows to premarket_analysis "
           f"(history rows always written)")
 

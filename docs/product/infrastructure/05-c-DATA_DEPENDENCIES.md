@@ -347,7 +347,7 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 - [`gcp/fetchers/fetch_market_data.py`](../../../gcp/fetchers/fetch_market_data.py) — line [648](../../../gcp/fetchers/fetch_market_data.py#L648), [723](../../../gcp/fetchers/fetch_market_data.py#L723), [771](../../../gcp/fetchers/fetch_market_data.py#L771), [1181](../../../gcp/fetchers/fetch_market_data.py#L1181)
 - [`gcp/fetchers/fetch_premarket_refresh.py`](../../../gcp/fetchers/fetch_premarket_refresh.py) — line [408](../../../gcp/fetchers/fetch_premarket_refresh.py#L408)
 - [`gcp/migrate_to_gcp.py`](../../../gcp/migrate_to_gcp.py) — line [170](../../../gcp/migrate_to_gcp.py#L170), [588](../../../gcp/migrate_to_gcp.py#L588)
-- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [328](../../../gcp/premarket_brief.py#L328)
+- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [331](../../../gcp/premarket_brief.py#L331)
 - [`scripts/backfill_watchlist_data.py`](../../../scripts/backfill_watchlist_data.py) — line [235](../../../scripts/backfill_watchlist_data.py#L235)
 
 ### `market_data_intraday`
@@ -388,12 +388,12 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 - [`platform/api/routers/backtest.py`](../../../platform/api/routers/backtest.py) — line [900](../../../platform/api/routers/backtest.py#L900)
 
 ### `premarket_analysis`
-- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [4213](../../../gcp/premarket_brief.py#L4213), [4261](../../../gcp/premarket_brief.py#L4261), [4278](../../../gcp/premarket_brief.py#L4278)
+- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [4287](../../../gcp/premarket_brief.py#L4287), [4335](../../../gcp/premarket_brief.py#L4335), [4352](../../../gcp/premarket_brief.py#L4352)
 - [`gcp/premarket_playbook_resolver.py`](../../../gcp/premarket_playbook_resolver.py) — line [969](../../../gcp/premarket_playbook_resolver.py#L969)
 - [`gcp/signal_monitor.py`](../../../gcp/signal_monitor.py) — line [737](../../../gcp/signal_monitor.py#L737)
 
 ### `premarket_analysis_history`
-- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [4163](../../../gcp/premarket_brief.py#L4163)
+- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [4237](../../../gcp/premarket_brief.py#L4237)
 - [`scripts/backfill_history_tables.py`](../../../scripts/backfill_history_tables.py) — line [123](../../../scripts/backfill_history_tables.py#L123)
 
 ### `ranker_runs`
@@ -408,6 +408,7 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 ### `replay`
 - [`gcp/backfill_ticker.py`](../../../gcp/backfill_ticker.py) — line [299](../../../gcp/backfill_ticker.py#L299)
 - [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [59](../../../gcp/replay_full_pull.py#L59), [67](../../../gcp/replay_full_pull.py#L67), [75](../../../gcp/replay_full_pull.py#L75), [102](../../../gcp/replay_full_pull.py#L102), [106](../../../gcp/replay_full_pull.py#L106), [113](../../../gcp/replay_full_pull.py#L113), [124](../../../gcp/replay_full_pull.py#L124), [621](../../../gcp/replay_full_pull.py#L621) (+2 more)
+- [`lib/strat_levels.py`](../../../lib/strat_levels.py) — line [3678](../../../lib/strat_levels.py#L3678)
 
 ### `schema_apply_history`
 - [`gcp/apply_schema.py`](../../../gcp/apply_schema.py) — line [267](../../../gcp/apply_schema.py#L267), [485](../../../gcp/apply_schema.py#L485)
@@ -427,7 +428,7 @@ A "write" is `upsert_dataframe` / `bulk_copy_upsert` / `bulk_insert_dataframe`, 
 - _no writer found in gcp/, lib/, scripts/, platform/api_
 
 ### `strat_levels`
-- [`lib/strat_levels.py`](../../../lib/strat_levels.py) — line [3660](../../../lib/strat_levels.py#L3660)
+- [`lib/strat_levels.py`](../../../lib/strat_levels.py) — line [3665](../../../lib/strat_levels.py#L3665)
 
 ### `ticker_calibration`
 - [`scripts/calibrate_thresholds.py`](../../../scripts/calibrate_thresholds.py) — line [497](../../../scripts/calibrate_thresholds.py#L497)
@@ -543,7 +544,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`gcp/fetchers/fetch_news_sentiment.py`](../../../gcp/fetchers/fetch_news_sentiment.py) — line [164](../../../gcp/fetchers/fetch_news_sentiment.py#L164)
 - [`gcp/fetchers/fetch_premarket_refresh.py`](../../../gcp/fetchers/fetch_premarket_refresh.py) — line [91](../../../gcp/fetchers/fetch_premarket_refresh.py#L91), [116](../../../gcp/fetchers/fetch_premarket_refresh.py#L116)
 - [`gcp/fetchers/fetch_sec_filings.py`](../../../gcp/fetchers/fetch_sec_filings.py) — line [430](../../../gcp/fetchers/fetch_sec_filings.py#L430)
-- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [431](../../../gcp/premarket_brief.py#L431), [785](../../../gcp/premarket_brief.py#L785)
+- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [434](../../../gcp/premarket_brief.py#L434), [788](../../../gcp/premarket_brief.py#L788)
 - [`gcp/refresh_earnings_views.py`](../../../gcp/refresh_earnings_views.py) — line [165](../../../gcp/refresh_earnings_views.py#L165)
 - [`lib/agents/ranker/candidates.py`](../../../lib/agents/ranker/candidates.py) — line [91](../../../lib/agents/ranker/candidates.py#L91)
 - [`lib/agents/summarizers.py`](../../../lib/agents/summarizers.py) — line [1711](../../../lib/agents/summarizers.py#L1711)
@@ -596,7 +597,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`platform/api/routers/earnings.py`](../../../platform/api/routers/earnings.py) — line [125](../../../platform/api/routers/earnings.py#L125), [127](../../../platform/api/routers/earnings.py#L127)
 
 ### `economic_events`
-- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [863](../../../gcp/premarket_brief.py#L863)
+- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [866](../../../gcp/premarket_brief.py#L866)
 - [`gcp/research/magnitude_engine/mag_dataset.py`](../../../gcp/research/magnitude_engine/mag_dataset.py) — line [133](../../../gcp/research/magnitude_engine/mag_dataset.py#L133)
 - [`lib/agents/ranker/candidates.py`](../../../lib/agents/ranker/candidates.py) — line [198](../../../lib/agents/ranker/candidates.py#L198)
 - [`lib/agents/summarizers.py`](../../../lib/agents/summarizers.py) — line [1702](../../../lib/agents/summarizers.py#L1702)
@@ -614,7 +615,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`gcp/fetchers/fetch_av_historical_options.py`](../../../gcp/fetchers/fetch_av_historical_options.py) — line [137](../../../gcp/fetchers/fetch_av_historical_options.py#L137), [220](../../../gcp/fetchers/fetch_av_historical_options.py#L220)
 - [`gcp/migrate_to_gcp.py`](../../../gcp/migrate_to_gcp.py) — line [225](../../../gcp/migrate_to_gcp.py#L225)
 - [`gcp/options_retention_job.py`](../../../gcp/options_retention_job.py) — line [65](../../../gcp/options_retention_job.py#L65), [68](../../../gcp/options_retention_job.py#L68), [73](../../../gcp/options_retention_job.py#L73), [75](../../../gcp/options_retention_job.py#L75)
-- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [235](../../../gcp/premarket_brief.py#L235), [248](../../../gcp/premarket_brief.py#L248)
+- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [238](../../../gcp/premarket_brief.py#L238), [251](../../../gcp/premarket_brief.py#L251)
 - [`gcp/research/p2_build_gamma_levels.py`](../../../gcp/research/p2_build_gamma_levels.py) — line [127](../../../gcp/research/p2_build_gamma_levels.py#L127)
 - [`gcp/research/p7_build_multi_tf_features.py`](../../../gcp/research/p7_build_multi_tf_features.py) — line [163](../../../gcp/research/p7_build_multi_tf_features.py#L163)
 - [`gcp/research/strat_engine/breakout_meta_walk_forward.py`](../../../gcp/research/strat_engine/breakout_meta_walk_forward.py) — line [118](../../../gcp/research/strat_engine/breakout_meta_walk_forward.py#L118), [125](../../../gcp/research/strat_engine/breakout_meta_walk_forward.py#L125)
@@ -719,7 +720,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`gcp/fetchers/fetch_premarket_refresh.py`](../../../gcp/fetchers/fetch_premarket_refresh.py) — line [154](../../../gcp/fetchers/fetch_premarket_refresh.py#L154), [381](../../../gcp/fetchers/fetch_premarket_refresh.py#L381)
 - [`gcp/fetchers/fetch_watched_tickers.py`](../../../gcp/fetchers/fetch_watched_tickers.py) — line [153](../../../gcp/fetchers/fetch_watched_tickers.py#L153), [238](../../../gcp/fetchers/fetch_watched_tickers.py#L238), [291](../../../gcp/fetchers/fetch_watched_tickers.py#L291), [292](../../../gcp/fetchers/fetch_watched_tickers.py#L292)
 - [`gcp/migrate_to_gcp.py`](../../../gcp/migrate_to_gcp.py) — line [131](../../../gcp/migrate_to_gcp.py#L131)
-- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [427](../../../gcp/premarket_brief.py#L427), [432](../../../gcp/premarket_brief.py#L432), [786](../../../gcp/premarket_brief.py#L786), [3423](../../../gcp/premarket_brief.py#L3423)
+- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [430](../../../gcp/premarket_brief.py#L430), [435](../../../gcp/premarket_brief.py#L435), [789](../../../gcp/premarket_brief.py#L789), [3482](../../../gcp/premarket_brief.py#L3482)
 - [`gcp/premarket_playbook_resolver.py`](../../../gcp/premarket_playbook_resolver.py) — line [232](../../../gcp/premarket_playbook_resolver.py#L232)
 - [`gcp/refresh_earnings_views.py`](../../../gcp/refresh_earnings_views.py) — line [150](../../../gcp/refresh_earnings_views.py#L150)
 - [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [613](../../../gcp/replay_full_pull.py#L613)
@@ -758,7 +759,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 - [`gcp/fetchers/fetch_market_data.py`](../../../gcp/fetchers/fetch_market_data.py) — line [607](../../../gcp/fetchers/fetch_market_data.py#L607), [1398](../../../gcp/fetchers/fetch_market_data.py#L1398)
 - [`gcp/fetchers/intraday_bar_flags.py`](../../../gcp/fetchers/intraday_bar_flags.py) — line [60](../../../gcp/fetchers/intraday_bar_flags.py#L60)
 - [`gcp/historical_signals.py`](../../../gcp/historical_signals.py) — line [325](../../../gcp/historical_signals.py#L325)
-- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [1029](../../../gcp/premarket_brief.py#L1029)
+- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [1066](../../../gcp/premarket_brief.py#L1066)
 - [`gcp/premarket_playbook_resolver.py`](../../../gcp/premarket_playbook_resolver.py) — line [779](../../../gcp/premarket_playbook_resolver.py#L779)
 - [`gcp/research/strat_engine/breakout_meta_walk_forward.py`](../../../gcp/research/strat_engine/breakout_meta_walk_forward.py) — line [340](../../../gcp/research/strat_engine/breakout_meta_walk_forward.py#L340)
 - [`gcp/signal_monitor.py`](../../../gcp/signal_monitor.py) — line [2218](../../../gcp/signal_monitor.py#L2218)
@@ -828,7 +829,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 
 ### `premarket_analysis`
 - [`gcp/discord_interactions/main.py`](../../../gcp/discord_interactions/main.py) — line [357](../../../gcp/discord_interactions/main.py#L357)
-- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [3563](../../../gcp/premarket_brief.py#L3563), [4078](../../../gcp/premarket_brief.py#L4078), [4315](../../../gcp/premarket_brief.py#L4315)
+- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [3622](../../../gcp/premarket_brief.py#L3622), [4137](../../../gcp/premarket_brief.py#L4137), [4388](../../../gcp/premarket_brief.py#L4388)
 - [`gcp/premarket_playbook_resolver.py`](../../../gcp/premarket_playbook_resolver.py) — line [725](../../../gcp/premarket_playbook_resolver.py#L725), [1007](../../../gcp/premarket_playbook_resolver.py#L1007), [1123](../../../gcp/premarket_playbook_resolver.py#L1123)
 - [`lib/movement_statement.py`](../../../lib/movement_statement.py) — line [346](../../../lib/movement_statement.py#L346), [427](../../../lib/movement_statement.py#L427)
 - [`lib/strat_levels.py`](../../../lib/strat_levels.py) — line [3077](../../../lib/strat_levels.py#L3077)
@@ -855,6 +856,7 @@ A "read" is `SELECT`, `FROM`, `JOIN`, `query_to_dataframe`, `read_sql` or `row_e
 
 ### `replay`
 - [`gcp/insight_discord_push.py`](../../../gcp/insight_discord_push.py) — line [99](../../../gcp/insight_discord_push.py#L99)
+- [`gcp/premarket_brief.py`](../../../gcp/premarket_brief.py) — line [1029](../../../gcp/premarket_brief.py#L1029)
 - [`gcp/replay_full_pull.py`](../../../gcp/replay_full_pull.py) — line [57](../../../gcp/replay_full_pull.py#L57), [71](../../../gcp/replay_full_pull.py#L71), [89](../../../gcp/replay_full_pull.py#L89), [97](../../../gcp/replay_full_pull.py#L97)
 - [`gcp/replay_store.py`](../../../gcp/replay_store.py) — line [146](../../../gcp/replay_store.py#L146), [150](../../../gcp/replay_store.py#L150)
 - [`lib/strategies/brief_bias.py`](../../../lib/strategies/brief_bias.py) — line [85](../../../lib/strategies/brief_bias.py#L85)
@@ -992,7 +994,7 @@ Tables with two or more writing files. The risk in each case is the same shape: 
 | `news_sentiment` | 4 | `gcp/backfill_ticker.py`, `gcp/fetchers/fetch_news_sentiment.py`, `gcp/fetchers/fetch_rss_news.py`, `scripts/backfill_news_sentiment.py` |
 | `premarket_analysis` | 3 | `gcp/premarket_brief.py`, `gcp/premarket_playbook_resolver.py`, `gcp/signal_monitor.py` |
 | `premarket_analysis_history` | 2 | `gcp/premarket_brief.py`, `scripts/backfill_history_tables.py` |
-| `replay` | 2 | `gcp/backfill_ticker.py`, `gcp/replay_full_pull.py` |
+| `replay` | 3 | `gcp/backfill_ticker.py`, `gcp/replay_full_pull.py`, `lib/strat_levels.py` |
 | `signal_alerts` | 3 | `gcp/signal_monitor.py`, `gcp/signal_monitor_eod_resolver.py`, `scripts/replay_signal_monitor.py` |
 | `ticker_info` | 2 | `gcp/fetchers/fetch_watched_tickers.py`, `lib/ticker_info.py` |
 | `trades` | 4 | `gcp/migrate_to_gcp.py`, `gcp/signal_monitor.py`, `gcp/signal_monitor_eod_resolver.py`, `gcp/trade_logger.py` |
@@ -1107,7 +1109,7 @@ If the job stops, the listed readers lose fresh data from the tables it writes. 
 | `p2-build-gamma-levels` | `gcp/research/p2_build_gamma_levels.py` | — (Discord / GCS / no Cloud SQL write found) | — |
 | `param-sweep` | `scripts/run_param_sweep.py` | `exit_config_overrides`, `walk_forward_results` | — |
 | `phase6-playbook` | `scripts/analysis/phase6_playbook.py` | `playbook_cards` | `platform/api/routers/playbook.py`, `scripts/audit_data_freshness.py` |
-| `premarket-brief` | `gcp/premarket_brief.py` | `market_data_daily`, `premarket_analysis`, `premarket_analysis_history`, `strat_levels` | `gcp/backfill_ticker.py`, `gcp/build_intraday_gex.py`, `gcp/calibrate_level_params.py`, `gcp/discord_interactions/main.py`, `gcp/fetchers/backfill_daily_indicators.py`, `gcp/fetchers/compute_earnings_reactions.py`, `gcp/fetchers/export_intraday_bars.py`, `gcp/fetchers/fetch_premarket_refresh.py`, `gcp/fetchers/fetch_watched_tickers.py`, `gcp/migrate_to_gcp.py`, `gcp/premarket_playbook_resolver.py`, `gcp/refresh_earnings_views.py` (+24) |
+| `premarket-brief` | `gcp/premarket_brief.py` | `market_data_daily`, `premarket_analysis`, `premarket_analysis_history`, `replay`, `strat_levels` | `gcp/backfill_ticker.py`, `gcp/build_intraday_gex.py`, `gcp/calibrate_level_params.py`, `gcp/discord_interactions/main.py`, `gcp/fetchers/backfill_daily_indicators.py`, `gcp/fetchers/compute_earnings_reactions.py`, `gcp/fetchers/export_intraday_bars.py`, `gcp/fetchers/fetch_premarket_refresh.py`, `gcp/fetchers/fetch_watched_tickers.py`, `gcp/insight_discord_push.py`, `gcp/migrate_to_gcp.py`, `gcp/premarket_playbook_resolver.py` (+27) |
 | `premarket-playbook-resolver` | `gcp/premarket_playbook_resolver.py` | `premarket_analysis` | `gcp/discord_interactions/main.py`, `gcp/premarket_brief.py`, `lib/movement_statement.py`, `lib/strategies/brief_bias.py`, `platform/api/routers/dashboard.py`, `scripts/analysis/level_study/maps.py`, `scripts/audit_data_freshness.py`, `scripts/backfill_history_tables.py`, `scripts/validation/validate_brief_accuracy.py` |
 | `refresh-earnings-views` | `gcp/refresh_earnings_views.py` | `earnings_event_outcomes`, `earnings_ticker_lean`, `earnings_upcoming_with_history` | `platform/api/routers/earnings.py` |
 | `regime-combo` | `gcp/regime_combo_job.py` | `regime_combo_results` | — |
@@ -1315,6 +1317,7 @@ flowchart LR
     J_premarket_brief ==> T_market_data_daily
     J_premarket_brief ==> T_premarket_analysis
     J_premarket_brief ==> T_premarket_analysis_history
+    J_premarket_brief ==> T_replay
     J_premarket_brief ==> T_strat_levels
     J_premarket_playbook_resolver ==> T_premarket_analysis
     J_refresh_earnings_views ==> T_earnings_event_outcomes
@@ -1489,6 +1492,7 @@ flowchart LR
     T_market_data_daily --> J_premarket_brief
     T_market_data_intraday --> J_premarket_brief
     T_premarket_analysis --> J_premarket_brief
+    T_replay --> J_premarket_brief
     T_ticker_calibration --> J_premarket_brief
     T_ticker_level_params --> J_premarket_brief
     T_watchlists --> J_premarket_brief

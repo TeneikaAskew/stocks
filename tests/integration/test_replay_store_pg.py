@@ -128,3 +128,97 @@ def test_every_mirror_holds_the_live_columns(db_engine):
             extra = {c for c in mirror if c[0] in added}
             assert {c[0] for c in extra} == added, replay
             assert mirror - extra == base, replay
+
+
+# -- #2077 gap 3: one run's writes never touch another run's rows ----------------
+
+def _replay_rows(conn, table: str, run_id: str) -> list:
+    rows = conn.execute(sqlalchemy.text(
+        f'SELECT * FROM replay.{table} WHERE replay_run_id = :r ORDER BY 1, 2, 3'),
+        {'r': run_id}).mappings().all()
+    return [{k: (str(v) if v is not None else None) for k, v in dict(r).items()} for r in rows]
+
+
+def _brief_for(session, trigger):
+    return {
+        'analysis_date': session, 'llm_overview': None, 'llm_orb_explanation': None,
+        'tickers': {'SPY': {
+            'price': 754.37, 'rsi': 50.0, 'signal_status': 'NEUTRAL', 'strat_candle': '2U',
+            'strat_combo': '', 'playbook': f'CALLS above {trigger:.2f}',
+            'calls_trigger_name': 'PMK_H', 'calls_trigger_price': trigger,
+            'calls_stop_name': 'PMK_L', 'calls_stop_price': 747.96,
+            'puts_trigger_name': 'PMK_L', 'puts_trigger_price': 747.96,
+            'puts_stop_name': 'PMK_H', 'puts_stop_price': trigger,
+            'level_basis': {'premarket_status': 'ok',
+                            'premarket': {'date': str(session), 'fetched_at': '2026-11-16T13:20:58+00:00',
+                                          'pre_high': trigger, 'pre_low': 747.96}},
+        }}}
+
+
+def _level_map(session, price):
+    from lib.strat_levels import LevelMap, StratLevel
+
+    return LevelMap(ticker='SPY', as_of=f'{session}T13:30:00+00:00', current_price=price,
+                    levels=[StratLevel(name='PDH', price=price, timeframe='day', level_type='high')])
+
+
+def test_a_second_run_leaves_the_first_runs_brief_rows(db_engine, monkeypatch):
+    from datetime import date, datetime, timezone
+
+    from gcp import premarket_brief as pb
+    from gcp import replay_store
+    from lib.strat_levels import persist_level_map
+
+    session = date(2026, 11, 16)
+    monkeypatch.setenv('BRIEF_AS_OF', session.isoformat())
+    today = datetime(2026, 11, 16, 13, 30, tzinfo=timezone.utc)
+    runs = (f'r-one-{uuid.uuid4().hex[:6]}', f'r-two-{uuid.uuid4().hex[:6]}')
+    tables = ('premarket_analysis', 'premarket_analysis_history', 'strat_levels')
+
+    import gcp.database as database
+
+    def write(run_id, price):
+        # A run's connections are fenced for it: the engine is built inside
+        # the run, as the replay job builds it.
+        monkeypatch.setattr(database, '_engine', None)
+        with replay_store.run_context(run_id):
+            engine = database.get_engine()
+            try:
+                pb.persist_to_cloud_sql(_brief_for(session, price), allow_update=True,
+                                        run_kind='replay_refresh', triggered_by=f'replay:{run_id}')
+                raw = engine.raw_connection()
+                try:
+                    persist_level_map(_level_map(session, price), raw, source_data_as_of=today,
+                                      today=today, replay_run_id=run_id)
+                    raw.commit()
+                finally:
+                    raw.close()
+            finally:
+                engine.dispose()
+                monkeypatch.setattr(database, '_engine', None)
+
+    try:
+        write(runs[0], 752.90)
+        with db_engine.connect() as conn:
+            first = {t: _replay_rows(conn, t, runs[0]) for t in tables}
+        assert all(first[t] for t in tables), first
+        write(runs[1], 754.38)
+        write(runs[1], 755.00)
+        with db_engine.connect() as conn:
+            assert {t: _replay_rows(conn, t, runs[0]) for t in tables} == first
+            second = conn.execute(sqlalchemy.text(
+                'SELECT count(*), max(calls_trigger_price) FROM replay.premarket_analysis '
+                'WHERE replay_run_id = :r'), {'r': runs[1]}).one()
+            assert tuple(second) == (1, 755.0)
+            history = conn.execute(sqlalchemy.text(
+                'SELECT count(*) FROM replay.premarket_analysis_history WHERE replay_run_id = :r'),
+                {'r': runs[1]}).scalar()
+            assert history == 2
+            live = conn.execute(sqlalchemy.text(
+                "SELECT count(*) FROM premarket_analysis WHERE analysis_date = :d"),
+                {'d': session}).scalar()
+            assert live == 0
+    finally:
+        with db_engine.begin() as conn:
+            for run_id in runs:
+                _delete_run(conn, run_id)
