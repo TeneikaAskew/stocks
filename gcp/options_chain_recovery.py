@@ -8,7 +8,10 @@ The write half: ``validate_captures`` turns the captures into chain frames or
 refuses them, and ``plan_write_set`` lists one ``TableWrite`` per table of
 ``WRITE_SET``. Each writer runs the production builder's own computation on the
 one connection it is given and leaves the transaction to that connection's
-owner, so the write set persists or vanishes as a whole.
+owner, so the write set persists or vanishes as a whole. A rewritten snapshot row
+holds what the capture says and nothing else: a column the capture lacks becomes
+NULL, so the ``*_computed`` sidecar Greeks of a rewritten partition are dropped
+by design.
 
 The run: ``run_recovery`` archives the rows it is about to replace, then
 validates, writes and records the whole set in one transaction. Its ledger rows
@@ -76,6 +79,7 @@ from lib.features.flow_direction import compute_daily_greeks_frame
 from lib.gamma import SIDES_EMPTY, total_vex
 from lib.options_greeks import get_rate_and_yield
 from lib.options_revisions import (
+    HASH_EXCLUDED_COLUMNS,
     canonical_json,
     content_hash_for_row,
     manifest_sha256,
@@ -468,10 +472,13 @@ def _require_known_columns(conn: Connection, frame: pd.DataFrame,
         raise Refusal("unknown_column")
 
 
-def _upsert_known_columns(conn: Connection, frame: pd.DataFrame,
-                          table: str) -> int:
+def _upsert_known_columns(conn: Connection, frame: pd.DataFrame, table: str, *,
+                          update_cols: list[str] | None = None) -> int:
+    """Upsert the frame. An existing row takes *update_cols*, by default the
+    frame's own columns; one the frame lacks takes its column default."""
     _require_known_columns(conn, frame, table)
-    return upsert_dataframe_on(conn, frame, table, list(_KEY_COLS[table]))
+    return upsert_dataframe_on(
+        conn, frame, table, list(_KEY_COLS[table]), update_cols)
 
 
 def _partition(table: str, scope: RunScope) -> tuple[str, dict]:
@@ -519,7 +526,7 @@ def _gamma_levels(ticker: str, day: date, chain: pd.DataFrame) -> pd.DataFrame:
 def _write_snapshots(conn: Connection, scope: RunScope,
                      chains: Mapping[str, pd.DataFrame]) -> int:
     """Make the stored EOD partition equal the capture: a contract the capture
-    lacks is deleted."""
+    lacks is deleted, and a column it lacks is NULL."""
     table = "etf_options_snapshots"
     key = _KEY_COLS[table]
     sqltypes = _sqltypes(conn, table)
@@ -535,7 +542,9 @@ def _write_snapshots(conn: Connection, scope: RunScope,
     if stale:
         conn.execute(sqlalchemy.text(f"DELETE FROM {table} WHERE id = ANY(:ids)"),
                      {"ids": stale})
-    return sum(_upsert_known_columns(conn, chain, table)
+    content = [column for column in sqltypes
+               if column not in key and column not in HASH_EXCLUDED_COLUMNS]
+    return sum(_upsert_known_columns(conn, chain, table, update_cols=content)
                for chain in chains.values())
 
 
@@ -1111,11 +1120,12 @@ def export_manifest(bucket: str, run_id: str, header: Mapping[str, Any],
                     pre_write_backup: Mapping[str, str] | None = None,
                     upload=upload_text_to_gcs) -> tuple[str, str]:
     """Upload the run's header and manifest as one canonical JSON document;
-    return its ``gs://`` URL and its sha256.
+    return its ``gs://`` URL and the sha256 of the whole document.
 
-    The entries as they stand in the document must hash to the ledger's
-    ``manifest_sha256``, and the header to the run id: anything else is a
-    Refusal before the upload. *pre_write_backup* is
+    That sha256 identifies the uploaded file and is not in the ledger. What is
+    compared with the ledger is ``manifest_sha256``, the hash of the entries
+    alone, as they stand in the document. A difference, or a header that does
+    not hash to the run id, is a Refusal before the upload. *pre_write_backup* is
     ``RecoveryResult.pre_write_backup``, left out of the document when empty.
     A failed upload raises.
     """
@@ -1141,49 +1151,72 @@ class VerifyReport:
     """What ``verify_ledger_row`` found. A flag is True only for what was
     checked and holds.
 
-    ``run_id_ok``: the ledger row exists, its header hashes to the run id and
-    covers the partition. ``manifest_ok``: the manifest gives the ledger's
-    hashes, records exactly the stored rows and was not published incomplete.
-    ``source_rows_ok``: the recorded option snapshots are those of the archived
-    bytes. The sorted lists name what is wrong by table and key or column,
-    never by value.
+    - ``run_id_ok``: the ledger row exists, its header hashes to the run id and
+      covers the partition.
+    - ``manifest_ok``: the manifest and the ledger reproduce their own hashes,
+      the run id included, and every entry has its ledger row. It says nothing
+      about the rows stored now.
+    - ``live_rows_match``: the rows stored now, in every table of the write set,
+      are the recorded ones. A later writer makes it False.
+    - ``source_rows_ok``: the recorded option snapshots are those of the
+      archived bytes.
+
+    The sorted lists name what is wrong by table and key or column, never by
+    value. They read from the manifest's side:
+
+    - ``missing``: a stored row or archived contract without a manifest entry;
+      also an absent ledger row or archived body.
+    - ``extra``: a manifest entry without a ledger row, without its archived
+      contract, or without a stored row in a manifest that fails its hash.
+    - ``live_missing``: an entry of an intact manifest whose row is no longer
+      stored.
+    - ``mismatched``: a row whose hash differs from the recorded one, a deleted
+      key that is stored, and a ledger column or archived body that is wrong.
     """
 
     run_id_ok: bool
     manifest_ok: bool
+    live_rows_match: bool
     source_rows_ok: bool
     missing: list[str]
     extra: list[str]
+    live_missing: list[str]
     mismatched: list[str]
 
 
 class _Findings:
-    """The names found wrong so far; a set, as two checks can find one row."""
+    """The names found wrong so far; sets, as two checks can find one row."""
 
     def __init__(self) -> None:
         self.missing: set[str] = set()
         self.extra: set[str] = set()
+        self.live_missing: set[str] = set()
         self.mismatched: set[str] = set()
 
     def compare(self, table: str, recorded: Mapping[str, str | None],
-                actual: Mapping[str, str]) -> bool:
+                actual: Mapping[str, str], *, unmatched: set[str]) -> bool:
         """Whether the recorded hashes, None for a deleted key, are the actual
-        ones; every difference is added."""
-        missing = {key for key in actual if key not in recorded}
-        extra = {key for key, content in recorded.items()
-                 if content is not None and key not in actual}
-        mismatched = {key for key in actual
-                      if key in recorded and recorded[key] != actual[key]}
-        for names, keys in ((self.missing, missing), (self.extra, extra),
-                            (self.mismatched, mismatched)):
+        ones. Every difference is added, a recorded key that is not among the
+        actual ones to *unmatched*."""
+        differences = (
+            (self.missing, {key for key in actual if key not in recorded}),
+            (unmatched, {key for key, content in recorded.items()
+                         if content is not None and key not in actual}),
+            (self.mismatched, {key for key in actual if key in recorded
+                               and recorded[key] != actual[key]}),
+        )
+        for names, keys in differences:
             names.update(f"{table} {key}" for key in keys)
-        return not (missing or extra or mismatched)
+        return not any(keys for _, keys in differences)
 
     def report(self, *, run_id_ok: bool, manifest_ok: bool,
-               source_rows_ok: bool) -> VerifyReport:
+               live_rows_match: bool, source_rows_ok: bool) -> VerifyReport:
         return VerifyReport(
-            run_id_ok, manifest_ok, source_rows_ok, sorted(self.missing),
-            sorted(self.extra), sorted(self.mismatched))
+            run_id_ok=run_id_ok, manifest_ok=manifest_ok,
+            live_rows_match=live_rows_match, source_rows_ok=source_rows_ok,
+            missing=sorted(self.missing), extra=sorted(self.extra),
+            live_missing=sorted(self.live_missing),
+            mismatched=sorted(self.mismatched))
 
 
 def _recorded_ticker(entry: Mapping[str, Any]) -> str | None:
@@ -1228,11 +1261,10 @@ def verify_ledger_row(conn: Connection, *, ticker: str, snapshot_date: date,
     """Check one recorded partition from the database and the archived bytes.
 
     *archived_bodies* maps the ticker to the body ``archive_capture`` stored.
-    Nothing is written. The stored rows are compared too, so a run whose rows
-    a later writer changed is reported; call it in one transaction that
-    ``hold_one_snapshot`` accepted when writers may be active. Without the
-    run's own header the scope and the source are unknown, so neither the
-    stored rows nor the archived bytes are looked at.
+    Nothing is written. Call it in one transaction that ``hold_one_snapshot``
+    accepted when writers may be active. Without the run's own header the scope
+    and the source are unknown, so neither the stored rows nor the archived
+    bytes are looked at, and every flag is False.
     """
     found = _Findings()
     ledger_name = "options_partition_revisions " + canonical_json(
@@ -1247,8 +1279,8 @@ def verify_ledger_row(conn: Connection, *, ticker: str, snapshot_date: date,
     found.extra.update(f"{e['table_name']} {e['pk_json']}" for e in dangling)
     if ticker not in ledger:
         found.missing.add(ledger_name)
-        return found.report(
-            run_id_ok=False, manifest_ok=False, source_rows_ok=False)
+        return found.report(run_id_ok=False, manifest_ok=False,
+                            live_rows_match=False, source_rows_ok=False)
     revision = ledger[ticker]
 
     # Per table the ticker's entries, a deleted key without a hash.
@@ -1270,23 +1302,26 @@ def verify_ledger_row(conn: Connection, *, ticker: str, snapshot_date: date,
         if revision["published_at"] is not None:
             wrong.append("published_at")  # published without its whole manifest
     found.mismatched.update(f"{ledger_name} {column}" for column in wrong)
-    manifest_ok = not (dangling or wrong)
 
     header = revision["run_header"]
     if not _header_covers(header, run_id, ticker, snapshot_date):
         found.mismatched.add(f"{ledger_name} run_header")
-        return found.report(
-            run_id_ok=False, manifest_ok=manifest_ok, source_rows_ok=False)
+        return found.report(run_id_ok=False, manifest_ok=False,
+                            live_rows_match=False, source_rows_ok=False)
 
     scope = RunScope((ticker,), snapshot_date,
                      date.fromisoformat(header["scope"]["dependent_date"]))
+    # Only a manifest that still has its hash shows the key was the run's.
+    unmatched = found.extra if "manifest_sha256" in wrong else found.live_missing
+    live_rows_match = True
     for table, rows in recorded.items():
         live: dict[str, str] = {}
         if table in WRITE_SET:  # a run stores nothing anywhere else
             sql, params = _scope_select(table, scope)
             live = _row_hashes(conn, table, conn.execute(
                 sqlalchemy.text(sql), params).mappings())
-        manifest_ok = found.compare(table, rows, live) and manifest_ok
+        if not found.compare(table, rows, live, unmatched=unmatched):
+            live_rows_match = False
 
     (source,) = (s for s in header["sources"]
                  if s["parameters"]["symbol"] == ticker)
@@ -1297,7 +1332,10 @@ def verify_ledger_row(conn: Connection, *, ticker: str, snapshot_date: date,
         found.mismatched.add(body_name)
     else:
         table = "etf_options_snapshots"
-        source_rows_ok = found.compare(table, recorded[table], _archived_hashes(
-            conn, source, ticker, snapshot_date, archived_bodies[ticker]))
+        archived = _archived_hashes(
+            conn, source, ticker, snapshot_date, archived_bodies[ticker])
+        source_rows_ok = found.compare(
+            table, recorded[table], archived, unmatched=found.extra)
     return found.report(
-        run_id_ok=True, manifest_ok=manifest_ok, source_rows_ok=source_rows_ok)
+        run_id_ok=True, manifest_ok=not (dangling or wrong),
+        live_rows_match=live_rows_match, source_rows_ok=source_rows_ok)

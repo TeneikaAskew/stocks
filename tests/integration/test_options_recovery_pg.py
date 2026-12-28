@@ -662,6 +662,36 @@ def test_stale_eod_contracts_are_deleted(recovery_db):
     assert _run(recovery_db).rows_written == {}
 
 
+def test_rewrite_nulls_the_columns_the_capture_lacks(recovery_db):
+    """A value left from the row's earlier life is not in the archived bytes."""
+    (frame,) = _frames("SPY")
+    held = {"underlying_price": 660.5, "in_the_money": True, "change": 0.5,
+            "percent_change": 1.5, "delta_computed": 0.25}
+    assert not set(held) & set(frame.columns)
+    contract = frame.iloc[0]
+    key = {"option_type": contract["option_type"],
+           "expiration": contract["expiration"],
+           "strike": float(contract["strike"])}
+    where = " AND ".join(f"{c} = :{c}" for c in key)
+    _execute(
+        recovery_db,
+        "INSERT INTO etf_options_snapshots (ticker, snapshot_ts, snapshot_date, "
+        f" market_session, data_source, {', '.join([*key, *held])}) VALUES ("
+        "'SPY', '2026-10-08T23:00:00Z', '2026-10-08', 'EOD', 'alphavantage', "
+        f"{', '.join(f':{c}' for c in [*key, *held])})",
+        **key, **held)
+
+    result = _run(recovery_db)
+
+    with recovery_db.connect() as conn:
+        (row,) = conn.execute(sqlalchemy.text(
+            f"SELECT {', '.join(held)}, bid FROM etf_options_snapshots "
+            f"WHERE ticker = 'SPY' AND {where}"), key).mappings()
+    assert row["bid"] == contract["bid"]
+    assert {c: row[c] for c in held} == dict.fromkeys(held)
+    assert _verify(recovery_db, result.run_id) == _report()
+
+
 def test_realtime_and_other_source_rows_of_the_date_are_not_in_the_scope(
         recovery_db):
     _insert_contract(recovery_db, 2.0, session="REALTIME", ts="2026-10-08T15:00:00Z")
@@ -1024,10 +1054,19 @@ def _some_key(engine, table: str) -> str:
             "WHERE table_name = :t"), {"t": table}).scalar_one()
 
 
-def _report(*, run_id_ok=True, manifest_ok=True, source_rows_ok=True,
-            missing=(), extra=(), mismatched=()) -> recovery.VerifyReport:
-    return recovery.VerifyReport(run_id_ok, manifest_ok, source_rows_ok,
-                                 list(missing), list(extra), list(mismatched))
+def _report(*, run_id_ok=True, manifest_ok=True, live_rows_match=True,
+            source_rows_ok=True, missing=(), extra=(), live_missing=(),
+            mismatched=()) -> recovery.VerifyReport:
+    return recovery.VerifyReport(
+        run_id_ok=run_id_ok, manifest_ok=manifest_ok,
+        live_rows_match=live_rows_match, source_rows_ok=source_rows_ok,
+        missing=list(missing), extra=list(extra),
+        live_missing=list(live_missing), mismatched=list(mismatched))
+
+
+def _flags(report) -> tuple[bool, bool, bool, bool]:
+    return (report.run_id_ok, report.manifest_ok, report.live_rows_match,
+            report.source_rows_ok)
 
 
 def test_verify_reproduces_run_id_manifest_and_source_hashes(recovery_db):
@@ -1051,8 +1090,7 @@ def test_verify_each_ticker_of_a_run(recovery_db):
     _execute(recovery_db, "DELETE FROM options_partition_revisions "
                           "WHERE ticker = 'IWM'")
     report = _verify(recovery_db, run_id)
-    assert (report.run_id_ok, report.manifest_ok, report.source_rows_ok) == (
-        True, False, True)
+    assert _flags(report) == (True, False, True, True)
     assert report.extra and all('["ticker","IWM"]' in name for name in report.extra)
 
 
@@ -1066,7 +1104,7 @@ def test_verify_flags_tampered_manifest_hash(recovery_db, table, source_rows_ok)
              "WHERE table_name = :t AND pk_json = :k", h="0" * 64, t=table, k=key)
 
     assert _verify(recovery_db, run_id) == _report(
-        manifest_ok=False, source_rows_ok=source_rows_ok,
+        manifest_ok=False, live_rows_match=False, source_rows_ok=source_rows_ok,
         mismatched=sorted([f"{table} {key}", f"{_LEDGER_ROW} manifest_sha256",
                            f"{_LEDGER_ROW} partition_content_sha256"]))
 
@@ -1092,7 +1130,8 @@ def test_verify_flags_tampered_run_header(recovery_db, header):
 
     # Nothing is read by a header that is not the run's.
     assert _verify(recovery_db, run_id) == _report(
-        run_id_ok=False, source_rows_ok=False,
+        run_id_ok=False, manifest_ok=False, live_rows_match=False,
+        source_rows_ok=False,
         mismatched=[f"{_LEDGER_ROW} run_header"])
 
 
@@ -1102,8 +1141,7 @@ def test_verify_flags_a_ledger_row_moved_to_another_partition(recovery_db):
 
     report = _verify(recovery_db, run_id, ticker="IWM")
 
-    assert (report.run_id_ok, report.manifest_ok, report.source_rows_ok) == (
-        False, False, False)
+    assert _flags(report) == (False, False, False, False)
 
 
 def test_verify_flags_dangling_manifest_row(recovery_db):
@@ -1118,7 +1156,8 @@ def test_verify_flags_dangling_manifest_row(recovery_db):
         )).scalars().all()
     assert entries
     assert report == _report(
-        run_id_ok=False, manifest_ok=False, source_rows_ok=False,
+        run_id_ok=False, manifest_ok=False, live_rows_match=False,
+        source_rows_ok=False,
         missing=[_LEDGER_ROW], extra=sorted(entries))
 
 
@@ -1133,15 +1172,17 @@ def test_verify_flags_missing_manifest_row(recovery_db, table, source_rows_ok):
     report = _verify(recovery_db, run_id)
 
     assert report == _report(
-        manifest_ok=False, source_rows_ok=source_rows_ok,
+        manifest_ok=False, live_rows_match=False, source_rows_ok=source_rows_ok,
         missing=[f"{table} {key}"],
         mismatched=[f"{_LEDGER_ROW} manifest_sha256",
                     f"{_LEDGER_ROW} partition_content_sha256"])
 
 
-@pytest.mark.parametrize("key", [
-    '[["ticker","SPY"],["snapshot_date","2026-10-07"]]', "not a key"])
-def test_verify_flags_extra_manifest_row(recovery_db, key):
+@pytest.mark.parametrize("key, live_rows_match", [
+    ('[["ticker","SPY"],["snapshot_date","2026-10-07"]]', False),
+    ("not a key", True),  # of no ticker, so not compared with the rows
+])
+def test_verify_flags_extra_manifest_row(recovery_db, key, live_rows_match):
     run_id = _committed_run_id(recovery_db)
     _execute(recovery_db,
              "INSERT INTO options_recovery_manifest SELECT run_id, table_name, "
@@ -1152,9 +1193,9 @@ def test_verify_flags_extra_manifest_row(recovery_db, key):
 
     report = _verify(recovery_db, run_id)
 
-    assert (report.run_id_ok, report.manifest_ok, report.source_rows_ok) == (
-        True, False, True)
-    assert (report.missing, report.extra) == ([], [f"daily_vex {key}"])
+    assert _flags(report) == (True, False, live_rows_match, True)
+    assert (report.missing, report.extra, report.live_missing) == (
+        [], [f"daily_vex {key}"], [])
     assert f"{_LEDGER_ROW} manifest_sha256" in report.mismatched
 
 
@@ -1165,8 +1206,37 @@ def test_verify_flags_resurrected_deleted_key(recovery_db):
     _insert_contract(recovery_db, 1.0)
 
     assert _verify(recovery_db, result.run_id) == _report(
-        manifest_ok=False,
+        live_rows_match=False,
         mismatched=[f"etf_options_snapshots {deleted['pk_json']}"])
+
+
+@pytest.mark.parametrize("deleted_from", [
+    "strat_features_4h", "etf_options_snapshots"])
+def test_verify_tells_live_row_drift_from_a_broken_manifest(
+        recovery_db, deleted_from):
+    run_id = _committed_run_id(recovery_db)
+    changed = _some_key(recovery_db, "daily_vex")
+    gone = _some_key(recovery_db, deleted_from)
+    _execute(recovery_db, "UPDATE daily_vex SET total_vex = total_vex + 1 "
+                          "WHERE snapshot_date = :d", d=SOURCE_DATE)
+    columns = dict(json.loads(gone))
+    _execute(recovery_db, f"DELETE FROM {deleted_from} WHERE " + " AND ".join(
+        f"{column} = :{column}" for column in columns), **columns)
+
+    assert _verify(recovery_db, run_id) == _report(
+        live_rows_match=False, live_missing=[f"{deleted_from} {gone}"],
+        mismatched=[f"daily_vex {changed}"])
+
+
+def test_verify_names_a_new_live_row_as_missing(recovery_db):
+    run_id = _committed_run_id(recovery_db)
+    _insert_contract(recovery_db, 1.0)
+
+    report = _verify(recovery_db, run_id)
+
+    assert _flags(report) == (True, True, False, True)
+    (name,) = report.missing
+    assert '["strike",1.0]' in name
 
 
 def test_verify_flags_published_without_manifest(recovery_db):
@@ -1178,8 +1248,7 @@ def test_verify_flags_published_without_manifest(recovery_db):
 
     report = _verify(recovery_db, run_id)
 
-    assert (report.run_id_ok, report.manifest_ok, report.source_rows_ok) == (
-        True, False, False)
+    assert _flags(report) == (True, False, False, False)
     assert report.mismatched == [f"{_LEDGER_ROW} manifest_sha256",
                                  f"{_LEDGER_ROW} partition_content_sha256",
                                  f"{_LEDGER_ROW} published_at"]
