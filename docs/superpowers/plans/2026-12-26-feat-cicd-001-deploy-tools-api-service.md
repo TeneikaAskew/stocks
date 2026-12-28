@@ -3,7 +3,7 @@ feat_id: FEAT-CICD-001
 spec: docs/superpowers/specs/2026-12-26-feat-cicd-001-deploy-tools-api-service.md
 branch: fix/feat-cicd-001-deploy-tools-api-service
 pr: 2275
-status: ready
+status: done
 ---
 
 # The deploy command and the drift detector check the API service that exists: implementation plan
