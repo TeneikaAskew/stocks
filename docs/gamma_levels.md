@@ -1,6 +1,6 @@
 # Gamma Levels — Taxonomy, Math, and Pipeline
 
-**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-29 · **Owner:** TBD
 
 This is the reference for how gamma exposure analytics work in this
 codebase. Read this when you want to understand: what King/Gate/Spot/Flip
@@ -23,11 +23,11 @@ read like the community recaps.
 
 | Term | Math definition | Trading meaning |
 |---|---|---|
-| **Net GEX** | `Σ(call_gamma×call_oi − put_gamma×put_oi) × spot²` per strike | Dollar gamma dealers carry. Positive = call-dominated, negative = put-dominated |
+| **Net GEX** | `Σ(call_gamma×call_oi − put_gamma×put_oi) × spot² × 0.01` per strike | Dollar gamma dealers carry. Positive = call-dominated, negative = put-dominated |
 | **King** | Strike where \|Net GEX\| ≥ 50% of max in window | Primary magnet/defense level. First touches react ~80% in positive gamma |
-| **Gate (Gatekeeper)** | Strike where \|Net GEX\| ≥ 20% of max | Secondary level — must break before price reaches the King |
+| **Gate (Gatekeeper)** | Strike where \|Net GEX\| ≥ 20% and < 50% of max | Secondary level — must break before price reaches the King |
 | **Spot** | Strike within 0.2% of current price | Visual marker, no trading meaning by itself |
-| **Flip** | `compute_gamma_flip_bs` — the Black-Scholes-recurved spot at which net dealer gamma crosses zero; search escalates ±10%→±25%→±50% before concluding no-flip | Regime divider (the tradeable level). NULL only for thin/IV-less chains or a chain one-sided across ±50% |
+| **Flip** | `compute_gamma_flip_bs` — the Black-Scholes-recurved spot at which net dealer gamma crosses zero; search escalates ±10%→±25%→±50% before concluding no-flip | Regime divider (the tradeable level). NULL for thin/IV-less chains, a chain one-sided across ±50%, no daily rate, a calls-only or puts-only chain, no vendor gamma, or no spot |
 | **Balance** | `compute_gamma_balance` — the OI-weighted gamma **median**: the price where cumulative \|net_gamma\| reaches half the chain total (center-anchored, interpolated) | Always defined for a chain with any gamma; NULL only for genuine data absence. Redefined 2026-08-25 — the old cumulative-zero-crossing form was NULL on every put-gamma-heavy session; see [`audits/GAMMA_BALANCE_AUDIT_2026-08-25.md`](audits/GAMMA_BALANCE_AUDIT_2026-08-25.md). A mass-balance point, **not** the regime divider — that is the Flip. |
 | **Regime — Positive gamma** | `total_gex > 0` | Dealers buy dips/sell rips → vol suppressed → range-bound, pinning |
 | **Regime — Negative gamma** | `total_gex < 0` | Dealers sell dips/buy rips → vol amplified → trending |
@@ -76,9 +76,9 @@ have the same sign as what the heatmap shows.
 
 ## Spot estimation (layered)
 
-Cloud SQL's `etf_options_snapshots.underlying_price` is set to `0.0` by
-the AlphaVantage fetcher (the API doesn't expose underlying on the
-options endpoint). So `lib.gamma.estimate_spot()` runs three fallbacks:
+Cloud SQL's `etf_options_snapshots.underlying_price` is NULL on AlphaVantage rows
+(the fetcher never writes the column, and the API doesn't expose underlying on
+the options endpoint). So `lib.gamma.estimate_spot()` runs three fallbacks:
 
 1. **Put-call parity at smallest \|C−P\| pair** on the nearest expiration:
    `S ≈ K + C_mid − P_mid`. Most accurate. Returns `method = "parity"`.
@@ -96,7 +96,7 @@ thin to trust; manually override the spot.
 ## Pipeline overview
 
 ```
-   AlphaVantage EOD            GitHub Actions (daily)
+   AlphaVantage EOD            Cloud Scheduler av-options-daily (21:00 ET Mon-Fri)
         │
         ▼
    Cloud SQL: etf_options_snapshots
@@ -107,7 +107,7 @@ thin to trust; manually override the spot.
    │   aggregate_by_strike             │
    │   gex_by_strike                   │
    │   estimate_spot (parity→δ→median) │
-   │   compute_gamma_flip              │
+   │   compute_gamma_flip_bs           │
    │   classify_levels                 │
    │   build_summary                   │
    └───────────────────────────────────┘
@@ -132,7 +132,7 @@ thin to trust; manually override the spot.
 
 ### `POST /api/options/greeks`
 Heatmap-driving endpoint. Frontend posts the full chain + spot, server
-returns aggregated/gex/metrics/nodes/config. Backwards-compatible
+returns aggregated/gex_by_strike/metrics/nodes/config. Backwards-compatible
 contract — the React heatmap consumes it as-is.
 
 ### `GET /api/options/{ticker}/{date}/levels`
@@ -144,16 +144,21 @@ Cloud SQL itself, runs `gamma.build_summary`, returns:
   "ticker": "QQQ",
   "snapshot_date": "2025-11-21",
   "spot": { "price": 590.36, "method": "parity", "note": "K=590 …" },
-  "flip": null,
-  "regime": "unknown",
+  "gamma_balance": null,
+  "gamma_flip": null,
+  "regime": "negative_gamma",
   "total_gex": -91035104,
   "kings": [{ "strike": 590, "gex": -67700665, "distance_pct": -0.06,
               "score": 0.92, "kind": "king", "tags": ["king","spot"] }],
   "gates": [...],
-  "flip_levels": [...],
+  "levels": [...],
+  "gamma_balance_levels": [...],
+  "window_pct": 8.0,
   "warnings": [],
+  "reason": null,
   "snapshot_timestamp": "...",
-  "chain_size": 435
+  "chain_size": 435,
+  "snapshot_provenance": {...}
 }
 ```
 
@@ -168,7 +173,9 @@ Optional query params: `?window_pct=8` (default 8% around spot),
 No Black-Scholes-recurved spot within ±50% makes net dealer gamma cross zero
 (the chain is one-sided), or the chain has no usable IV, or no daily rate is
 available. `?window_pct` only changes which strikes are classified, so it does
-not affect the Flip. The regime is still reported: it is `sign(total_gex)`.
+not affect the Flip. The regime is still reported as `sign(total_gex)`, unless the chain is
+calls-only or puts-only, has no vendor gamma or no spot: then it is `unknown`
+with a `reason`.
 
 ### "Why does the King have a tiny GEX number?"
 GEX is in dollar-notional terms (gamma × OI × spot²). For a low-priced
@@ -187,7 +194,7 @@ uses `lib.gamma`. If you see a discrepancy now, it's almost certainly:
 - A stale cache (the API has a 12h TTL on chain queries)
 
 ### "I want to tune the King/Gate thresholds."
-They live as module constants in `lib/gamma.py:42-50`:
+They live as module constants in `lib/gamma.py:76-78`:
 
 ```python
 NODE_KING_PCT = 0.50           # ≥50% of max → KING
@@ -210,6 +217,6 @@ config — same pattern as `/api/config/indicators`.
 - [`solyra: src/hooks/useGammaLevels.ts`](https://github.com/TeneikaAskew/solyra/blob/main/src/hooks/useGammaLevels.ts) — React hook
 - [`solyra: src/routes/OptionsFlowPage.tsx`](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/OptionsFlowPage.tsx) — Levels panel
 - [`solyra: src/routes/ChartsPage.tsx`](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/ChartsPage.tsx) — chart overlay toggle
-- [`scripts/show_gamma_levels.py`](../scripts/show_gamma_levels.py) — CLI
+- [`scripts/show_gamma_levels.py`](../scripts/show_gamma_levels.py) — CLI. Currently exits `no data folder`: it reads `options-heatseeker/data/`, which moved to `archive/old-apps/options-heatseeker/data/`
 - [`tradingview-pine-scripts/gamma-levels-overlay-v2`](../tradingview-pine-scripts/gamma-levels-overlay-v2) — Pine companion
 - [`tests/lib/test_gamma.py`](../tests/lib/test_gamma.py) — sign convention regressions

@@ -29,7 +29,7 @@ Use it alongside [audit_data_freshness.py](../../../scripts/audit_data_freshness
 **Purpose** — Daily OHLCV + 50+ technical indicators (RSI, EMA9/20, SMA200, MACD, Bollinger Bands, ATR, RVOL, Strat candle classification, FTFC score, consecutive up/down) for IWM, SPY, QQQ, SPX.
 
 **Feeds into**
-- [DashboardPage.tsx](../platform/src/routes/DashboardPage.tsx) — `/api/dashboard/brief/{ticker}` → the 4 KPI cards at the top, the Daily Bias card, the RSI value, and the "vs 5d avg" subtitles
+- [DashboardPage.tsx](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/DashboardPage.tsx) — `/api/dashboard/brief/{ticker}` → the 4 KPI cards at the top, the Daily Bias card, the RSI value, and the "vs 5d avg" subtitles
 - [premarket_brief.py](../../../gcp/premarket_brief.py) — Discord morning brief
 - [lib/data_loader.py](../../../lib/data_loader.py) — backtest dataloaders
 - `/api/market/reference/{ticker}/{date}` — prev-day lookups + week range computation
@@ -66,9 +66,9 @@ is needed. SPX *option chains* remain fully covered in
 **Purpose** — 1-min OHLCV bars for IWM, SPY, QQQ (SPX has no intraday from AV). Partitioned by ticker. ~11 years of history, ~1.88M rows per ticker.
 
 **Feeds into**
-- [ChartsPage.tsx](../platform/src/routes/ChartsPage.tsx) — `/api/market/data/{ticker}/{date}?timeframe=N` — the candlestick + volume chart. Timeframes 5/15/30/60 are aggregated server-side from 1-min bars via `_aggregate_timeframe()` in [main.py](../../../platform/api/main.py).
-- [DashboardPage.tsx](../platform/src/routes/DashboardPage.tsx) — same endpoint for the PriceAreaChart (hourly bars for the last 2 trading days)
-- [LiveMarketPage.tsx](../platform/src/routes/LiveMarketPage.tsx) — review mode (pre-market backfill)
+- [ChartsPage.tsx](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/ChartsPage.tsx) — `/api/market/data/{ticker}/{date}?timeframe=N` — the candlestick + volume chart. Timeframes 5/15/30/60 are aggregated server-side from 1-min bars via `_aggregate_timeframe()` in [main.py](../../../platform/api/main.py).
+- [DashboardPage.tsx](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/DashboardPage.tsx) — same endpoint for the PriceAreaChart (hourly bars for the last 2 trading days)
+- [LiveMarketPage.tsx](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/LiveMarketPage.tsx) — review mode (pre-market backfill)
 - [signal_monitor.py](../../../gcp/signal_monitor.py) — rolling 100-bar window for real-time condition evaluation
 - [lib/data_loader.py](../../../lib/data_loader.py) — backtest dataloaders
 
@@ -94,7 +94,7 @@ is needed. SPX *option chains* remain fully covered in
 **Purpose** — Options chains (calls + puts, all strikes, all expirations) for SPY, IWM, QQQ, SPX. Includes bid/ask/mark/last, volume/OI, IV, and Greeks (from AV for most; computed via Black-Scholes for SPX/SPXW/NDX where AV doesn't provide them).
 
 **Feeds into**
-- [OptionsFlowPage.tsx](../platform/src/routes/OptionsFlowPage.tsx) — `/api/options/dates/{ticker}` + `/api/options/{ticker}/{date}` — full chain display, Greeks, GEX/VEX heatmap
+- [OptionsFlowPage.tsx](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/OptionsFlowPage.tsx) — `/api/options/dates/{ticker}` + `/api/options/{ticker}/{date}` — full chain display, Greeks, GEX/VEX heatmap
 - [lib/options_greeks.py](../../../lib/options_greeks.py) — reads historical rows, recomputes BSM Greeks for SPX family, writes `*_computed` columns
 - [scripts/maintenance/compute_spx_greeks.py](../../../scripts/maintenance/compute_spx_greeks.py) — batch Greeks recomputation
 - Potential future consumer: ML models for options flow analysis
@@ -219,7 +219,7 @@ Read live 2026-09-06; the scheduler this section used to name,
 **Purpose** — Pre-market snapshot computed at 5 PM ET (after market close, for the NEXT day's open). Captures RSI, EMA positions, Strat classification, FTFC score, signal status. One row per (ticker, analysis_date).
 
 **Feeds into**
-- [DashboardPage.tsx](../platform/src/routes/DashboardPage.tsx) — `/api/dashboard/brief/{ticker}` (the brief endpoint surfaces premarket_analysis rows)
+- [DashboardPage.tsx](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/DashboardPage.tsx) — `/api/dashboard/brief/{ticker}` (the brief endpoint surfaces premarket_analysis rows)
 - [premarket_brief.py](../../../gcp/premarket_brief.py) — Discord brief generator (both writer and reader)
 
 **Alternatives considered** — Computed from `market_data_daily` so we COULD recompute on demand. But the analysis is deterministic given the inputs, and caching saves CPU on every Dashboard load. **Keep persisted.**
@@ -291,7 +291,7 @@ Read live 2026-09-06; the scheduler this section used to name,
 **Purpose** — Manual trade journal (user-authored). Separate from `trades` (automated) and `signal_alerts` (monitor). Used for notes, reflection, performance review.
 
 **Feeds into**
-- [JournalPage.tsx](../platform/src/routes/JournalPage.tsx) — `/api/journal/trades/{ticker}` (GET/POST/DELETE via `journal.py` router)
+- [JournalPage.tsx](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/JournalPage.tsx) — `/api/journal/trades/{ticker}` (GET/POST/DELETE via `journal.py` router)
 - Local JSON fallback at `data/journal/{ticker}_journal.json` when Cloud SQL is unreachable
 
 **Alternatives considered** — User data, no external source. Must persist.

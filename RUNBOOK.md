@@ -1,6 +1,6 @@
 # Disaster Recovery Runbook
 
-**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-29 · **Owner:** TBD
 
 **Audience:** the one person operating this system, under pressure, at 3 AM. Practical not exhaustive.
 **Generated 2026-05-02** from `gcp_inventory.json`, `gcp/deploy.sh`, [05-a-ARCHITECTURE.md](docs/product/infrastructure/05-a-ARCHITECTURE.md), and [05-c-DATA_DEPENDENCIES.md](docs/product/infrastructure/05-c-DATA_DEPENDENCIES.md). Numbers below were derived from live `gcloud` checks at generation time, not invented.
@@ -120,7 +120,7 @@ gcloud storage buckets create gs://adept-mountain-474619-d4-trading-data \
 
 # Re-grant SA access
 gcloud storage buckets add-iam-policy-binding gs://adept-mountain-474619-d4-trading-data \
-  --member="serviceAccount:trading-system@adept-mountain-474619-d4.iam.gserviceaccount.com" \
+  --member="serviceAccount:trading-runner@adept-mountain-474619-d4.iam.gserviceaccount.com" \
   --role=roles/storage.objectAdmin
 
 # Re-run migrate to repopulate from local parquet (if you still have a local copy)
@@ -150,7 +150,7 @@ gcloud storage ls gs://adept-mountain-474619-d4-trading-data/parquet/ | head
   AV_KEY=$(gcloud secrets versions access latest --secret=av-api-key)
   curl -s "https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=SPY&apikey=$AV_KEY" | head -c 200
   ```
-- A response containing `"Information"` or `"Note"` keys = rate-limited (free tier = 25/day, paid tier ~500/min)
+- A response containing `"Information"` or `"Note"` keys = rate-limited (free tier = 25/day, this account's premium tier = 600/min, `lib/config.py:123`)
 - A response containing the actual quote = AV is up; problem is upstream
 
 **Recovery — rate limit hit**
@@ -160,14 +160,14 @@ gcloud storage ls gs://adept-mountain-474619-d4-trading-data/parquet/ | head
   ```bash
   gcloud run jobs executions list --job=fetch-market-data --limit=5 --filter='status.conditions.type=Completed AND status.conditions.status=Unknown'
   # Cancel any RUNNING execution that's burning quota
-  gcloud run jobs executions delete <execution-name> --region=us-east1
+  gcloud run jobs executions cancel <execution-name> --region=us-east1
   ```
 
 **Recovery — AV outage**
 
 The EW scorer is retired and is not an outage-recovery consumer. The remaining `evaluate_ew_strikes.py` compatibility module supplies only the shared NYSE calendar; it performs no scoring or fetching.
 - The pipeline degrades gracefully: `compute_earnings_reactions` reads existing rows; the brief reads the most recent `market_data_daily` row even if today's didn't land.
-- The watchdog GitHub Actions workflow (`freshness-watchdog.yml`) will eventually fire alerts on stale data — see [05-g-DATA_PIPELINE.md §1](docs/product/infrastructure/05-g-DATA_PIPELINE.md) for the alert criteria.
+- The `freshness-watchdog` Cloud Run Job (`gcp/deploy.sh`) will eventually fire alerts on stale data — see [05-g-DATA_PIPELINE.md §1](docs/product/infrastructure/05-g-DATA_PIPELINE.md) for the alert criteria.
 
 **Verification**
 ```bash
@@ -404,9 +404,9 @@ gcloud services enable sqladmin.googleapis.com run.googleapis.com \
     logging.googleapis.com iam.googleapis.com aiplatform.googleapis.com
 
 # === Step 3: Create service account ===
-gcloud iam service-accounts create trading-system \
+gcloud iam service-accounts create trading-runner \
     --display-name="Trading System Runner"
-SA_EMAIL=trading-system@adept-mountain-474619-d4.iam.gserviceaccount.com
+SA_EMAIL=trading-runner@adept-mountain-474619-d4.iam.gserviceaccount.com
 for ROLE in roles/cloudsql.client roles/storage.objectAdmin \
             roles/secretmanager.secretAccessor roles/run.invoker \
             roles/cloudtasks.enqueuer roles/aiplatform.user; do

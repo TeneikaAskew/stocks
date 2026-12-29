@@ -1,6 +1,6 @@
 # Pipeline Architecture — Live vs Research
 
-**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-29 · **Owner:** TBD
 
 > Authoritative map of how the trading platform runs end-to-end: which jobs
 > fire when, how data flows, and where the indicator-combination work (regime
@@ -42,13 +42,13 @@ code, so live and research can never drift (CLAUDE.md "one source of truth for
 math"):
 
 - `lib/indicators.py : add_all_indicators` — the full indicator suite, **the
-  single assembler**, decomposed into ~14 idempotent `_add_*` blocks. As of
+  single assembler**, decomposed into 16 idempotent `_add_*` blocks. As of
   2026-05-31 the live `signal_monitor` calls the lean `add_signal_indicators`
   and the premarket brief calls `add_brief_indicators` — each runs only the
   blocks that capability reads, off the SAME block definitions, so values can't
   drift from the full engine (`add_all_indicators` output stays byte-identical,
   pinned by a 0.0-max-abs-diff parity test). `FEATURE_GROUPS = {signal, brief,
-  regime, strat}` is the per-capability output-column contract; research/nightly
+  regime, strat, magnitude}` is the per-capability output-column contract; research/nightly
   paths still call `add_all_indicators`. It previously hand-rolled its own
   subset, which silently lagged the engine whenever a feature was added — that
   gap is now closed. Every indicator we use is computed in exactly one place.
@@ -195,7 +195,7 @@ moves and/or the next Strat candle across IWM/SPY/QQQ.
 | `signal-monitor-eod-resolver` | Live | 16:30 ET daily | `gcp/signal_monitor_eod_resolver.py` | win/loss |
 | `regime-combo` | Research A | Sun 05:00 ET weekly | `gcp/regime_combo_job.py` | `regime_combo_results` |
 | `strat-engine` | Research B | 23:35 ET weekdays (featurizer, the default args); Stages 1–6 incl. 3b manual | `…strat_data_builder`; `…strat_orchestrator` | `strat_features_*`; GCS JSON |
-| `indicator-correlation` | Research (research image) | manual/weekly | `gcp/indicator_correlation_job.py` | `indicator_correlation` (target-modular: forward_return / regime / strat / signal) |
+| `indicator-correlation` | Research (research image) | manual | `gcp/indicator_correlation_job.py` | `indicator_correlation` (target-modular: forward_return / regime / strat / signal) |
 | `fetch-market-data` | Foundation | 23:00 **ET** weekdays (`0 23 * * 1-5`, `America/New_York`) | fetcher | `market_data_intraday` |
 | `av-intraday-monthly` | Foundation | 1st monthly | fetcher | `market_data_intraday` |
 

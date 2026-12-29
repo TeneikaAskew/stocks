@@ -1,6 +1,6 @@
 # Alpha Vantage Data Fetching Scripts
 
-**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-29 · **Owner:** TBD
 
 This document describes the Alpha Vantage data fetching scripts for historical intraday and options chain data.
 
@@ -161,7 +161,6 @@ The `--show` flag displays:
 - DataFrame info (shape, columns, memory usage)
 - First N rows of data
 - Last 5 rows for context
-```
 
 ### Time Estimates
 
@@ -298,7 +297,6 @@ The `--show` flag displays:
 - Last 5 rows for context
 - Distribution by option type (calls vs puts)
 - List of unique snapshot dates
-```
 
 ### Analysis Output
 

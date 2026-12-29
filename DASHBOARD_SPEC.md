@@ -1,6 +1,6 @@
 # Dashboard Spec — Signal Quality & Backtest
 
-**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-29 · **Owner:** TBD
 
 **Generated 2026-05-02.** Closing the visibility gap on the central operator question: *"Is my signal quality good and stable?"*
 
@@ -24,10 +24,10 @@ This is a **spec, not an implementation plan**. Every proposed query is grounded
 
 | Page | Components shown | Strengths | Gaps for signal-quality question |
 |---|---|---|---|
-| **[`SignalsPage.tsx`](platform/src/routes/SignalsPage.tsx)** | Sortable signal table, score/direction/end-date filters | Good for "what just fired" inspection | **No aggregation, no time-trend, no comparison.** A row-by-row table can't answer "is the system regressing." |
-| **[`DashboardPage.tsx`](platform/src/routes/DashboardPage.tsx)** | KPI cards (RSI, gap, MA-distance), `PriceAreaChart` | Best per-ticker snapshot | All point-in-time; nothing about signal *behaviour over time*. |
-| **[`BacktesterSection.tsx`](platform/src/components/backtest/BacktesterSection.tsx)** | On-demand backtest run | Good for one-off `/backtest` runs | Backtest != live signal quality; backtests use the same code but without the regime drift live signals see. |
-| **[`ReportsPage.tsx`](platform/src/routes/ReportsPage.tsx)**, **[`InsightsPage.tsx`](platform/src/routes/InsightsPage.tsx)** | AI insight digest + reports | Good for narrative analysis | No quantitative signal-quality trend. |
+| **[`SignalsPage.tsx`](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/SignalsPage.tsx)** | Sortable signal table, score/direction/end-date filters | Good for "what just fired" inspection | **No aggregation, no time-trend, no comparison.** A row-by-row table can't answer "is the system regressing." |
+| **[`DashboardPage.tsx`](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/DashboardPage.tsx)** | KPI cards (RSI, gap, MA-distance), `PriceAreaChart` | Best per-ticker snapshot | All point-in-time; nothing about signal *behaviour over time*. |
+| **[`BacktesterSection.tsx`](https://github.com/TeneikaAskew/solyra/blob/main/src/components/backtest/BacktesterSection.tsx)** | On-demand backtest run | Good for one-off `/backtest` runs | Backtest != live signal quality; backtests use the same code but without the regime drift live signals see. |
+| **[`ReportsPage.tsx`](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/ReportsPage.tsx)**, **[`InsightsPage.tsx`](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/InsightsPage.tsx)** | AI insight digest + reports | Good for narrative analysis | No quantitative signal-quality trend. |
 
 ### What partially answers "is my signal quality good and stable"
 
