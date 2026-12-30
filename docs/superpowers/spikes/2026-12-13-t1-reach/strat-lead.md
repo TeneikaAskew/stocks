@@ -1,6 +1,6 @@
 # The Strat lead: forward tracking beside production
 
-**Updated through:** 2026-12-24, by the nightly forward run (`forward.sh`). Analysis only; nothing in production reads this.
+**Updated through:** 2026-12-28, by the nightly forward run (`forward.sh`). Analysis only; nothing in production reads this.
 
 **What is tracked.** The lead of the T1 reach study (`../2026-12-13-t1-reach.md`): a Strat setup bar on 15 minute bars whose range, widened by 0.10 ATR, holds a price printed in the 09:25 brief; entry on the break; stop at the setup bar's far side; T1 and T2 the brief's next prices ahead. Two versions: the 2-2 reversal, and any of 2-1-2, 3-1-2 and 2-2 with 15/60 minute continuity. Beside them, production's own trades on the same sessions. SPY, QQQ, IWM; unadjusted one-minute bars, clean touches; R is movement in stop distances; ATR per day is R times each trade's risk in ATR; no costs.
 
@@ -8,26 +8,26 @@
 
 **How to read it (frozen 2026-12-13).** Sessions through 2026-12-07 were inside the study that found the lead, so only sessions after it (starred) are new evidence. Nothing is read before 40 of them. From then on the lead holds if its H2 R per day less production's ratchet R per day is at least 1.96 standard errors above zero by date and its H2 ATR per day is above production's ratchet ATR per day; it is dropped if its H2 R per day is below production's ratchet R per day. One trade can carry a small sample: the medians and the per-session rows are there for that.
 
-## Running total since 2026-11-19 (25 sessions)
+## Running total since 2026-11-19 (26 sessions)
 
 | Entry | Trades | A day | T1 reach | Ratchet: R per trade / per day / ATR per day | H1: R per trade / per day / ATR per day | H2: R per trade / per day / ATR per day |
 |---|---|---|---|---|---|---|
-| Production | 45 | 1.80 | 29% | +0.066 / +0.118 / +0.051 | -0.020 / -0.036 / -0.014 | -0.043 / -0.077 / -0.031 |
-| Strat 2-2 | 117 | 4.68 | 46% | +0.239 / +1.118 / +0.296 | +0.002 / +0.011 / +0.009 | +0.073 / +0.342 / +0.096 |
-| Strat any, 15/60 | 115 | 4.60 | 51% | +0.353 / +1.626 / +0.320 | +0.134 / +0.615 / +0.094 | +0.261 / +1.202 / +0.212 |
+| Production | 47 | 1.81 | 28% | +0.020 / +0.036 / +0.034 | -0.062 / -0.112 / -0.028 | -0.083 / -0.151 / -0.045 |
+| Strat 2-2 | 123 | 4.73 | 46% | +0.270 / +1.276 / +0.304 | +0.038 / +0.178 / +0.025 | +0.113 / +0.533 / +0.112 |
+| Strat any, 15/60 | 121 | 4.65 | 51% | +0.328 / +1.525 / +0.302 | +0.137 / +0.636 / +0.094 | +0.239 / +1.110 / +0.198 |
 
-## New evidence: sessions after 2026-12-07 (13 sessions)
+## New evidence: sessions after 2026-12-07 (14 sessions)
 
 | Entry | Trades | A day | T1 reach | Ratchet: R per trade / per day / ATR per day | H1: R per trade / per day / ATR per day | H2: R per trade / per day / ATR per day |
 |---|---|---|---|---|---|---|
-| Production | 27 | 2.08 | 26% | +0.021 / +0.044 / +0.054 | -0.068 / -0.142 / -0.030 | -0.119 / -0.248 / -0.074 |
-| Strat 2-2 | 59 | 4.54 | 42% | +0.216 / +0.982 / +0.135 | +0.000 / +0.001 / -0.002 | +0.105 / +0.479 / +0.016 |
-| Strat any, 15/60 | 54 | 4.15 | 54% | +0.330 / +1.373 / +0.114 | +0.173 / +0.719 / +0.063 | +0.191 / +0.793 / +0.041 |
+| Production | 29 | 2.07 | 24% | -0.049 / -0.102 / +0.022 | -0.133 / -0.275 / -0.056 | -0.180 / -0.373 / -0.098 |
+| Strat 2-2 | 65 | 4.64 | 43% | +0.277 / +1.286 / +0.162 | +0.067 / +0.310 / +0.028 | +0.178 / +0.824 / +0.052 |
+| Strat any, 15/60 | 60 | 4.29 | 53% | +0.281 / +1.202 / +0.096 | +0.175 / +0.751 / +0.064 | +0.152 / +0.653 / +0.028 |
 
-- Strat 2-2, H2 less production's ratchet: +0.435 R per day (SE 0.945, z +0.46); in ATR -0.038 per day; 13 sessions, not evaluable before 40.
-- Strat any, 15/60, H2 less production's ratchet: +0.749 R per day (SE 1.346, z +0.56); in ATR -0.013 per day; 13 sessions, not evaluable before 40.
+- Strat 2-2, H2 less production's ratchet: +0.926 R per day (SE 1.003, z +0.92); in ATR +0.031 per day; 14 sessions, not evaluable before 40.
+- Strat any, 15/60, H2 less production's ratchet: +0.754 R per day (SE 1.246, z +0.61); in ATR +0.006 per day; 14 sessions, not evaluable before 40.
 
-Median trade under H2 since 2026-11-19: Production -0.07 R, Strat 2-2 -1.00 R, Strat any, 15/60 -1.00 R. Largest three Strat trades under H2: QQQ 2026-11-25 CALL +6.83 R (Strat any, 15/60); SPY 2026-12-09 PUT +5.47 R (Strat 2-2); QQQ 2026-12-10 PUT +4.89 R (Strat any, 15/60).
+Median trade under H2 since 2026-11-19: Production -0.21 R, Strat 2-2 -1.00 R, Strat any, 15/60 -1.00 R. Largest three Strat trades under H2: QQQ 2026-11-25 CALL +6.83 R (Strat any, 15/60); SPY 2026-12-09 PUT +5.47 R (Strat 2-2); QQQ 2026-12-10 PUT +4.89 R (Strat any, 15/60).
 
 ## By session (a star marks a session after the data cut)
 
@@ -58,5 +58,6 @@ Median trade under H2 since 2026-11-19: Production -0.07 R, Strat 2-2 -1.00 R, S
 | 2026-12-22 * | 3, 0%, -0.69, -0.69, -0.69 | 6, 17%, -2.88, -2.28, -3.88 | 5, 60%, -0.76, -0.96, -2.76 |
 | 2026-12-23 * | 2, 0%, -0.36, -0.36, -0.36 | 5, 60%, +10.23, +4.64, +7.36 | 5, 40%, +8.38, +2.80, +4.51 |
 | 2026-12-24 * | 2, 0%, +0.06, +0.06, +0.06 | 2, 0%, -2.00, -2.00, -2.00 | 1, 100%, +0.58, +0.74, +0.58 |
+| 2026-12-28 * | 2, 0%, -2.00, -2.00, -2.00 | 6, 50%, +5.24, +4.33, +5.32 | 6, 50%, -1.01, +1.17, -1.18 |
 
 Every trade is in `strat-lead-trades.csv.gz` beside this file. Rebuild: `python3 docs/superpowers/spikes/2026-12-13-t1-reach/forward_strat.py WORK START --write docs/superpowers/spikes/2026-12-13-t1-reach` on a `forward.sh` work folder.
