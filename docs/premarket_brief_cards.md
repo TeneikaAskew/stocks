@@ -1,6 +1,6 @@
 # Pre-market Brief Cards — What Produces Them & How Accurate They Are
 
-**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-29 · **Owner:** TBD
 
 A field guide to the cards on the **Pre-market brief** screen (the
 `Daily bias / FTFC / Strat 2U · 312_bull_reversal / RSI` header and the
@@ -15,13 +15,13 @@ For the underlying methodology see
 
 | Card line | Produced by | Source |
 |---|---|---|
-| `Strat 2U · 312_bull_reversal` | `compute_strat_status()` → `classify_candle` / `detect_combos` | `lib/strat.py` (classify 84, combos 141, FTFC 294) |
-| `FTFC bullish · score 0.50` | `calculate_ftfc()` weighted multi-timeframe (1d/1w/1mo) | `lib/strat.py:294` |
-| `Daily bias`, `RSI`, `Signal status` | brief assembly, upsert to `premarket_analysis` | `gcp/premarket_brief.py:968`, strat call ~1138 |
+| `Strat 2U · 312_bull_reversal` | `compute_strat_status()` → `classify_candle` / `detect_combos` | `lib/strat.py` (classify 164, combos 245, FTFC 468) |
+| `FTFC bullish · score 0.50` | `calculate_ftfc()` weighted multi-timeframe (1d/1w/1mo) | `lib/strat.py:468` |
+| `Daily bias`, `RSI`, `Signal status` | brief assembly, upsert to `premarket_analysis` | `gcp/premarket_brief.py:1224` (assembly), strat call 1447, upsert `persist_to_cloud_sql` 4146 |
 | `CALLS above … / PUTS below …`, T1–T3 | `build_level_map` / `identify_triggers` / `format_levels_for_brief` | `lib/strat_levels.py` |
 | Next-two call/put levels (PDH/PWH/PML/PQL/…) | level selector (see §4) | `lib/strat_levels.py` |
 | "TOP SETUP" card (48% win, −0.10%, conditions) | `compute_card_stats` + `generate_card` → `phase6_playbook_{ticker}.md` | `scripts/analysis/phase6_playbook.py:34, 185` |
-| Card JSON for the UI | regex parse of the markdown | `platform/api/routers/playbook.py:56` |
+| Card JSON for the UI | read from the `playbook_cards` table | `platform/api/routers/playbook.py:142` |
 | ★ star rating | client-side `Math.round(win_rate / 20)` | [solyra `DashboardPage.tsx`](https://github.com/TeneikaAskew/solyra/blob/main/src/routes/DashboardPage.tsx) |
 | "Did the setup work" (real outcome) | EOD resolver walks intraday bars → `calls_eod_pnl_pct`, `*_hit_ts` | `gcp/premarket_playbook_resolver.py` |
 

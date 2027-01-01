@@ -1,6 +1,6 @@
 # Options Chain Fetching Guide
 
-**Last reviewed:** unknown · **Last scanned:** 2026-12-22 · **Owner:** TBD
+**Last reviewed:** unknown · **Last scanned:** 2026-12-29 · **Owner:** TBD
 
 ## Problem: Only Getting Today's Options
 
@@ -240,21 +240,6 @@ export_options_to_csv('AAPL')
 
 ---
 
-## Integration with Streamlit
-
-See [streamlit_options_example.py](../scripts/streamlit_options_example.py) for a complete example of building an options chain viewer web app.
-
-**Quick Start:**
-```bash
-# Install dependencies
-pip install yahooquery streamlit plotly
-
-# Run the app
-streamlit run scripts/streamlit_options_example.py
-```
-
----
-
 ## Common Issues & Solutions
 
 ### Issue: "No options data returned"
@@ -326,9 +311,7 @@ near_term = options_df[options_df.index.get_level_values(1) < '2024-12-31']
 ## Next Steps
 
 1. Install yahooquery: `pip install yahooquery`
-2. Run the demo script: `python scripts/demo_options_chain.py`
-3. Try the Streamlit app: `streamlit run scripts/streamlit_options_example.py`
-4. Build your own options analysis tools!
+2. Build your own options analysis tools!
 
 ---
 
