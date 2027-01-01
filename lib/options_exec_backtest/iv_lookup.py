@@ -36,11 +36,18 @@ T-1-EOD-anchored BSM walker).
 from __future__ import annotations
 import logging
 from dataclasses import dataclass
-from datetime import date, timedelta
-from typing import Optional
+from datetime import date, datetime, timedelta
+from typing import Mapping, Optional
 
 import numpy as np
 import pandas as pd
+
+from lib.eastern_time import as_utc_instant
+from lib.options_revisions import (
+    hold_one_snapshot,
+    partition_visibility,
+    require_ticker,
+)
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +57,53 @@ log = logging.getLogger(__name__)
 # used to gate (the anchor is yesterday's 4 PM by design; intraday would
 # void every setup).
 SNAPSHOT_TOLERANCE_SECONDS = 300
+
+#: The key a recovery records the snapshot rows by.
+_SNAPSHOT_KEY = ("ticker", "snapshot_ts", "option_type", "expiration", "strike")
+
+
+def _unavailable_dates(conn, loaded: set[date], params: Mapping,
+                       as_of: datetime) -> dict[date, str]:
+    """Why each date that an as-of reader may not use is unavailable.
+
+    Only a repaired date can be, and one query finds those, so a fold does not
+    cost a ledger query per date. A repaired date without loaded rows is
+    checked too: they may be missing because someone removed them. *params* are
+    those the rows were loaded with.
+    """
+    from sqlalchemy import text
+    ticker = params["tkr"]
+    try:
+        repaired = conn.execute(
+            text("SELECT DISTINCT snapshot_date FROM options_partition_revisions "
+                 "WHERE ticker = :tkr AND snapshot_date >= :s "
+                 "AND snapshot_date <= :e ORDER BY snapshot_date"),
+            {name: params[name] for name in ("tkr", "s", "e")}).scalars().all()
+    except Exception:  # any failure to read hides every date, never shows one
+        log.error("IVLookup.preload: ledger unreadable for %s", ticker)
+        return dict.fromkeys(loaded, "ledger_unreadable")
+    unavailable = {}
+    for day in repaired:
+        visibility, _ = partition_visibility(
+            conn, ticker=ticker, snapshot_date=day, as_of=as_of,
+            table="etf_options_snapshots", pk_cols=_SNAPSHOT_KEY)
+        if visibility.reason == "ledger_unreadable":
+            return dict.fromkeys(loaded.union(repaired), "ledger_unreadable")
+        if not visibility.visible:
+            unavailable[day] = visibility.reason
+    if len(unavailable) < len(repaired):
+        # The load takes EOD rows of any source; a repair records only its own,
+        # so the validation above cannot see the others.
+        unrecorded = conn.execute(
+            text("SELECT DISTINCT snapshot_date FROM etf_options_snapshots "
+                 "WHERE ticker = :tkr AND market_session = 'EOD' "
+                 "AND data_source IS DISTINCT FROM 'alphavantage' "
+                 "AND snapshot_date >= :s AND snapshot_date <= :e "
+                 "AND (expiration - snapshot_date) BETWEEN 1 AND :hor_plus_one"),
+            dict(params)).scalars().all()
+        for day in set(repaired).intersection(unrecorded).difference(unavailable):
+            unavailable[day] = "unrecorded_mutation"
+    return unavailable
 
 
 @dataclass
@@ -76,7 +130,10 @@ class IVLookup:
                         expiration_dte=0)
     """
 
-    def __init__(self, df: pd.DataFrame):
+    def __init__(self, df: pd.DataFrame,
+                 unavailable_dates: Optional[Mapping[date, str]] = None):
+        #: Dates an as-of preload dropped, with the reason of each.
+        self.unavailable_dates: dict[date, str] = dict(unavailable_dates or {})
         if df.empty:
             self.df = df
             self._eod_dates: list[date] = []
@@ -94,7 +151,8 @@ class IVLookup:
 
     @classmethod
     def preload(cls, engine, ticker: str, start: str, end: str,
-                 expiry_horizon_days: int = 1) -> "IVLookup":
+                 expiry_horizon_days: int = 1,
+                 as_of: Optional[datetime] = None) -> "IVLookup":
         """Pull one fold's worth of EOD snapshots into RAM.
 
         The preload window extends 7 calendar days before `start` so that
@@ -110,9 +168,19 @@ class IVLookup:
           - expiration - snapshot_date BETWEEN 1 AND expiry_horizon_days+1
             (1 = T+1 expiry-from-yesterday's-snapshot = "0DTE from
             trigger-day perspective"; 2 = 1DTE-from-trigger-day, etc.)
+
+        With `as_of`, a timezone-aware clock, a repaired date is kept only if
+        its repair was published by then and its stored rows are still the
+        recorded ones, with no EOD row of another source among those loaded,
+        checked in the snapshot the rows are loaded from. The others are
+        dropped and named in `unavailable_dates`. Without it this
+        is the current read, which consults no ledger.
         """
         from sqlalchemy import text
         from datetime import datetime as _dt
+        if as_of is not None:
+            require_ticker(ticker)
+            as_of = as_utc_instant(as_of)
         # Widen start by 7 days so the first trade-day of the fold has
         # an anchor available (covers weekends + Monday holidays).
         start_dt = _dt.fromisoformat(start)
@@ -134,19 +202,32 @@ class IVLookup:
         """)
         log.info("IVLookup.preload (EOD): %s [%s..%s] (1..%dDTE-from-snapshot)",
                  ticker, preload_start, end, expiry_horizon_days + 1)
+        unavailable: dict[date, str] = {}
         with engine.connect() as conn:
-            df = pd.read_sql(sql, conn, params={
+            one_snapshot = as_of is not None and hold_one_snapshot(conn)
+            params = {
                 "tkr": ticker, "s": preload_start, "e": end,
                 "hor_plus_one": expiry_horizon_days + 1,
-            })
+            }
+            df = pd.read_sql(sql, conn, params=params)
+            if as_of is not None:
+                loaded = set(df["snapshot_date"])
+                unavailable = (
+                    _unavailable_dates(conn, loaded, params, as_of)
+                    if one_snapshot
+                    else dict.fromkeys(loaded, "unrecorded_mutation"))
+        if unavailable:
+            log.warning("IVLookup.preload: %s unavailable as of %s: %s",
+                        ticker, as_of, {str(d): r for d, r in unavailable.items()})
+            df = df[~df["snapshot_date"].isin(list(unavailable))].copy()
         if df.empty:
             log.warning("IVLookup.preload: 0 rows for %s [%s..%s]",
                         ticker, preload_start, end)
-            return cls(df)
+            return cls(df, unavailable)
         df["snapshot_ts"] = pd.to_datetime(df["snapshot_ts"], utc=True)
         log.info("IVLookup.preload: %d rows across %d distinct snapshot_dates",
                  len(df), df["snapshot_date"].nunique())
-        return cls(df)
+        return cls(df, unavailable)
 
     def find(self, trigger_ts: pd.Timestamp, spot: float,
               side: str, otm_offset: int = 0,
@@ -162,6 +243,7 @@ class IVLookup:
 
         Voiding conditions (all return None):
           - no anchor snapshot found prior to trigger_ts.date()
+          - a date after that anchor and before the trigger is unavailable
           - anchor snapshot has no row for (option_type, target_expiration)
           - chosen strike's IV is NaN/zero in both reported and computed
         """
@@ -183,6 +265,9 @@ class IVLookup:
                 anchor_date = d
                 break
         if anchor_date is None:
+            return None
+        if any(anchor_date < d < trigger_date for d in self.unavailable_dates):
+            # The anchor would be the hidden date; an older chain is not it.
             return None
 
         # 2. Filter to the anchor's row block matching kind + target expiration

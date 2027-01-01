@@ -472,7 +472,7 @@ def test_the_driver_recorder_reflects_the_real_columns(db_engine):
         real.setdefault(table if schema == 'public' else f'{schema}.{table}', []).append(
             (column, _DATA_TYPES.get(data_type, 'text')))
     tables = sorted(_schema_tables())
-    assert len(tables) == 79 and {'strat_levels', 'replay.runs', 'replay.insight_reports'} <= set(tables)
+    assert len(tables) == 81 and {'strat_levels', 'replay.runs', 'replay.insight_reports'} <= set(tables)
     differ = {}
     for table in tables:
         parsed = [(column, _kind_of(kind)) for column, kind in schema_columns(table)]

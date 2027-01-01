@@ -6127,3 +6127,38 @@ CREATE TABLE IF NOT EXISTS replay.insight_reports_history (
     UNIQUE (replay_run_id, ticker, as_of, written_at),
     FOREIGN KEY (replay_run_id, insight_run_id) REFERENCES replay.insight_runs (replay_run_id, id)
 );
+
+-- Spec: docs/superpowers/specs/2026-11-05-feat-option-001-chain-collector-recovery.md
+-- written only by gcp/options_chain_recovery.py
+CREATE TABLE IF NOT EXISTS options_partition_revisions (
+    ticker                   VARCHAR(10)  NOT NULL,
+    snapshot_date            DATE         NOT NULL,
+    run_id                   CHAR(64)     NOT NULL,   -- sha256 of run_header
+    run_header               JSONB        NOT NULL,   -- the canonical run header (design 5), verbatim
+    captured_at              TIMESTAMPTZ  NOT NULL,   -- vendor bytes captured
+    computed_at              TIMESTAMPTZ  NOT NULL,   -- derived rows computed (informational)
+    published_at             TIMESTAMPTZ,             -- NULL until phase 2; the only as-of boundary
+    partition_content_sha256 CHAR(64)     NOT NULL,   -- over the sorted per-row content hashes
+    manifest_sha256          CHAR(64)     NOT NULL,   -- over the canonical manifest entries
+    PRIMARY KEY (ticker, snapshot_date, run_id)
+);
+CREATE INDEX IF NOT EXISTS ix_options_partition_revisions_pub
+    ON options_partition_revisions (ticker, snapshot_date, published_at);
+
+-- Spec: docs/superpowers/specs/2026-11-05-feat-option-001-chain-collector-recovery.md
+-- written only by gcp/options_chain_recovery.py
+CREATE TABLE IF NOT EXISTS options_recovery_manifest (
+    run_id               CHAR(64)  NOT NULL,
+    table_name           TEXT      NOT NULL,
+    pk_json              TEXT      NOT NULL,          -- full primary key, canonical column order
+    disposition          TEXT      NOT NULL,          -- rewritten | no_op | deleted
+    content_sha256_before CHAR(64),
+    content_sha256_after  CHAR(64),
+    source_identity      JSONB     NOT NULL,          -- endpoint, parameters, byte sha256, captured_at
+    pipeline             TEXT      NOT NULL,          -- module path and git commit
+    configuration_sha256 CHAR(64)  NOT NULL,
+    model_rule           TEXT      NOT NULL,
+    artifact_sha256      TEXT      NOT NULL,
+    code_identity        TEXT      NOT NULL,          -- image digest
+    PRIMARY KEY (run_id, table_name, pk_json)
+);
