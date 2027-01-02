@@ -3,14 +3,18 @@
 # the production bar export, through the study commands on this branch.
 # Read-only: it downloads the export and writes under WORK. No database, no costs.
 #
-#   bash docs/superpowers/spikes/2026-12-08-level-study-experiments/forward.sh WORK [START]
+#   bash docs/superpowers/spikes/2026-12-08-level-study-experiments/forward.sh WORK [START] [END]
+#
+# END defaults to today (Eastern). Give the last trading day when the export's manifest lists a month
+# that has no bars yet (the first of a month on a holiday, as on 2027-01-01): the maps command needs a
+# file for every manifest month through END's month and stops on a month listed with no file.
 #
 # Run from the repository root. gcloud must be authenticated (in a Claude Code
 # session the script drops the placeholder CLOUDSDK_AUTH_ACCESS_TOKEN itself).
 set -euo pipefail
-WORK=${1:?usage: forward.sh WORK [START]}
+WORK=${1:?usage: forward.sh WORK [START] [END]}
 START=${2:-2026-11-19}
-END=$(TZ=America/New_York date +%F)
+END=${3:-$(TZ=America/New_York date +%F)}
 BUCKET=gs://adept-mountain-474619-d4-trading-data/intraday-bars/v1/1min
 HERE=$(cd "$(dirname "$0")" && pwd)
 export PYTHONPATH=.
